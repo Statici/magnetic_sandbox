@@ -1,0 +1,178 @@
+"""Viewport field-line preview drawing."""
+
+from __future__ import annotations
+
+import bpy
+
+from ..runtime import runtime_state
+from ..scene_bridge import iter_scene_magnet_sources
+from ..solver.models import FieldLineSettings, IntegratorMode
+from ..solver.preview_lines import build_field_line_preview_geometry
+
+_DRAW_HANDLER = None
+_LINE_SHADER = None
+_DEFAULT_LINE_COLOR = (0.15, 0.78, 1.0, 0.80)
+_DEFAULT_LINE_WIDTH = 2.0
+
+
+def register_visualization() -> None:
+    """Install the draw handler used for field-line previews."""
+    ensure_field_line_draw_handler()
+
+
+def unregister_visualization() -> None:
+    """Remove draw handlers and transient preview state."""
+    global _LINE_SHADER
+    remove_field_line_draw_handler()
+    _LINE_SHADER = None
+    runtime_state().clear_all()
+
+
+def ensure_field_line_draw_handler() -> None:
+    """Create the viewport draw handler once."""
+    global _DRAW_HANDLER
+    if _DRAW_HANDLER is not None:
+        return
+
+    _DRAW_HANDLER = bpy.types.SpaceView3D.draw_handler_add(
+        _draw_field_lines,
+        (),
+        "WINDOW",
+        "POST_VIEW",
+    )
+
+
+def remove_field_line_draw_handler() -> None:
+    """Remove the viewport draw handler if present."""
+    global _DRAW_HANDLER
+    if _DRAW_HANDLER is None:
+        return
+
+    bpy.types.SpaceView3D.draw_handler_remove(_DRAW_HANDLER, "WINDOW")
+    _DRAW_HANDLER = None
+
+
+def rebuild_field_line_preview(scene) -> dict[str, object] | None:
+    """Rebuild the current field-line preview snapshot."""
+    scene_settings = getattr(scene, "magnetic_sandbox", None)
+    if scene_settings is None or not scene_settings.enable_visualization:
+        runtime_state().field_line_preview_snapshot = None
+        runtime_state().clear_dirty()
+        return None
+
+    sources = iter_scene_magnet_sources(scene)
+    settings = build_field_line_settings(scene_settings)
+    geometry = build_field_line_preview_geometry(
+        sources,
+        total_seed_count=scene_settings.field_line_seed_count,
+        settings=settings,
+    )
+
+    snapshot = {
+        "source_count": len(sources),
+        "source_names": tuple(source.name for source in sources),
+        "settings": settings,
+        "coords": geometry.coords,
+        "indices": geometry.indices,
+        "line_count": geometry.line_count,
+        "seed_count": geometry.seed_count,
+        "line_color": _DEFAULT_LINE_COLOR,
+        "line_width": _DEFAULT_LINE_WIDTH,
+        "batch": None,
+    }
+
+    state = runtime_state()
+    state.field_line_preview_snapshot = snapshot
+    state.clear_dirty()
+    return snapshot
+
+
+def build_field_line_settings(scene_settings) -> FieldLineSettings:
+    """Translate scene properties into solver-facing field-line settings."""
+    integrator = IntegratorMode.EULER if scene_settings.quality_mode == "FAST" else IntegratorMode.RK2
+    return FieldLineSettings(
+        step_size=scene_settings.field_line_step_size,
+        max_steps=scene_settings.field_line_max_steps,
+        min_field_strength=scene_settings.field_line_min_strength,
+        integrator=integrator,
+    )
+
+
+def request_field_line_redraw(context: bpy.types.Context | None = None) -> None:
+    """Tag every 3D Viewport for redraw."""
+    context = context or bpy.context
+    window_manager = getattr(context, "window_manager", None)
+    if window_manager is None:
+        return
+
+    for window in window_manager.windows:
+        screen = window.screen
+        if screen is None:
+            continue
+
+        for area in screen.areas:
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
+
+
+def _draw_field_lines() -> None:
+    """Refresh and draw the cached field-line preview."""
+    scene = getattr(bpy.context, "scene", None)
+    if scene is None:
+        return
+
+    scene_settings = getattr(scene, "magnetic_sandbox", None)
+    if scene_settings is None or not scene_settings.enable_visualization:
+        return
+
+    state = runtime_state()
+    if state.is_dirty and scene_settings.update_policy == "AUTO":
+        rebuild_field_line_preview(scene)
+
+    snapshot = state.field_line_preview_snapshot
+    if not snapshot or not snapshot["indices"]:
+        return
+
+    _draw_snapshot(snapshot)
+
+
+def _draw_snapshot(snapshot: dict[str, object]) -> None:
+    """Draw the current field-line snapshot as GPU polylines."""
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+
+    shader = _get_line_shader()
+    batch = snapshot["batch"]
+    if batch is None:
+        batch = batch_for_shader(
+            shader,
+            "LINES",
+            {"pos": snapshot["coords"]},
+            indices=snapshot["indices"],
+        )
+        snapshot["batch"] = batch
+
+    previous_blend = gpu.state.blend_get()
+    previous_depth_test = gpu.state.depth_test_get()
+
+    try:
+        gpu.state.blend_set("ALPHA")
+        gpu.state.depth_test_set("LESS_EQUAL")
+        shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+        shader.uniform_float("lineWidth", snapshot["line_width"])
+        shader.uniform_float("color", snapshot["line_color"])
+        batch.draw(shader)
+    finally:
+        gpu.state.depth_test_set(previous_depth_test)
+        gpu.state.blend_set(previous_blend)
+
+
+def _get_line_shader():
+    """Lazily create the shader used for field-line drawing."""
+    global _LINE_SHADER
+    if _LINE_SHADER is None:
+        import gpu
+
+        _LINE_SHADER = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+
+    return _LINE_SHADER

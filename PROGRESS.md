@@ -2,9 +2,18 @@
 
 ## Current State
 
-Status: project framing and scope definition
+Status: first visible viewport preview path implemented
 
-The repository currently contains planning documents only. No add-on code, solver code, or test harness has been implemented yet.
+The repository now contains:
+
+- a Blender add-on package
+- Blender property, operator, and panel registration
+- a pure Python solver seam
+- a point-dipole helper for preview work
+- a direct-evaluation field-line preview builder
+- a GPU polyline viewport drawing path for field lines
+- unit-test and Blender-smoke-test scaffolding
+- benchmark scene descriptions
 
 ## Decisions Made
 
@@ -13,8 +22,11 @@ The repository currently contains planning documents only. No add-on code, solve
 - Early development will focus on permanent magnets only
 - Early development will use analytic finite primitives rather than arbitrary meshes
 - The point-dipole model is useful as a possible preview or LOD mode, but not sufficient as the only physical model
+- Field lines are the first visualization mode to target
+- Dipole preview should eventually transition based on viewport occupancy
 - Visualization should be viewport-driven and avoid excessive scene clutter
 - Python is expected to manage Blender integration; heavier numeric work should remain separable for future acceleration
+- The first visible preview path uses direct per-sample dipole evaluation
 
 ## Key Insights Captured So Far
 
@@ -37,13 +49,18 @@ The repository currently contains planning documents only. No add-on code, solve
 - agent guidance in [AGENTS.md](/c:/Users/htregill/Downloads/Blender_magsim/AGENTS.md)
 - short-term development list in [TODO_SHORT_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_SHORT_TERM.md)
 - long-term direction list in [TODO_LONG_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_LONG_TERM.md)
+- add-on scaffold in [magnetic_sandbox/__init__.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/__init__.py)
+- Blender integration scaffold in [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
+- solver scaffold in [magnetic_sandbox/solver/models.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/models.py)
+- direct-evaluation preview builder in [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
+- viewport field-line drawing path in [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
+- preview geometry tests in [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
 
 ## Next Milestone
 
-Define the v1 architecture in enough detail to start implementation:
+Turn the scaffold into the first visible end-to-end prototype:
 
-- add-on package layout
-- Blender-side data model
-- solver boundary
-- visualization modes for the first prototype
-- testing and benchmark scaffolding
+- validate the first field-line viewport path inside Blender
+- tune seed placement, clutter control, and quality defaults
+- profile direct sampling against the benchmark scenes
+- decide when to introduce caching or a more advanced backing representation

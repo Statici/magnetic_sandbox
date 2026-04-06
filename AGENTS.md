@@ -28,6 +28,8 @@ The current scope is intentionally narrower than the earliest brainstorm:
 - Permanent magnets are represented as analytic finite primitives first
 - Primary primitive types for early work: cuboid and cylinder
 - A point-dipole representation may exist as a preview or LOD mode, but should not be the only model
+- Field lines are the first visualization mode to ship
+- Dipole preview mode should key off viewport occupancy, not just scene distance
 - Field visualization should be generated from sampled field data and viewport draw handlers, not from thousands of persistent Blender objects
 - Python should orchestrate the Blender add-on, UI, data flow, caching, and scene integration
 - Heavy numeric work should be isolated behind a solver boundary so it can later move to native code if needed
@@ -80,7 +82,6 @@ Note: "equipotentials" should be treated carefully in magnetostatics. For user-f
 
 ## Open Questions To Track
 
-- What is the best v1 field representation for viewport interactivity: dense grid, sparse adaptive grid, or direct per-sample evaluation?
-- When should dipole preview mode activate, and how visibly should the UI signal reduced fidelity?
+- What is the best backing representation for interactive field-line generation: dense grid, sparse adaptive grid, direct per-sample evaluation, or a hybrid?
+- What viewport-occupancy metric should control the dipole-preview transition in practice?
 - What is the right first simulation bridge: baked force volume, sampled field API, or a custom solver loop?
-- Which rendering mode should ship first for the clearest UX: vectors, streamlines, or slices?

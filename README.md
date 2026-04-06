@@ -60,6 +60,19 @@ The likely implementation shape is:
 - a solver layer that can begin in Python and later move to native code if profiling justifies it
 - viewport rendering through draw handlers and GPU-backed drawing rather than scene clutter
 - dynamic updates driven by dependency graph changes with debounced recomputation
+- field lines as the first user-facing visualization mode
+- direct per-sample dipole evaluation as the first working preview strategy
+
+## Initial Repository Layout
+
+The repository now contains an initial scaffold:
+
+- `magnetic_sandbox/` for the Blender add-on package
+- `magnetic_sandbox/solver/` for Blender-independent field math and tracing
+- `magnetic_sandbox/visualization/` for viewport drawing
+- `tests/unit/` for pure Python solver tests
+- `tests/blender/` for Blender-facing smoke tests
+- `benchmarks/` for repeatable scene presets and future performance harnesses
 
 ## Visualization Goals
 

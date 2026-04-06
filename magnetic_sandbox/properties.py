@@ -1,0 +1,158 @@
+"""Blender property groups for scene and object state."""
+
+from __future__ import annotations
+
+import bpy
+from bpy.props import (
+    BoolProperty,
+    EnumProperty,
+    FloatProperty,
+    IntProperty,
+    PointerProperty,
+)
+from bpy.types import PropertyGroup
+
+from .constants import DEFAULT_DIPOLE_TRANSITION_SCREEN_FRACTION
+
+MAGNET_SHAPE_ITEMS = (
+    ("CUBOID", "Cuboid", "Finite bar or block magnet"),
+    ("CYLINDER", "Cylinder", "Finite rod or disc magnet"),
+)
+
+MAGNETIZATION_AXIS_ITEMS = (
+    ("POS_X", "+X", "Magnetized along the object's local +X axis"),
+    ("NEG_X", "-X", "Magnetized along the object's local -X axis"),
+    ("POS_Y", "+Y", "Magnetized along the object's local +Y axis"),
+    ("NEG_Y", "-Y", "Magnetized along the object's local -Y axis"),
+    ("POS_Z", "+Z", "Magnetized along the object's local +Z axis"),
+    ("NEG_Z", "-Z", "Magnetized along the object's local -Z axis"),
+)
+
+UPDATE_POLICY_ITEMS = (
+    ("AUTO", "Auto", "Refresh previews automatically when magnet sources change"),
+    ("MANUAL", "Manual", "Only rebuild previews when explicitly requested"),
+)
+
+QUALITY_MODE_ITEMS = (
+    ("FAST", "Fast", "Bias toward responsiveness"),
+    ("BALANCED", "Balanced", "Balanced defaults for day-to-day viewport work"),
+    ("QUALITY", "Quality", "Bias toward cleaner final viewport previews"),
+)
+
+VISUALIZATION_MODE_ITEMS = (
+    ("FIELD_LINES", "Field Lines", "Render field lines / streamlines"),
+)
+
+
+class MagneticSandboxSceneProperties(PropertyGroup):
+    """Scene-level settings for the active magnetic visualization."""
+
+    enable_visualization: BoolProperty(
+        name="Enable Visualization",
+        description="Enable Magnetic Sandbox viewport drawing",
+        default=True,
+    )
+    visualization_mode: EnumProperty(
+        name="Visualization",
+        items=VISUALIZATION_MODE_ITEMS,
+        default="FIELD_LINES",
+    )
+    update_policy: EnumProperty(
+        name="Update",
+        items=UPDATE_POLICY_ITEMS,
+        default="AUTO",
+    )
+    quality_mode: EnumProperty(
+        name="Quality",
+        items=QUALITY_MODE_ITEMS,
+        default="BALANCED",
+    )
+    field_line_seed_count: IntProperty(
+        name="Seed Count",
+        description="How many field-line seeds to attempt during preview generation",
+        default=48,
+        min=4,
+        soft_max=256,
+        max=4096,
+    )
+    field_line_step_size: FloatProperty(
+        name="Step Size",
+        description="Distance between streamline integration samples",
+        default=0.25,
+        min=0.001,
+        soft_max=2.0,
+        precision=4,
+    )
+    field_line_max_steps: IntProperty(
+        name="Max Steps",
+        description="Maximum integration steps per half-streamline",
+        default=96,
+        min=8,
+        soft_max=256,
+        max=4096,
+    )
+    field_line_min_strength: FloatProperty(
+        name="Min Strength",
+        description="Stop tracing when the sampled field drops below this threshold",
+        default=1.0e-6,
+        min=0.0,
+        precision=7,
+    )
+    dipole_transition_screen_fraction: FloatProperty(
+        name="Dipole LOD Threshold",
+        description="Internal threshold for switching small viewport magnets to dipole preview",
+        default=DEFAULT_DIPOLE_TRANSITION_SCREEN_FRACTION,
+        min=0.0,
+        max=1.0,
+        options={"HIDDEN"},
+    )
+
+
+class MagneticSandboxMagnetProperties(PropertyGroup):
+    """Object-level properties for tagged magnet sources."""
+
+    is_source: BoolProperty(
+        name="Magnet Source",
+        description="Treat this object as a magnetic source",
+        default=False,
+    )
+    shape: EnumProperty(
+        name="Shape",
+        description="Analytic primitive used by the solver",
+        items=MAGNET_SHAPE_ITEMS,
+        default="CUBOID",
+    )
+    magnetization_axis: EnumProperty(
+        name="Magnetization Axis",
+        description="Local axis that defines north-to-south orientation",
+        items=MAGNETIZATION_AXIS_ITEMS,
+        default="POS_Z",
+    )
+    magnetization_strength: FloatProperty(
+        name="Strength",
+        description="Relative magnetization strength used by the solver",
+        default=1.0,
+        min=0.0,
+        soft_max=10.0,
+        precision=4,
+    )
+
+
+CLASSES = (
+    MagneticSandboxSceneProperties,
+    MagneticSandboxMagnetProperties,
+)
+
+
+def register_properties() -> None:
+    """Attach the property groups to Scene and Object."""
+    bpy.types.Scene.magnetic_sandbox = PointerProperty(type=MagneticSandboxSceneProperties)
+    bpy.types.Object.magnetic_sandbox = PointerProperty(type=MagneticSandboxMagnetProperties)
+
+
+def unregister_properties() -> None:
+    """Detach the property groups from Scene and Object."""
+    if hasattr(bpy.types.Object, "magnetic_sandbox"):
+        del bpy.types.Object.magnetic_sandbox
+    if hasattr(bpy.types.Scene, "magnetic_sandbox"):
+        del bpy.types.Scene.magnetic_sandbox

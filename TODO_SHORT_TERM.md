@@ -2,12 +2,20 @@
 
 ## Immediate Goals
 
-- Define the v1 feature set and explicitly keep it narrow
-- Decide the first supported magnet primitives: cuboid and cylinder are the default recommendation
-- Define the Blender object/property model for magnet sources
-- Define the first visualization mode to ship
-- Create the initial add-on package structure
-- Create a minimal testing and benchmark scaffold early
+- Decide the first benchmark scene generation workflow
+- Validate the field-line preview path inside Blender and tune defaults
+- Validate that the current property model still feels right now that the first render path exists
+- Decide what the first clutter-reduction controls should be
+
+## Recently Completed
+
+- v1 scope is fixed to permanent magnets and analytic primitives
+- cuboid and cylinder are the first supported magnet shapes
+- field lines are the first visualization mode to ship
+- the initial add-on package structure has been created
+- a minimal testing and benchmark scaffold is now in place
+- the first preview path uses direct per-sample dipole evaluation
+- the viewport now has a GPU-backed field-line drawing path
 
 ## Recommended V1 Scope
 
@@ -22,28 +30,27 @@
 
 - Specify magnet properties: dimensions, magnetization axis, strength, display controls
 - Specify scene settings: resolution, quality, preview fidelity, update mode, cache behavior
-- Decide whether the first field representation is a sampled grid, direct sample evaluation, or hybrid
-- Choose the first visual output; recommended first choice: field vectors or slice view
+- Decide whether to keep the first direct-evaluation path or add a cached/grid-backed mode next
 - Decide how live updates should work during object transforms
 - Decide what is baked geometry versus temporary viewport overlay
+- Decide how field-line clutter reduction should work in v1
 
 ## Near-Term Engineering Tasks
 
-- Scaffold the Blender add-on package
-- Add registration, preferences, scene properties, and custom object properties
-- Create a simple magnet object type workflow using normal Blender objects plus tagged metadata
+- Decide whether v1 preview uses dipole-only field evaluation or a finite-shape approximation
+- Tune field-line seeding around poles and add safeguards against redundant lines
+- Add viewport controls for line appearance once the defaults are validated
+- Add a simple benchmark scene builder using the preset definitions
 - Build a reference solver for one primitive
-- Render one visualization mode in the viewport
 - Add recompute invalidation when a source magnet moves or changes
-- Add at least one benchmark scene generator
 
 ## Near-Term Testing Tasks
 
-- Add unit tests for a simple known field case
-- Add a headless Blender smoke test for add-on registration
+- Extend the current unit tests to cover source aggregation and seed tracing
 - Add a test for object property creation and persistence
 - Add a test for scene updates triggering recomputation
 - Add a performance baseline for a small number of magnets
+- Add a Blender-side smoke test for field-line preview rebuild and draw registration
 
 ## Things To Avoid Right Now
 

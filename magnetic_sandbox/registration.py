@@ -1,0 +1,39 @@
+"""Central add-on registration helpers."""
+
+from __future__ import annotations
+
+import bpy
+
+from .handlers import register_handlers, unregister_handlers
+from .operators import CLASSES as OPERATOR_CLASSES
+from .panels import CLASSES as PANEL_CLASSES
+from .preferences import CLASSES as PREFERENCE_CLASSES
+from .properties import CLASSES as PROPERTY_CLASSES, register_properties, unregister_properties
+from .visualization import register_visualization, unregister_visualization
+
+CLASSES = (
+    *PREFERENCE_CLASSES,
+    *PROPERTY_CLASSES,
+    *OPERATOR_CLASSES,
+    *PANEL_CLASSES,
+)
+
+
+def register_addon() -> None:
+    """Register every class, property group, handler, and draw hook."""
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
+
+    register_properties()
+    register_visualization()
+    register_handlers()
+
+
+def unregister_addon() -> None:
+    """Unregister the add-on in the reverse order."""
+    unregister_handlers()
+    unregister_visualization()
+    unregister_properties()
+
+    for cls in reversed(CLASSES):
+        bpy.utils.unregister_class(cls)

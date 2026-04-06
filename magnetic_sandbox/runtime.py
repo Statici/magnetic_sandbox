@@ -1,0 +1,39 @@
+"""Shared runtime state for viewport previews and cached data."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass
+class RuntimeState:
+    """Mutable runtime state that should not be serialized into the blend file."""
+
+    revision: int = 0
+    dirty_reasons: list[str] = field(default_factory=list)
+    field_line_preview_snapshot: dict[str, Any] | None = None
+
+    @property
+    def is_dirty(self) -> bool:
+        return bool(self.dirty_reasons)
+
+    def mark_dirty(self, reason: str) -> None:
+        self.revision += 1
+        self.dirty_reasons.append(reason)
+
+    def clear_dirty(self) -> None:
+        self.dirty_reasons.clear()
+
+    def clear_all(self) -> None:
+        self.revision = 0
+        self.dirty_reasons.clear()
+        self.field_line_preview_snapshot = None
+
+
+_RUNTIME = RuntimeState()
+
+
+def runtime_state() -> RuntimeState:
+    """Return the shared runtime-state singleton."""
+    return _RUNTIME

@@ -1,0 +1,44 @@
+"""Point-dipole helper functions for previews and tests."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from math import sqrt
+
+from .math import Vec3, add, dot, scale, subtract
+from .models import MagnetSource
+
+MU0_OVER_4PI = 1.0e-7
+
+
+def dipole_field_at_point(
+    point: Vec3,
+    source: MagnetSource,
+    soften_radius: float = 1.0e-6,
+) -> Vec3:
+    """Evaluate the magnetic field of a dipole approximation at a point."""
+    moment = source.estimated_dipole_moment()
+    offset = subtract(point, source.position)
+    radius_squared = max(dot(offset, offset), soften_radius * soften_radius)
+    radius = sqrt(radius_squared)
+    radius_hat = scale(offset, 1.0 / radius)
+
+    projection = dot(moment, radius_hat)
+    leading_term = scale(radius_hat, 3.0 * projection)
+    numerator = subtract(leading_term, moment)
+
+    return scale(numerator, MU0_OVER_4PI / (radius**3))
+
+
+def aggregate_dipole_field_at_point(
+    point: Vec3,
+    sources: Iterable[MagnetSource],
+    soften_radius: float = 1.0e-6,
+) -> Vec3:
+    """Sum the dipole contribution from multiple sources."""
+    total = (0.0, 0.0, 0.0)
+
+    for source in sources:
+        total = add(total, dipole_field_at_point(point, source, soften_radius=soften_radius))
+
+    return total

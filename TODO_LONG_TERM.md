@@ -21,6 +21,7 @@
 
 - add more analytic primitives
 - add dipole preview mode with smooth handoff to finite-shape mode
+- add automatic dipole LOD based on viewport occupancy
 - add adaptive sampling or sparse grids
 - add native acceleration after profiling demonstrates need
 - investigate GPU compute backends only after the solver boundary is stable

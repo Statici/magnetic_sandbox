@@ -1,0 +1,78 @@
+"""Operators for tagging magnets and refreshing viewport previews."""
+
+from __future__ import annotations
+
+import bpy
+from bpy.types import Operator
+
+from .runtime import runtime_state
+from .visualization import rebuild_field_line_preview, request_field_line_redraw
+
+
+def _request_preview_refresh(context: bpy.types.Context, reason: str) -> None:
+    state = runtime_state()
+    state.mark_dirty(reason)
+
+    scene_settings = context.scene.magnetic_sandbox
+    if scene_settings.update_policy == "AUTO":
+        rebuild_field_line_preview(context.scene)
+
+    request_field_line_redraw(context)
+
+
+class MAGNETIC_SANDBOX_OT_mark_active_as_magnet(Operator):
+    """Tag the active object as an analytic magnet source."""
+
+    bl_idname = "magnetic_sandbox.mark_active_as_magnet"
+    bl_label = "Mark Active Object as Magnet"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return context.active_object is not None
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        obj = context.active_object
+        obj.magnetic_sandbox.is_source = True
+        _request_preview_refresh(context, f"marked:{obj.name}")
+        self.report({"INFO"}, f"{obj.name} is now a magnet source.")
+        return {"FINISHED"}
+
+
+class MAGNETIC_SANDBOX_OT_unmark_active_as_magnet(Operator):
+    """Remove magnetic-source tagging from the active object."""
+
+    bl_idname = "magnetic_sandbox.unmark_active_as_magnet"
+    bl_label = "Remove Magnet Tag"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return context.active_object is not None
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        obj = context.active_object
+        obj.magnetic_sandbox.is_source = False
+        _request_preview_refresh(context, f"unmarked:{obj.name}")
+        self.report({"INFO"}, f"{obj.name} is no longer a magnet source.")
+        return {"FINISHED"}
+
+
+class MAGNETIC_SANDBOX_OT_refresh_field(Operator):
+    """Manually rebuild the current field-line preview snapshot."""
+
+    bl_idname = "magnetic_sandbox.refresh_field"
+    bl_label = "Refresh Field"
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        rebuild_field_line_preview(context.scene)
+        request_field_line_redraw(context)
+        self.report({"INFO"}, "Magnetic preview refreshed.")
+        return {"FINISHED"}
+
+
+CLASSES = (
+    MAGNETIC_SANDBOX_OT_mark_active_as_magnet,
+    MAGNETIC_SANDBOX_OT_unmark_active_as_magnet,
+    MAGNETIC_SANDBOX_OT_refresh_field,
+)
