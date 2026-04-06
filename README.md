@@ -147,10 +147,12 @@ As of the current prototype:
 - line tracing can stop early when it reaches heuristic sinks near negative poles
 - the result is drawn directly in the viewport using Blender's GPU polyline shader
 - seed offset, sink offset, and sink radius are now exposed as scene-level tuning controls
+- seed rings now support configurable inner/outer radii and a max-seeds-per-ring control
+- seed ring distribution can now be driven either by `Max Seeds/Ring` or by an explicit `Number of Rings`
 
 This means the current preview is useful for proving interaction, update flow, and general UX, but it still has known shortcomings:
 
-- seed placement is only a simple ring distribution
+- seed placement is still a heuristic ring-based distribution
 - sink placement is heuristic and will still need tuning
 - performance scales poorly with high object counts because every sample sums every source
 - the UI already exposes cuboid and cylinder source types, but the preview field still uses dipole evaluation rather than a finite-shape field model

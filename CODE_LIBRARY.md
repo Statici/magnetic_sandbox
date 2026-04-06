@@ -35,6 +35,7 @@ retired.
 - [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
   - `MagneticSandboxSceneProperties`: scene-level preview settings
     - includes field-line tracing controls plus seed/sink placement controls
+    - seed controls now include offset, radius start/end, ring distribution mode, max seeds per ring, and explicit ring count
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings
   - `register_properties()`: attaches property groups to `Scene` and `Object`
   - `unregister_properties()`: removes attached property groups
@@ -81,6 +82,9 @@ retired.
   - `FieldLineSink`: heuristic sink sphere used for early field-line termination
   - `build_field_line_preview_geometry()`: current direct-evaluation preview builder
   - `build_positive_pole_seeds()`: ring-based seeding around a source's positive pole
+  - `build_seed_ring_radii()`: computes the concentric ring radii for the current seed count
+  - `distribute_seeds_across_rings()`: distributes seeds across those rings in an outer-to-inner pattern
+  - `build_ring_fill_order()`: helper that defines the stable ring fill priority
   - `build_negative_pole_sinks()`: sink placement near negative poles
   - `build_sink_terminator()`: segment-based sink termination callback for the tracer
   - `orthonormal_basis()`: local ring-plane helper for seed placement

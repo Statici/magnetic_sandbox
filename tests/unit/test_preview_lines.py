@@ -5,7 +5,10 @@ from magnetic_sandbox.solver.preview_lines import (
     build_field_line_preview_geometry,
     build_negative_pole_sinks,
     build_positive_pole_seeds,
+    build_seed_ring_radii,
+    build_ring_fill_order,
     build_sink_terminator,
+    distribute_seeds_across_rings,
     orthonormal_basis,
 )
 
@@ -37,7 +40,8 @@ def test_seed_and_sink_offsets_can_match() -> None:
         make_source(),
         seed_count=4,
         offset_scale=offset_scale,
-        ring_radius_scale=0.0,
+        radius_start_scale=0.0,
+        radius_end_scale=0.0,
     )
     sinks = build_negative_pole_sinks(
         [make_source()],
@@ -48,6 +52,94 @@ def test_seed_and_sink_offsets_can_match() -> None:
 
     assert all(abs(seed[0] - offset_scale * 2.0) < 1.0e-12 for seed in seeds)
     assert abs(sinks[0].center[0] + offset_scale * 2.0) < 1.0e-12
+
+
+def test_three_seeds_use_one_midpoint_ring() -> None:
+    radii = build_seed_ring_radii(
+        seed_count=3,
+        radius_start_scale=0.12,
+        radius_end_scale=0.24,
+        max_seeds_per_ring=2,
+    )
+    counts = distribute_seeds_across_rings(seed_count=3, ring_count=len(radii), max_seeds_per_ring=2)
+
+    assert len(radii) == 1
+    assert abs(radii[0] - 0.18) < 1.0e-12
+    assert counts == [3]
+
+
+def test_four_seeds_split_across_start_and_end_rings() -> None:
+    radii = build_seed_ring_radii(
+        seed_count=4,
+        radius_start_scale=0.12,
+        radius_end_scale=0.24,
+        max_seeds_per_ring=2,
+    )
+    counts = distribute_seeds_across_rings(seed_count=4, ring_count=len(radii), max_seeds_per_ring=2)
+
+    assert radii == [0.12, 0.24]
+    assert counts == [2, 2]
+
+
+def test_five_seeds_add_a_middle_ring() -> None:
+    radii = build_seed_ring_radii(
+        seed_count=5,
+        radius_start_scale=0.12,
+        radius_end_scale=0.24,
+        max_seeds_per_ring=2,
+    )
+    counts = distribute_seeds_across_rings(seed_count=5, ring_count=len(radii), max_seeds_per_ring=2)
+
+    assert len(radii) == 3
+    assert abs(radii[0] - 0.12) < 1.0e-12
+    assert abs(radii[1] - 0.18) < 1.0e-12
+    assert abs(radii[2] - 0.24) < 1.0e-12
+    assert counts == [2, 1, 2]
+
+
+def test_ring_fill_order_prefers_outer_rings_first() -> None:
+    assert build_ring_fill_order(5) == [0, 4, 1, 3, 2]
+
+
+def test_custom_max_seeds_per_ring_reduces_ring_count() -> None:
+    radii = build_seed_ring_radii(
+        seed_count=6,
+        radius_start_scale=0.12,
+        radius_end_scale=0.24,
+        max_seeds_per_ring=3,
+    )
+    counts = distribute_seeds_across_rings(seed_count=6, ring_count=len(radii), max_seeds_per_ring=3)
+
+    assert radii == [0.12, 0.24]
+    assert counts == [3, 3]
+
+
+def test_explicit_ring_count_mode_uses_requested_ring_count() -> None:
+    radii = build_seed_ring_radii(
+        seed_count=6,
+        radius_start_scale=0.12,
+        radius_end_scale=0.24,
+        ring_mode="RING_COUNT",
+        ring_count=4,
+    )
+    counts = distribute_seeds_across_rings(seed_count=6, ring_count=len(radii), max_seeds_per_ring=None)
+
+    assert len(radii) == 4
+    assert abs(radii[0] - 0.12) < 1.0e-12
+    assert abs(radii[-1] - 0.24) < 1.0e-12
+    assert counts == [2, 1, 1, 2]
+
+
+def test_explicit_ring_count_is_clamped_to_seed_count() -> None:
+    radii = build_seed_ring_radii(
+        seed_count=2,
+        radius_start_scale=0.12,
+        radius_end_scale=0.24,
+        ring_mode="RING_COUNT",
+        ring_count=5,
+    )
+
+    assert radii == [0.12, 0.24]
 
 
 def test_orthonormal_basis_is_perpendicular_to_axis() -> None:
@@ -111,6 +203,29 @@ def test_preview_geometry_accepts_preview_parameters() -> None:
         settings=FieldLineSettings(step_size=0.2, max_steps=24, min_field_strength=1.0e-9),
         preview_parameters=FieldLinePreviewParameters(
             seed_offset_scale=0.50,
+            seed_radius_start_scale=0.10,
+            seed_radius_end_scale=0.30,
+            max_seeds_per_ring=2,
+            sink_offset_scale=0.50,
+            sink_radius_scale=0.60,
+        ),
+    )
+
+    assert geometry.line_count > 0
+
+
+def test_preview_geometry_accepts_explicit_ring_count_mode() -> None:
+    geometry = build_field_line_preview_geometry(
+        [make_source()],
+        total_seed_count=12,
+        settings=FieldLineSettings(step_size=0.2, max_steps=24, min_field_strength=1.0e-9),
+        preview_parameters=FieldLinePreviewParameters(
+            seed_offset_scale=0.50,
+            seed_radius_start_scale=0.10,
+            seed_radius_end_scale=0.30,
+            seed_ring_mode="RING_COUNT",
+            seed_ring_count=4,
+            max_seeds_per_ring=2,
             sink_offset_scale=0.50,
             sink_radius_scale=0.60,
         ),

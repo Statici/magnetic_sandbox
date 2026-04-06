@@ -20,6 +20,8 @@
 - the viewport now has a GPU-backed field-line drawing path
 - sink-based line termination has been added to reduce long loops
 - seed/sink offsets and sink radius are now adjustable from the UI
+- seed ring radius start/end and max seeds per ring are now adjustable from the UI
+- seed ring distribution mode now supports either max-seeds-per-ring or explicit ring count
 
 ## Recommended V1 Scope
 
@@ -40,7 +42,6 @@
 - Decide how field-line clutter reduction should work in v1
 - Decide how to bias seeding toward lines that connect to other magnets without exploding cost
 - Tune and validate the current sink heuristic against more magnet layouts
-- Decide whether seed ring radius should become a user-facing control too
 
 ## Near-Term Engineering Tasks
 

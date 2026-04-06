@@ -6,6 +6,7 @@ settings, what line segments should we draw in the viewport right now?"
 The current strategy is intentionally straightforward:
 
 1. distribute seed points near each source's positive pole
+   - seeds can be spread across multiple concentric rings
 2. sample the aggregate dipole field directly at each integration step
 3. stop traces early when they hit heuristic sinks near negative poles
 4. trace one forward streamline from each seed
@@ -47,10 +48,16 @@ class FieldLinePreviewParameters:
 
     These values are not physical constants. They are viewport-oriented tuning
     knobs that control where lines start and where they are allowed to end.
+    Seed rings can be determined either by an explicit ring count or by a
+    max-seeds-per-ring rule, depending on ``seed_ring_mode``.
     """
 
     seed_offset_scale: float = 0.35
-    seed_ring_radius_scale: float = 0.18
+    seed_radius_start_scale: float = 0.12
+    seed_radius_end_scale: float = 0.24
+    seed_ring_mode: str = "MAX_PER_RING"
+    max_seeds_per_ring: int = 2
+    seed_ring_count: int = 3
     sink_offset_scale: float = 0.35
     sink_radius_scale: float = 0.35
     sink_min_step_scale: float = 1.10
@@ -114,7 +121,11 @@ def build_field_line_preview_geometry(
             source,
             seed_budget,
             offset_scale=preview_parameters.seed_offset_scale,
-            ring_radius_scale=preview_parameters.seed_ring_radius_scale,
+            radius_start_scale=preview_parameters.seed_radius_start_scale,
+            radius_end_scale=preview_parameters.seed_radius_end_scale,
+            ring_mode=preview_parameters.seed_ring_mode,
+            max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
+            ring_count=preview_parameters.seed_ring_count,
         ):
             # We currently trace only one direction away from the positive pole.
             # This keeps the preview simple, but it also contributes to the
@@ -150,13 +161,17 @@ def build_positive_pole_seeds(
     source: MagnetSource,
     seed_count: int,
     offset_scale: float = 0.35,
-    ring_radius_scale: float = 0.18,
+    radius_start_scale: float = 0.12,
+    radius_end_scale: float = 0.24,
+    ring_mode: str = "MAX_PER_RING",
+    max_seeds_per_ring: int = 2,
+    ring_count: int = 3,
 ) -> list[Vec3]:
     """Distribute seed points in a ring around the source's positive pole.
 
     The offset keeps seeds away from the singular center of the dipole field.
-    The ring shape is a simple first guess; smarter seeding will likely be one
-    of the next quality improvements.
+    Seeds can be distributed across multiple concentric rings to keep larger
+    seed counts more evenly spread without resorting to one very crowded ring.
     """
     if seed_count <= 0:
         return []
@@ -166,21 +181,143 @@ def build_positive_pole_seeds(
         axis = (0.0, 0.0, 1.0)
 
     largest_extent = max(source.size)
-    ring_radius = ring_radius_scale * max(min(source.size), 1.0e-4)
+    smallest_extent = max(min(source.size), 1.0e-4)
     pole_center = add(source.position, scale(axis, offset_scale * largest_extent))
+    ring_radii = build_seed_ring_radii(
+        seed_count,
+        radius_start_scale=radius_start_scale,
+        radius_end_scale=radius_end_scale,
+        ring_mode=ring_mode,
+        max_seeds_per_ring=max_seeds_per_ring,
+        ring_count=ring_count,
+    )
+    ring_seed_counts = distribute_seeds_across_rings(
+        seed_count,
+        ring_count=len(ring_radii),
+        max_seeds_per_ring=max_seeds_per_ring if ring_mode == "MAX_PER_RING" else None,
+    )
 
     tangent, bitangent = orthonormal_basis(axis)
     seeds: list[Vec3] = []
 
-    for index in range(seed_count):
-        angle = math.tau * index / seed_count
-        ring_offset = add(
-            scale(tangent, math.cos(angle) * ring_radius),
-            scale(bitangent, math.sin(angle) * ring_radius),
-        )
-        seeds.append(add(pole_center, ring_offset))
+    for ring_index, (ring_radius_scale, ring_seed_count) in enumerate(zip(ring_radii, ring_seed_counts, strict=True)):
+        ring_radius = ring_radius_scale * smallest_extent
+        phase = 0.0 if ring_seed_count <= 1 or ring_index % 2 == 0 else math.pi / ring_seed_count
+
+        for seed_index in range(ring_seed_count):
+            angle = phase + math.tau * seed_index / ring_seed_count
+            ring_offset = add(
+                scale(tangent, math.cos(angle) * ring_radius),
+                scale(bitangent, math.sin(angle) * ring_radius),
+            )
+            seeds.append(add(pole_center, ring_offset))
 
     return seeds
+
+
+def build_seed_ring_radii(
+    seed_count: int,
+    radius_start_scale: float = 0.12,
+    radius_end_scale: float = 0.24,
+    ring_mode: str = "MAX_PER_RING",
+    max_seeds_per_ring: int = 2,
+    ring_count: int = 3,
+) -> list[float]:
+    """Return evenly spaced seed-ring radii for the requested seed count.
+
+    The logic is intentionally simple:
+
+    - in ``MAX_PER_RING`` mode, 1 to 3 seeds share one midpoint ring
+    - in ``MAX_PER_RING`` mode, larger counts add more rings based on the cap
+    - in ``RING_COUNT`` mode, the requested ring count is used directly
+    - ring radii are evenly spaced between the configured start and end values
+    """
+    if seed_count <= 0:
+        return []
+
+    if ring_mode == "RING_COUNT":
+        resolved_ring_count = max(1, min(ring_count, seed_count))
+    else:
+        if seed_count <= 3:
+            return [0.5 * (radius_start_scale + radius_end_scale)]
+
+        resolved_ring_count = max(2, math.ceil(seed_count / max(max_seeds_per_ring, 1)))
+
+    if resolved_ring_count == 1:
+        return [0.5 * (radius_start_scale + radius_end_scale)]
+
+    if resolved_ring_count == 2:
+        return [radius_start_scale, radius_end_scale]
+
+    return [
+        radius_start_scale + (radius_end_scale - radius_start_scale) * ring_index / (resolved_ring_count - 1)
+        for ring_index in range(resolved_ring_count)
+    ]
+
+
+def distribute_seeds_across_rings(
+    seed_count: int,
+    ring_count: int,
+    max_seeds_per_ring: int | None = 2,
+) -> list[int]:
+    """Distribute seeds across rings while favoring a symmetric outer-to-inner fill.
+
+    For more than one ring, the algorithm gives each ring one seed first and
+    then adds the remaining seeds in an outer-to-inner order. With the default
+    ``max_seeds_per_ring=2``, this naturally yields the desired behavior:
+
+    - 4 seeds -> 2 on the start ring, 2 on the end ring
+    - 5 seeds -> 2, 1, 2 across start/mid/end rings
+    - 6 seeds -> 2, 2, 2 across start/mid/end rings
+    """
+    if ring_count <= 0 or seed_count <= 0:
+        return []
+
+    if ring_count == 1:
+        return [seed_count]
+
+    counts = [1] * ring_count
+    remaining = seed_count - ring_count
+    fill_order = build_ring_fill_order(ring_count)
+
+    while remaining > 0:
+        progress_made = False
+        for ring_index in fill_order:
+            if remaining <= 0:
+                break
+
+            if max_seeds_per_ring is not None and counts[ring_index] >= max_seeds_per_ring:
+                continue
+
+            counts[ring_index] += 1
+            remaining -= 1
+            progress_made = True
+
+        if not progress_made:
+            break
+
+    return counts
+
+
+def build_ring_fill_order(ring_count: int) -> list[int]:
+    """Return a stable outer-to-inner order for filling seed rings.
+
+    This order is used when extra seeds need to be assigned after each ring has
+    received one initial seed.
+    """
+    order: list[int] = []
+    low = 0
+    high = ring_count - 1
+
+    while low < high:
+        order.extend((low, high))
+        low += 1
+        high -= 1
+
+    if low == high:
+        order.append(low)
+
+    return order
 
 
 def build_negative_pole_sinks(

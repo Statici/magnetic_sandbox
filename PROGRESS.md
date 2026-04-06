@@ -29,6 +29,8 @@ The repository now contains:
 - The first visible preview path uses direct per-sample dipole evaluation
 - The first preview path now uses heuristic sink-based termination near negative poles
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
+- Seed ring behavior now supports configurable start/end radii and max seeds per ring
+- Seed ring distribution now supports an explicit ring-count mode as an alternative to max-seeds-per-ring mode
 
 ## Key Insights Captured So Far
 
@@ -41,6 +43,7 @@ The repository now contains:
 - Performance currently scales poorly with object count because the preview directly samples every source at every trace step
 - Early sink-based termination is a practical readability/performance improvement, but it is still heuristic rather than physically exact
 - The first user-facing tuning controls now exist for seed/sink placement, which should make Blender-side iteration much faster
+- Multi-ring seed distribution is now explicit and test-covered instead of being a single fixed-radius ring
 
 ## Risks Identified
 

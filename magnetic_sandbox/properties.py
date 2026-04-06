@@ -52,6 +52,11 @@ VISUALIZATION_MODE_ITEMS = (
     ("FIELD_LINES", "Field Lines", "Render field lines / streamlines"),
 )
 
+SEED_RING_MODE_ITEMS = (
+    ("MAX_PER_RING", "Max Seeds/Ring", "Derive ring count from the per-ring seed cap"),
+    ("RING_COUNT", "Number of Rings", "Use an explicit ring count instead of a per-ring cap"),
+)
+
 
 class MagneticSandboxSceneProperties(PropertyGroup):
     """Scene-level settings for the active magnetic visualization.
@@ -119,6 +124,44 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         min=0.01,
         soft_max=2.0,
         precision=3,
+    )
+    field_line_seed_radius_start_scale: FloatProperty(
+        name="Seed Radius Start",
+        description="Inner ring radius multiplier based on magnet thickness",
+        default=0.12,
+        min=0.0,
+        soft_max=2.0,
+        precision=3,
+    )
+    field_line_seed_radius_end_scale: FloatProperty(
+        name="Seed Radius End",
+        description="Outer ring radius multiplier based on magnet thickness",
+        default=0.24,
+        min=0.0,
+        soft_max=2.0,
+        precision=3,
+    )
+    field_line_seed_ring_mode: EnumProperty(
+        name="Seed Rings",
+        description="Choose how seed rings are determined",
+        items=SEED_RING_MODE_ITEMS,
+        default="MAX_PER_RING",
+    )
+    field_line_max_seeds_per_ring: IntProperty(
+        name="Max Seeds/Ring",
+        description="Maximum number of seeds assigned to a single ring before additional rings are added",
+        default=2,
+        min=1,
+        soft_max=8,
+        max=64,
+    )
+    field_line_seed_ring_count: IntProperty(
+        name="Number of Rings",
+        description="Explicit number of concentric seed rings to use",
+        default=3,
+        min=1,
+        soft_max=8,
+        max=64,
     )
     field_line_sink_offset_scale: FloatProperty(
         name="Sink Offset",
