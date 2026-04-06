@@ -1,0 +1,86 @@
+# AGENTS.md
+
+This repository is for a Blender add-on focused on fast, interactive visualization of static magnetic fields.
+
+## Mission
+
+Build a performant Blender sandbox for permanent magnets that prioritizes:
+
+- interactive visualization
+- clear and readable field displays
+- responsiveness while editing scenes
+- practical simulation hooks
+- good Blender-native workflow
+
+This project does not target engineering-grade FEA accuracy. It targets believable, useful, fast results for sandboxing, visualization, and creative workflows.
+
+## Current Product Direction
+
+The current scope is intentionally narrower than the earliest brainstorm:
+
+- v1 focuses on permanent magnets, not current-driven conductors
+- v1 uses analytic magnet primitives, not arbitrary user meshes
+- v1 optimizes for viewport visualization first
+- simulation coupling should be designed for later integration, not forced into the first milestone
+
+## Core Decisions
+
+- Permanent magnets are represented as analytic finite primitives first
+- Primary primitive types for early work: cuboid and cylinder
+- A point-dipole representation may exist as a preview or LOD mode, but should not be the only model
+- Field visualization should be generated from sampled field data and viewport draw handlers, not from thousands of persistent Blender objects
+- Python should orchestrate the Blender add-on, UI, data flow, caching, and scene integration
+- Heavy numeric work should be isolated behind a solver boundary so it can later move to native code if needed
+- Performance matters more than high physical fidelity
+
+## Non-Goals For Early Development
+
+- arbitrary current flow through mesh edges
+- full material simulation
+- engineering-grade magnetostatics or FEA
+- arbitrary custom-mesh magnet bodies
+- forcing the system into every Blender physics subsystem on day one
+
+## Implementation Guardrails
+
+- Keep the data model simple and explicit
+- Prefer finite analytic shapes over point-dipole-only shortcuts for final quality
+- Use dipole approximations only where they meaningfully improve interactivity
+- Build with level-of-detail controls from the start
+- Avoid expensive scene clutter; draw overlays when possible and bake only on demand
+- Make every expensive computation cacheable and invalidatable
+- Debounce recomputes during live transforms
+- Design testing alongside implementation, especially for regressions and performance
+
+## Expected Architecture
+
+- Blender add-on layer in Python
+- Magnet object properties and scene-level settings in Blender data blocks
+- Solver layer separated from Blender UI concerns
+- Viewport rendering layer for vectors, streamlines, slices, and scalar-field displays
+- Optional native acceleration path later if profiling shows Python is insufficient
+
+## Visualization Priorities
+
+- field vectors
+- streamlines / field lines
+- scalar-field slice views
+- isosurfaces or contour-like views of `|B|`
+
+Note: "equipotentials" should be treated carefully in magnetostatics. For user-facing visualization, prefer scalar `|B|` slices and contours unless a stronger formulation is defined later.
+
+## Working Rules For Future Agents
+
+- Read [README.md](/c:/Users/htregill/Downloads/Blender_magsim/README.md), [PROGRESS.md](/c:/Users/htregill/Downloads/Blender_magsim/PROGRESS.md), [TODO_SHORT_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_SHORT_TERM.md), and [TODO_LONG_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_LONG_TERM.md) before making large decisions
+- Update the progress and todo files when scope or status changes materially
+- Preserve the permanent-magnet-first scope unless the user explicitly broadens it
+- Prefer small, testable increments over speculative large systems
+- Profile before introducing native code complexity
+- Do not treat Blender's built-in magnetic force field as equivalent to this project's goals
+
+## Open Questions To Track
+
+- What is the best v1 field representation for viewport interactivity: dense grid, sparse adaptive grid, or direct per-sample evaluation?
+- When should dipole preview mode activate, and how visibly should the UI signal reduced fidelity?
+- What is the right first simulation bridge: baked force volume, sampled field API, or a custom solver loop?
+- Which rendering mode should ship first for the clearest UX: vectors, streamlines, or slices?
