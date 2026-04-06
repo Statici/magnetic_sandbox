@@ -144,13 +144,14 @@ As of the current prototype:
 
 - field lines are seeded near the positive pole of each source
 - the field itself is evaluated using a point-dipole approximation
-- line tracing stops only when the field gets weak enough or the maximum step count is reached
+- line tracing can stop early when it reaches heuristic sinks near negative poles
 - the result is drawn directly in the viewport using Blender's GPU polyline shader
+- seed offset, sink offset, and sink radius are now exposed as scene-level tuning controls
 
 This means the current preview is useful for proving interaction, update flow, and general UX, but it still has known shortcomings:
 
 - seed placement is only a simple ring distribution
-- no explicit sink logic exists yet, so long traces can loop around repeatedly
+- sink placement is heuristic and will still need tuning
 - performance scales poorly with high object counts because every sample sums every source
 - the UI already exposes cuboid and cylinder source types, but the preview field still uses dipole evaluation rather than a finite-shape field model
 - clutter reduction is still minimal
@@ -159,7 +160,6 @@ This means the current preview is useful for proving interaction, update flow, a
 
 Based on current testing, the most likely next improvements are:
 
-- add termination sinks so lines can end cleanly near magnet poles
 - improve seeding so lines are more likely to connect between distant magnets
 - add clutter-reduction rules before simply increasing seed count
 - explore a cached or grid-backed field representation for larger scenes

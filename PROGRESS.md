@@ -27,6 +27,8 @@ The repository now contains:
 - Visualization should be viewport-driven and avoid excessive scene clutter
 - Python is expected to manage Blender integration; heavier numeric work should remain separable for future acceleration
 - The first visible preview path uses direct per-sample dipole evaluation
+- The first preview path now uses heuristic sink-based termination near negative poles
+- Seed offset, sink offset, and sink radius are now configurable in the Blender UI
 
 ## Key Insights Captured So Far
 
@@ -35,8 +37,10 @@ The repository now contains:
 - A bar magnet and a cylindrical magnet should not collapse to the same visual field at close range
 - Readability features are as important as raw field computation
 - Blender integration for arbitrary custom force fields is likely harder than viewport visualization and should not block early milestones
-- Early Blender validation showed the first preview path is usable but still limited by simple seed placement and max-step-only termination
+- Early Blender validation showed the first preview path is usable but still limited by simple seed placement and tracer termination behavior
 - Performance currently scales poorly with object count because the preview directly samples every source at every trace step
+- Early sink-based termination is a practical readability/performance improvement, but it is still heuristic rather than physically exact
+- The first user-facing tuning controls now exist for seed/sink placement, which should make Blender-side iteration much faster
 
 ## Risks Identified
 
@@ -44,7 +48,7 @@ The repository now contains:
 - Streamline rendering can become visually cluttered without careful seeding and density controls
 - Live scene updates may require careful caching and debouncing to remain responsive
 - Overcommitting to Blender physics integration too early could slow core progress
-- Long-running traces can loop repeatedly without a sink-based termination rule
+- Sink heuristics may terminate lines in visually surprising ways until tuned against more scenes
 
 ## What Has Been Produced
 
@@ -58,6 +62,7 @@ The repository now contains:
 - direct-evaluation preview builder in [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
 - viewport field-line drawing path in [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
 - preview geometry tests in [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
+- code index in [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md)
 
 ## Next Milestone
 

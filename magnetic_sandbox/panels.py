@@ -43,6 +43,9 @@ class VIEW3D_PT_magnetic_sandbox(Panel):
         line_box.prop(scene_settings, "field_line_step_size")
         line_box.prop(scene_settings, "field_line_max_steps")
         line_box.prop(scene_settings, "field_line_min_strength")
+        line_box.prop(scene_settings, "field_line_seed_offset_scale")
+        line_box.prop(scene_settings, "field_line_sink_offset_scale")
+        line_box.prop(scene_settings, "field_line_sink_radius_scale")
 
         layout.operator("magnetic_sandbox.refresh_field", icon="FILE_REFRESH")
 

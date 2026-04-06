@@ -17,7 +17,7 @@ import bpy
 from ..runtime import runtime_state
 from ..scene_bridge import iter_scene_magnet_sources
 from ..solver.models import FieldLineSettings, IntegratorMode
-from ..solver.preview_lines import build_field_line_preview_geometry
+from ..solver.preview_lines import FieldLinePreviewParameters, build_field_line_preview_geometry
 
 _DRAW_HANDLER = None
 _LINE_SHADER = None
@@ -81,6 +81,7 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         sources,
         total_seed_count=scene_settings.field_line_seed_count,
         settings=settings,
+        preview_parameters=build_field_line_preview_parameters(scene_settings),
     )
 
     snapshot = {
@@ -116,6 +117,20 @@ def build_field_line_settings(scene_settings) -> FieldLineSettings:
         max_steps=scene_settings.field_line_max_steps,
         min_field_strength=scene_settings.field_line_min_strength,
         integrator=integrator,
+    )
+
+
+def build_field_line_preview_parameters(scene_settings) -> FieldLinePreviewParameters:
+    """Translate scene properties into preview-placement heuristics.
+
+    These parameters control where seeds and sinks are placed relative to each
+    source. They are intentionally separated from :class:`FieldLineSettings`
+    because they affect preview layout rather than the tracer itself.
+    """
+    return FieldLinePreviewParameters(
+        seed_offset_scale=scene_settings.field_line_seed_offset_scale,
+        sink_offset_scale=scene_settings.field_line_sink_offset_scale,
+        sink_radius_scale=scene_settings.field_line_sink_radius_scale,
     )
 
 

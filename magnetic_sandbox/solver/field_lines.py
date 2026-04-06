@@ -13,6 +13,7 @@ from .math import Vec3, add, length, normalize, scale
 from .models import FieldLineSettings, IntegratorMode
 
 FieldSampler = Callable[[Vec3], Vec3]
+TraceSegmentTerminator = Callable[[Vec3, Vec3], Vec3 | None]
 
 
 def trace_field_line(
@@ -20,6 +21,7 @@ def trace_field_line(
     sample_field: FieldSampler,
     settings: FieldLineSettings,
     direction: int = 1,
+    segment_terminator: TraceSegmentTerminator | None = None,
 ) -> list[Vec3]:
     """Trace a single half-streamline from a seed point.
 
@@ -28,9 +30,12 @@ def trace_field_line(
 
     - the maximum number of steps is reached
     - the sampled field becomes too weak
+    - an optional segment terminator reports that the line reached a sink or
+      other early-stop condition
 
-    Sink-based termination is not implemented yet, which is why long loops can
-    currently continue orbiting until they hit ``max_steps``.
+    The tracer itself stays agnostic about *why* a line should stop early. That
+    decision is delegated to ``segment_terminator`` so preview builders can
+    provide sink logic without hard-coding it into the general integrator.
     """
     sign = 1.0 if direction >= 0 else -1.0
     points = [seed]
@@ -53,7 +58,14 @@ def trace_field_line(
         else:
             direction_vector = normalize(field)
 
-        point = add(point, scale(direction_vector, settings.step_size * sign))
+        next_point = add(point, scale(direction_vector, settings.step_size * sign))
+        if segment_terminator is not None:
+            terminated_point = segment_terminator(point, next_point)
+            if terminated_point is not None:
+                points.append(terminated_point)
+                break
+
+        point = next_point
         points.append(point)
 
     return points
@@ -63,8 +75,9 @@ def trace_bidirectional_field_line(
     seed: Vec3,
     sample_field: FieldSampler,
     settings: FieldLineSettings,
+    segment_terminator: TraceSegmentTerminator | None = None,
 ) -> list[Vec3]:
     """Trace both directions from a seed and return a single stitched polyline."""
-    backward = trace_field_line(seed, sample_field, settings, direction=-1)
-    forward = trace_field_line(seed, sample_field, settings, direction=1)
+    backward = trace_field_line(seed, sample_field, settings, direction=-1, segment_terminator=segment_terminator)
+    forward = trace_field_line(seed, sample_field, settings, direction=1, segment_terminator=segment_terminator)
     return list(reversed(backward[1:])) + forward

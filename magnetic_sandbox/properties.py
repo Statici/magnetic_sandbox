@@ -112,6 +112,30 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         min=0.0,
         precision=7,
     )
+    field_line_seed_offset_scale: FloatProperty(
+        name="Seed Offset",
+        description="Multiplier on magnet size used to place field-line seeds away from the source center",
+        default=0.35,
+        min=0.01,
+        soft_max=2.0,
+        precision=3,
+    )
+    field_line_sink_offset_scale: FloatProperty(
+        name="Sink Offset",
+        description="Multiplier on magnet size used to place sink centers away from the source center",
+        default=0.35,
+        min=0.01,
+        soft_max=2.0,
+        precision=3,
+    )
+    field_line_sink_radius_scale: FloatProperty(
+        name="Sink Radius",
+        description="Multiplier on magnet thickness used for the sink sphere radius",
+        default=0.35,
+        min=0.01,
+        soft_max=2.0,
+        precision=3,
+    )
     dipole_transition_screen_fraction: FloatProperty(
         name="Dipole LOD Threshold",
         description="Internal threshold for switching small viewport magnets to dipole preview",
