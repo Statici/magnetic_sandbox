@@ -1,4 +1,9 @@
-"""Shared runtime state for viewport previews and cached data."""
+"""Shared runtime state for viewport previews and cached data.
+
+This state is intentionally transient. It should never be treated as the source
+of truth for user data inside a blend file. Its job is simply to remember what
+the viewport preview last built and whether it needs to be rebuilt again.
+"""
 
 from __future__ import annotations
 
@@ -19,6 +24,7 @@ class RuntimeState:
         return bool(self.dirty_reasons)
 
     def mark_dirty(self, reason: str) -> None:
+        """Record that something changed and the preview may be stale."""
         self.revision += 1
         self.dirty_reasons.append(reason)
 

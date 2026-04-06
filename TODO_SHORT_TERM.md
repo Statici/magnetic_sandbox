@@ -6,6 +6,8 @@
 - Validate the field-line preview path inside Blender and tune defaults
 - Validate that the current property model still feels right now that the first render path exists
 - Decide what the first clutter-reduction controls should be
+- Add line termination sinks so traces can stop near destinations instead of only at `max_steps`
+- Explore a cached or grid-backed preview mode for scenes with many magnets
 
 ## Recently Completed
 
@@ -34,6 +36,8 @@
 - Decide how live updates should work during object transforms
 - Decide what is baked geometry versus temporary viewport overlay
 - Decide how field-line clutter reduction should work in v1
+- Design a cheap sink heuristic so lines can terminate near poles or other meaningful targets
+- Decide how to bias seeding toward lines that connect to other magnets without exploding cost
 
 ## Near-Term Engineering Tasks
 
@@ -43,6 +47,8 @@
 - Add a simple benchmark scene builder using the preset definitions
 - Build a reference solver for one primitive
 - Add recompute invalidation when a source magnet moves or changes
+- Prototype sink-based termination in the field-line tracer
+- Prototype a cached or grid-backed sampler and compare it against direct evaluation
 
 ## Near-Term Testing Tasks
 

@@ -1,4 +1,9 @@
-"""Field-line / streamline integration helpers."""
+"""Field-line / streamline integration helpers.
+
+The functions here know how to *follow* a field once a sampler is provided.
+They do not know where the field comes from. That separation lets the same
+tracing code work with direct sampling, cached grids, or future native backends.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +21,17 @@ def trace_field_line(
     settings: FieldLineSettings,
     direction: int = 1,
 ) -> list[Vec3]:
-    """Trace a single half-streamline from a seed point."""
+    """Trace a single half-streamline from a seed point.
+
+    The tracer walks in fixed-size steps along the local field direction. It
+    stops when:
+
+    - the maximum number of steps is reached
+    - the sampled field becomes too weak
+
+    Sink-based termination is not implemented yet, which is why long loops can
+    currently continue orbiting until they hit ``max_steps``.
+    """
     sign = 1.0 if direction >= 0 else -1.0
     points = [seed]
     point = seed
@@ -27,6 +42,9 @@ def trace_field_line(
             break
 
         if settings.integrator == IntegratorMode.RK2:
+            # RK2 samples the field at an estimated midpoint, which usually
+            # gives smoother curves than plain Euler tracing for a small extra
+            # cost.
             midpoint = add(point, scale(normalize(field), 0.5 * settings.step_size * sign))
             midpoint_field = sample_field(midpoint)
             if length(midpoint_field) < settings.min_field_strength:

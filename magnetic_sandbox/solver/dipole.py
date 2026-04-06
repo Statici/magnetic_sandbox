@@ -1,4 +1,9 @@
-"""Point-dipole helper functions for previews and tests."""
+"""Point-dipole helper functions for previews and tests.
+
+This is the current field model used by the first viewport preview. It is fast
+and simple, but it is only an approximation for finite magnets, especially in
+the near field.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +21,11 @@ def dipole_field_at_point(
     source: MagnetSource,
     soften_radius: float = 1.0e-6,
 ) -> Vec3:
-    """Evaluate the magnetic field of a dipole approximation at a point."""
+    """Evaluate the magnetic field of a dipole approximation at a point.
+
+    ``soften_radius`` prevents the field from exploding to infinity near the
+    source center. This keeps tracing numerically stable for preview purposes.
+    """
     moment = source.estimated_dipole_moment()
     offset = subtract(point, source.position)
     radius_squared = max(dot(offset, offset), soften_radius * soften_radius)

@@ -1,4 +1,9 @@
-"""Add-on preferences."""
+"""Add-on preferences.
+
+This is currently light on functionality, but it is the right place for any
+future developer toggles or user-level defaults that should apply across blend
+files rather than living inside a specific scene.
+"""
 
 from __future__ import annotations
 

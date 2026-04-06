@@ -1,4 +1,9 @@
-"""Convert Blender scene data into solver-friendly source models."""
+"""Convert Blender scene data into solver-friendly source models.
+
+The solver package should not need to know anything about Blender objects or
+Blender property groups. This module is the translation layer between those two
+worlds.
+"""
 
 from __future__ import annotations
 
@@ -37,7 +42,15 @@ def iter_scene_magnet_sources(scene) -> list[MagnetSource]:
 
 
 def magnet_source_from_object(obj) -> MagnetSource:
-    """Build a solver-facing magnetic source from a Blender object."""
+    """Build a solver-facing magnetic source from a Blender object.
+
+    The current mapping is deliberately straightforward:
+
+    - object location becomes source position
+    - object dimensions become primitive size
+    - object rotation maps the chosen local magnetization axis into world space
+    - Blender-side magnetic properties become solver-side source metadata
+    """
     magnet_props = obj.magnetic_sandbox
     orientation_matrix = obj.matrix_world.to_quaternion().to_matrix()
     axis_world = orientation_matrix @ Vector(_AXIS_TO_VECTOR[magnet_props.magnetization_axis])
@@ -46,6 +59,8 @@ def magnet_source_from_object(obj) -> MagnetSource:
         name=obj.name,
         shape=_SHAPE_LOOKUP[magnet_props.shape],
         position=_vector_to_tuple(obj.matrix_world.translation),
+        # A tiny minimum size avoids zero-volume edge cases when users flatten
+        # or collapse an object in Blender.
         size=tuple(max(abs(component), 1.0e-6) for component in obj.dimensions),
         orientation=tuple(_vector_to_tuple(row) for row in orientation_matrix),
         magnetization_axis=normalize(_vector_to_tuple(axis_world)),

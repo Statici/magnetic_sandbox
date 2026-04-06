@@ -1,4 +1,14 @@
-"""Viewport field-line preview drawing."""
+"""Viewport field-line preview drawing.
+
+This module owns the Blender-facing part of the field-line preview:
+
+- convert the current scene into a preview snapshot
+- build a GPU batch from that snapshot
+- draw the batch in the 3D View
+
+It deliberately does *not* contain the field math itself. That logic stays in
+the solver package so it can be tested outside Blender.
+"""
 
 from __future__ import annotations
 
@@ -53,7 +63,12 @@ def remove_field_line_draw_handler() -> None:
 
 
 def rebuild_field_line_preview(scene) -> dict[str, object] | None:
-    """Rebuild the current field-line preview snapshot."""
+    """Rebuild the current field-line preview snapshot.
+
+    The snapshot is a compact, draw-ready record of the current preview state.
+    Keeping it cached means the draw callback can stay small and only rebuild
+    when something relevant changes.
+    """
     scene_settings = getattr(scene, "magnetic_sandbox", None)
     if scene_settings is None or not scene_settings.enable_visualization:
         runtime_state().field_line_preview_snapshot = None
@@ -88,7 +103,13 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
 
 
 def build_field_line_settings(scene_settings) -> FieldLineSettings:
-    """Translate scene properties into solver-facing field-line settings."""
+    """Translate scene properties into solver-facing field-line settings.
+
+    The current mapping is intentionally simple:
+
+    - ``FAST`` uses Euler tracing
+    - other quality modes use RK2 tracing
+    """
     integrator = IntegratorMode.EULER if scene_settings.quality_mode == "FAST" else IntegratorMode.RK2
     return FieldLineSettings(
         step_size=scene_settings.field_line_step_size,
@@ -137,7 +158,11 @@ def _draw_field_lines() -> None:
 
 
 def _draw_snapshot(snapshot: dict[str, object]) -> None:
-    """Draw the current field-line snapshot as GPU polylines."""
+    """Draw the current field-line snapshot as GPU polylines.
+
+    The batch is cached inside the snapshot so we do not rebuild GPU geometry on
+    every frame unless the underlying preview changes.
+    """
     import gpu
     from gpu_extras.batch import batch_for_shader
 
@@ -158,6 +183,8 @@ def _draw_snapshot(snapshot: dict[str, object]) -> None:
     try:
         gpu.state.blend_set("ALPHA")
         gpu.state.depth_test_set("LESS_EQUAL")
+        # ``POLYLINE_UNIFORM_COLOR`` expects the viewport size and line width as
+        # uniforms so it can keep line thickness visually consistent on screen.
         shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
         shader.uniform_float("lineWidth", snapshot["line_width"])
         shader.uniform_float("color", snapshot["line_color"])

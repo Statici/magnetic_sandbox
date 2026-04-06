@@ -1,4 +1,15 @@
-"""Central add-on registration helpers."""
+"""Central add-on registration helpers.
+
+Blender add-ons tend to accumulate registration logic in many places. This file
+keeps that work centralized so the enable/disable flow is easy to inspect:
+
+1. register Blender classes
+2. attach Blender properties
+3. install draw hooks
+4. install depsgraph/load handlers
+
+Unregistration happens in the reverse order.
+"""
 
 from __future__ import annotations
 
@@ -24,6 +35,8 @@ def register_addon() -> None:
     for cls in CLASSES:
         bpy.utils.register_class(cls)
 
+    # These steps are split out because Blender properties, handlers, and draw
+    # callbacks are not plain classes and need custom setup/teardown.
     register_properties()
     register_visualization()
     register_handlers()

@@ -35,6 +35,8 @@ The repository now contains:
 - A bar magnet and a cylindrical magnet should not collapse to the same visual field at close range
 - Readability features are as important as raw field computation
 - Blender integration for arbitrary custom force fields is likely harder than viewport visualization and should not block early milestones
+- Early Blender validation showed the first preview path is usable but still limited by simple seed placement and max-step-only termination
+- Performance currently scales poorly with object count because the preview directly samples every source at every trace step
 
 ## Risks Identified
 
@@ -42,6 +44,7 @@ The repository now contains:
 - Streamline rendering can become visually cluttered without careful seeding and density controls
 - Live scene updates may require careful caching and debouncing to remain responsive
 - Overcommitting to Blender physics integration too early could slow core progress
+- Long-running traces can loop repeatedly without a sink-based termination rule
 
 ## What Has Been Produced
 

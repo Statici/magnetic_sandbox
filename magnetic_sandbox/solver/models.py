@@ -1,4 +1,8 @@
-"""Solver-facing data models."""
+"""Solver-facing data models.
+
+These classes define the language the solver uses internally. Blender-specific
+types get translated into these records by :mod:`magnetic_sandbox.scene_bridge`.
+"""
 
 from __future__ import annotations
 
@@ -36,7 +40,25 @@ def identity_matrix() -> Mat3:
 
 @dataclass(frozen=True)
 class MagnetSource:
-    """A solver-facing magnet source built from Blender scene data."""
+    """A solver-facing magnet source built from Blender scene data.
+
+    Attributes:
+        name:
+            Human-readable identifier, usually copied from the Blender object.
+        shape:
+            The analytic primitive type chosen by the user.
+        position:
+            Source center in world space.
+        size:
+            Primitive dimensions in world space.
+        orientation:
+            World-space rotation basis. This is stored now for future finite-
+            shape work even though the current dipole preview does not use it.
+        magnetization_axis:
+            Unit vector that points along the magnetization direction.
+        magnetization_strength:
+            Relative scalar strength used by the current preview solver.
+    """
 
     name: str
     shape: MagnetShape
@@ -47,7 +69,11 @@ class MagnetSource:
     magnetization_strength: float
 
     def estimated_volume(self) -> float:
-        """Estimate volume from the object's analytic primitive dimensions."""
+        """Estimate volume from the object's analytic primitive dimensions.
+
+        This is currently used to give the dipole preview a simple notion of
+        total magnetic moment. It is not yet a high-fidelity finite-shape model.
+        """
         if self.shape == MagnetShape.CYLINDER:
             radius_x = max(self.size[0] * 0.5, 0.0)
             radius_y = max(self.size[1] * 0.5, 0.0)
@@ -63,7 +89,11 @@ class MagnetSource:
 
 @dataclass(frozen=True)
 class FieldLineSettings:
-    """Integrator settings shared across field-line tracing."""
+    """Integrator settings shared across field-line tracing.
+
+    These settings intentionally describe tracing behavior only. They do not
+    decide how the field itself is sampled or cached.
+    """
 
     step_size: float = 0.25
     max_steps: int = 96

@@ -1,4 +1,9 @@
-"""Operators for tagging magnets and refreshing viewport previews."""
+"""Operators for tagging magnets and refreshing viewport previews.
+
+These are the user actions exposed in Blender's UI. The operators are small on
+purpose: they mostly update Blender-side state, mark the runtime preview dirty,
+and delegate the expensive work to the visualization layer.
+"""
 
 from __future__ import annotations
 
@@ -10,11 +15,14 @@ from .visualization import rebuild_field_line_preview, request_field_line_redraw
 
 
 def _request_preview_refresh(context: bpy.types.Context, reason: str) -> None:
+    """Mark the preview dirty and optionally rebuild immediately."""
     state = runtime_state()
     state.mark_dirty(reason)
 
     scene_settings = context.scene.magnetic_sandbox
     if scene_settings.update_policy == "AUTO":
+        # Auto mode keeps the viewport feeling live while still routing all
+        # heavy work through one preview builder.
         rebuild_field_line_preview(context.scene)
 
     request_field_line_redraw(context)
@@ -59,7 +67,11 @@ class MAGNETIC_SANDBOX_OT_unmark_active_as_magnet(Operator):
 
 
 class MAGNETIC_SANDBOX_OT_refresh_field(Operator):
-    """Manually rebuild the current field-line preview snapshot."""
+    """Manually rebuild the current field-line preview snapshot.
+
+    This is useful when the scene is in manual update mode or when the user
+    simply wants an explicit "refresh now" button while debugging.
+    """
 
     bl_idname = "magnetic_sandbox.refresh_field"
     bl_label = "Refresh Field"

@@ -1,4 +1,12 @@
-"""Blender add-on entry point for Magnetic Sandbox."""
+"""Blender add-on entry point for Magnetic Sandbox.
+
+This file stays intentionally small. Blender imports this module first, reads
+``bl_info``, and then calls :func:`register` / :func:`unregister` when the
+add-on is enabled or disabled.
+
+All real setup work is delegated to :mod:`magnetic_sandbox.registration` so the
+entry point remains easy to reason about.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +22,11 @@ bl_info = {
 
 
 def register() -> None:
-    """Register the add-on inside Blender."""
+    """Register the add-on inside Blender.
+
+    Importing ``bpy``-dependent modules here avoids import errors when the
+    package is loaded by a normal Python test runner instead of Blender.
+    """
     try:
         from .registration import register_addon
     except ModuleNotFoundError as exc:

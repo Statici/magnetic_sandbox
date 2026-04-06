@@ -1,4 +1,10 @@
-"""Blender handlers for cache invalidation and preview refreshes."""
+"""Blender handlers for cache invalidation and preview refreshes.
+
+Handlers are where the add-on reacts to Blender events that happen outside our
+own operators, such as transforms, file loads, and animation-driven changes.
+The handlers here do not rebuild heavy geometry directly unless requested by the
+draw path; they mainly mark the preview dirty and trigger redraws.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +16,7 @@ from .visualization import request_field_line_redraw
 
 
 def _update_affects_preview(datablock) -> bool:
+    """Return whether a depsgraph update should invalidate the preview."""
     if isinstance(datablock, bpy.types.Scene):
         return True
 
@@ -38,6 +45,8 @@ def magnetic_sandbox_depsgraph_update_post(scene, depsgraph) -> None:
         if not _update_affects_preview(update.id):
             continue
 
+        # We only need to know that *something* relevant changed; the next draw
+        # pass can decide whether to rebuild immediately.
         runtime_state().mark_dirty(f"depsgraph:{update.id.name}")
         request_field_line_redraw()
         break

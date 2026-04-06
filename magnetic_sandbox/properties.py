@@ -1,4 +1,13 @@
-"""Blender property groups for scene and object state."""
+"""Blender property groups for scene and object state.
+
+These properties are the public data model that Blender users interact with.
+They are split into:
+
+- scene settings
+  - how the preview is generated and displayed
+- object settings
+  - which objects act as magnetic sources and how they are interpreted
+"""
 
 from __future__ import annotations
 
@@ -45,7 +54,12 @@ VISUALIZATION_MODE_ITEMS = (
 
 
 class MagneticSandboxSceneProperties(PropertyGroup):
-    """Scene-level settings for the active magnetic visualization."""
+    """Scene-level settings for the active magnetic visualization.
+
+    These settings affect how the preview is generated for the entire scene.
+    They are intentionally small for now so we can validate the core UX before
+    growing a larger control surface.
+    """
 
     enable_visualization: BoolProperty(
         name="Enable Visualization",
@@ -109,7 +123,12 @@ class MagneticSandboxSceneProperties(PropertyGroup):
 
 
 class MagneticSandboxMagnetProperties(PropertyGroup):
-    """Object-level properties for tagged magnet sources."""
+    """Object-level properties for tagged magnet sources.
+
+    The current solver uses the object's transform and dimensions as part of the
+    source description. These properties only capture the magnetic meaning we
+    want to layer on top of a normal Blender object.
+    """
 
     is_source: BoolProperty(
         name="Magnet Source",
@@ -145,7 +164,12 @@ CLASSES = (
 
 
 def register_properties() -> None:
-    """Attach the property groups to Scene and Object."""
+    """Attach the property groups to Scene and Object.
+
+    Blender property groups are attached at runtime instead of declared in
+    ``bl_info``. That keeps the rest of the code free to access
+    ``scene.magnetic_sandbox`` and ``object.magnetic_sandbox`` directly.
+    """
     bpy.types.Scene.magnetic_sandbox = PointerProperty(type=MagneticSandboxSceneProperties)
     bpy.types.Object.magnetic_sandbox = PointerProperty(type=MagneticSandboxMagnetProperties)
 

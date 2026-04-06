@@ -1,4 +1,9 @@
-"""Shared constants for the Magnetic Sandbox add-on."""
+"""Shared constants for the Magnetic Sandbox add-on.
+
+Only values that are used across multiple modules should live here. This file
+is meant to stay boring and predictable so that package-wide settings have one
+obvious home.
+"""
 
 from __future__ import annotations
 

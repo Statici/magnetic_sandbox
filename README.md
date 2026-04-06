@@ -63,6 +63,57 @@ The likely implementation shape is:
 - field lines as the first user-facing visualization mode
 - direct per-sample dipole evaluation as the first working preview strategy
 
+## Architecture Overview
+
+The current add-on is split into three broad layers:
+
+- Blender integration
+  - registration, UI panels, operators, handlers, and Blender data properties
+- Solver
+  - Blender-independent math, source models, dipole field evaluation, and streamline tracing
+- Visualization
+  - conversion of solver output into viewport draw batches
+
+The intent is to keep Blender-specific concerns out of the solver as much as possible. That makes the core logic easier to test outside Blender and leaves room to accelerate the expensive parts later without rewriting the UI layer.
+
+## Code Map
+
+The main package is [magnetic_sandbox](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox).
+
+- [magnetic_sandbox/__init__.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/__init__.py)
+  - Blender add-on entry point and `bl_info`
+- [magnetic_sandbox/registration.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/registration.py)
+  - central register/unregister orchestration
+- [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
+  - scene-level and object-level Blender properties
+- [magnetic_sandbox/operators.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/operators.py)
+  - user actions like tagging magnets and refreshing the field
+- [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
+  - the `Magnetics` sidebar UI in the 3D View
+- [magnetic_sandbox/handlers.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/handlers.py)
+  - depsgraph and load handlers that invalidate cached previews
+- [magnetic_sandbox/runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/runtime.py)
+  - transient in-memory state for dirty flags and preview snapshots
+- [magnetic_sandbox/scene_bridge.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/scene_bridge.py)
+  - conversion from Blender objects into solver-facing magnet sources
+- [magnetic_sandbox/solver/](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver)
+  - pure Python field math and field-line generation helpers
+- [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
+  - viewport drawing for the current field-line preview
+
+## Current Data Flow
+
+The field-line preview currently works like this:
+
+1. A Blender object is tagged as a magnet source.
+2. Scene and object properties are converted into `MagnetSource` records.
+3. The preview builder creates seed points near the positive pole of each source.
+4. The solver samples the aggregate dipole field at each integration step.
+5. The traced polylines are stored as a preview snapshot.
+6. The viewport module converts that snapshot into a GPU line batch and draws it in the 3D View.
+
+This is intentionally simple. It is a good first end-to-end path, but it is not yet the final architecture for performance-heavy scenes.
+
 ## Initial Repository Layout
 
 The repository now contains an initial scaffold:
@@ -87,6 +138,33 @@ The add-on should eventually support:
 
 The visual output should stay understandable, not just dense. Readability features are part of the core product, not polish.
 
+## Current Preview Behavior
+
+As of the current prototype:
+
+- field lines are seeded near the positive pole of each source
+- the field itself is evaluated using a point-dipole approximation
+- line tracing stops only when the field gets weak enough or the maximum step count is reached
+- the result is drawn directly in the viewport using Blender's GPU polyline shader
+
+This means the current preview is useful for proving interaction, update flow, and general UX, but it still has known shortcomings:
+
+- seed placement is only a simple ring distribution
+- no explicit sink logic exists yet, so long traces can loop around repeatedly
+- performance scales poorly with high object counts because every sample sums every source
+- the UI already exposes cuboid and cylinder source types, but the preview field still uses dipole evaluation rather than a finite-shape field model
+- clutter reduction is still minimal
+
+## Likely Next Technical Steps
+
+Based on current testing, the most likely next improvements are:
+
+- add termination sinks so lines can end cleanly near magnet poles
+- improve seeding so lines are more likely to connect between distant magnets
+- add clutter-reduction rules before simply increasing seed count
+- explore a cached or grid-backed field representation for larger scenes
+- eventually replace dipole-only preview evaluation with a better finite-shape approximation
+
 ## Accuracy Philosophy
 
 This is not meant to compete with a serious FEA package.
@@ -108,6 +186,13 @@ Testing should cover:
 - UI workflows
 - benchmark scenes for performance regression tracking
 
+The current test layout is:
+
+- [tests/unit](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit)
+  - pure Python tests for solver behavior
+- [tests/blender](/c:/Users/htregill/Downloads/Blender_magsim/tests/blender)
+  - Blender-specific smoke tests that are expected to run inside Blender or with `bpy`
+
 ## Repository Status
 
-The repository is currently in project-definition mode. Core implementation has not started yet.
+The repository is now in early prototype mode. The add-on loads, magnet sources can be tagged, and the first field-line viewport preview path is implemented.

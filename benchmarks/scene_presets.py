@@ -1,7 +1,7 @@
 """Static benchmark scene descriptions.
 
 These presets are intentionally Blender-agnostic so they can be used by future
-scene generators, tests, or benchmark harnesses.
+scene generators, tests, or benchmark harnesses without importing ``bpy``.
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class BenchmarkMagnetSpec:
+    """One magnet placement inside a benchmark scene preset."""
+
     name: str
     shape: str
     location: tuple[float, float, float]
@@ -22,6 +24,8 @@ class BenchmarkMagnetSpec:
 
 @dataclass(frozen=True)
 class BenchmarkScenePreset:
+    """A named collection of benchmark magnets and a short description."""
+
     name: str
     description: str
     magnets: tuple[BenchmarkMagnetSpec, ...]

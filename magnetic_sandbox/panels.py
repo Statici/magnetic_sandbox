@@ -1,4 +1,13 @@
-"""UI panels for the Magnetic Sandbox add-on."""
+"""UI panels for the Magnetic Sandbox add-on.
+
+The current UI is intentionally compact:
+
+- one scene-level panel for preview settings
+- one active-object panel for magnet tagging and source parameters
+
+This keeps the first prototype easy to scan while we learn which controls are
+actually needed.
+"""
 
 from __future__ import annotations
 
@@ -21,6 +30,8 @@ class VIEW3D_PT_magnetic_sandbox(Panel):
         layout = self.layout
         scene_settings = context.scene.magnetic_sandbox
 
+        # Global preview controls live at the top because they affect every
+        # magnet in the scene.
         layout.prop(scene_settings, "enable_visualization")
         layout.prop(scene_settings, "visualization_mode")
         layout.prop(scene_settings, "update_policy")
@@ -37,7 +48,12 @@ class VIEW3D_PT_magnetic_sandbox(Panel):
 
 
 class VIEW3D_PT_magnetic_sandbox_active_object(Panel):
-    """Active-object magnet controls."""
+    """Active-object magnet controls.
+
+    This panel uses the selected Blender object as the editing target rather
+    than creating a custom object type. That keeps scene authoring familiar and
+    lowers the amount of Blender integration required in the early prototype.
+    """
 
     bl_label = "Active Magnet"
     bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object"

@@ -1,4 +1,18 @@
-"""Helpers for building a direct-evaluation field-line preview."""
+"""Helpers for building a direct-evaluation field-line preview.
+
+This module answers the question: "Given a set of magnet sources and some trace
+settings, what line segments should we draw in the viewport right now?"
+
+The current strategy is intentionally straightforward:
+
+1. distribute seed points near each source's positive pole
+2. sample the aggregate dipole field directly at each integration step
+3. trace one forward streamline from each seed
+4. flatten the result into GPU-friendly coordinates and line indices
+
+This is a useful prototype path, but it is also the place where we expect to
+revisit performance and clutter behavior later.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +28,11 @@ from .models import FieldLineSettings, MagnetSource
 
 @dataclass(frozen=True)
 class FieldLinePreviewGeometry:
-    """GPU-friendly line geometry generated from traced field lines."""
+    """GPU-friendly line geometry generated from traced field lines.
+
+    ``coords`` and ``indices`` are shaped to match what Blender's
+    ``batch_for_shader`` helper expects for line drawing.
+    """
 
     coords: tuple[Vec3, ...]
     indices: tuple[tuple[int, int], ...]
@@ -27,10 +45,18 @@ def build_field_line_preview_geometry(
     total_seed_count: int,
     settings: FieldLineSettings,
 ) -> FieldLinePreviewGeometry:
-    """Generate direct-sampled field-line preview geometry."""
+    """Generate direct-sampled field-line preview geometry.
+
+    The preview currently evaluates every source for every traced sample. That
+    makes the implementation easy to understand, but it also means performance
+    degrades with both source count and trace density.
+    """
     if not sources or total_seed_count <= 0:
         return FieldLinePreviewGeometry(coords=(), indices=(), line_count=0, seed_count=0)
 
+    # The soften radius is a simple guard against singularities at the source.
+    # Tying it loosely to source size makes it scale more naturally across very
+    # small and very large magnets.
     soften_radius = max(max(source.size) for source in sources) * 0.05
     soften_radius = max(soften_radius, 1.0e-4)
     sample_field = lambda point: aggregate_dipole_field_at_point(point, sources, soften_radius=soften_radius)
@@ -42,6 +68,9 @@ def build_field_line_preview_geometry(
 
     for source, seed_budget in zip(sources, _allocate_seed_counts(len(sources), total_seed_count), strict=True):
         for seed in build_positive_pole_seeds(source, seed_budget):
+            # We currently trace only one direction away from the positive pole.
+            # This keeps the preview simple, but it also contributes to the
+            # current "seed placement matters a lot" behavior for wide scenes.
             polyline = trace_field_line(seed, sample_field, settings, direction=1)
             if len(polyline) < 2:
                 continue
@@ -64,7 +93,12 @@ def build_field_line_preview_geometry(
 
 
 def build_positive_pole_seeds(source: MagnetSource, seed_count: int) -> list[Vec3]:
-    """Distribute seed points in a ring around the source's positive pole."""
+    """Distribute seed points in a ring around the source's positive pole.
+
+    The offset keeps seeds away from the singular center of the dipole field.
+    The ring shape is a simple first guess; smarter seeding will likely be one
+    of the next quality improvements.
+    """
     if seed_count <= 0:
         return []
 
@@ -92,7 +126,10 @@ def build_positive_pole_seeds(source: MagnetSource, seed_count: int) -> list[Vec
 
 
 def orthonormal_basis(axis: Vec3) -> tuple[Vec3, Vec3]:
-    """Return two unit vectors perpendicular to the given unit axis."""
+    """Return two unit vectors perpendicular to the given unit axis.
+
+    This is used to build the local ring plane for seed placement.
+    """
     reference = (0.0, 0.0, 1.0)
     if abs(axis[2]) > 0.9:
         reference = (0.0, 1.0, 0.0)
