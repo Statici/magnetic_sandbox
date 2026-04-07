@@ -66,6 +66,7 @@ The repository now contains:
 - viewport field-line drawing path in [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
 - preview geometry tests in [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
 - code index in [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md)
+- solver acceleration decision record in [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md)
 
 ## Next Milestone
 

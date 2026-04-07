@@ -8,6 +8,7 @@
 - Decide what the first clutter-reduction controls should be
 - Explore a cached or grid-backed preview mode for scenes with many magnets
 - Tune sink placement so termination feels natural across different source sizes and separations
+- Define the first backend-neutral batch solver API for future native multicore work
 
 ## Recently Completed
 

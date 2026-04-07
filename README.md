@@ -80,6 +80,8 @@ The intent is to keep Blender-specific concerns out of the solver as much as pos
 
 The main package is [magnetic_sandbox](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox).
 
+Architecture decisions are tracked separately in [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md) when they are important enough to shape multiple future milestones.
+
 - [magnetic_sandbox/__init__.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/__init__.py)
   - Blender add-on entry point and `bl_info`
 - [magnetic_sandbox/registration.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/registration.py)

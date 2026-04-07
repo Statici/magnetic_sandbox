@@ -23,6 +23,9 @@ retired.
   - near-term engineering and design priorities
 - [TODO_LONG_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_LONG_TERM.md)
   - longer-term goals and deferred ideas
+- [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md)
+  - accepted architecture decision for solver acceleration
+  - chooses native multicore acceleration first and optional GPU acceleration second
 
 ## Blender Integration
 
