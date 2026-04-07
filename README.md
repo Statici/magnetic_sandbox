@@ -85,6 +85,8 @@ Architecture decisions are tracked separately in [docs/ADR_001_solver_accelerati
 
 Longer-range system plans that current work must remain compatible with are tracked in [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md).
 
+The smallest current solver seam for upcoming acceleration work is tracked in [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md).
+
 - [magnetic_sandbox/__init__.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/__init__.py)
   - Blender add-on entry point and `bl_info`
 - [magnetic_sandbox/registration.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/registration.py)
@@ -103,6 +105,8 @@ Longer-range system plans that current work must remain compatible with are trac
   - conversion from Blender objects into solver-facing magnet sources
 - [magnetic_sandbox/solver/](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver)
   - pure Python field math and field-line generation helpers
+- [magnetic_sandbox/solver/backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/backend.py)
+  - minimal backend-neutral seam for batched field evaluation
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - viewport drawing for the current field-line preview
 
@@ -184,6 +188,7 @@ Based on current testing, the most likely next improvements are:
 - improve seeding so lines are more likely to connect between distant magnets
 - add clutter-reduction rules before simply increasing seed count
 - explore a cached or grid-backed field representation for larger scenes
+- move the first hot path behind the new batched field-evaluation seam
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
 - keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 

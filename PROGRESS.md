@@ -9,6 +9,7 @@ The repository now contains:
 - a Blender add-on package
 - Blender property, operator, and panel registration
 - a pure Python solver seam
+- a minimal backend-neutral batch field-evaluation seam
 - a point-dipole helper for preview work
 - a direct-evaluation field-line preview builder
 - a GPU polyline viewport drawing path for field lines
@@ -27,6 +28,7 @@ The repository now contains:
 - Visualization should be viewport-driven and avoid excessive scene clutter
 - Python is expected to manage Blender integration; heavier numeric work should remain separable for future acceleration
 - Current solver and acceleration work must remain compatible with a future rigid-body permanent-magnet simulation bridge
+- The first explicit acceleration seam should stay intentionally small: batched field evaluation first, broader solver APIs later
 - The first visible preview path uses direct per-sample dipole evaluation
 - The first preview path now uses heuristic sink-based termination near negative poles
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
@@ -43,6 +45,7 @@ The repository now contains:
 - A future simulation bridge likely needs force/torque queries for moving source/receiver bodies rather than only a one-way field-effector model
 - Early Blender validation showed the first preview path is usable but still limited by simple seed placement and tracer termination behavior
 - Performance currently scales poorly with object count because the preview directly samples every source at every trace step
+- A minimal batch field seam is enough to start multicore work without prematurely locking down cache or simulation APIs
 - Early sink-based termination is a practical readability/performance improvement, but it is still heuristic rather than physically exact
 - The first user-facing tuning controls now exist for seed/sink placement, which should make Blender-side iteration much faster
 - Multi-ring seed distribution is now explicit and test-covered instead of being a single fixed-radius ring
@@ -65,12 +68,15 @@ The repository now contains:
 - add-on scaffold in [magnetic_sandbox/__init__.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/__init__.py)
 - Blender integration scaffold in [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
 - solver scaffold in [magnetic_sandbox/solver/models.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/models.py)
+- minimal batch seam in [magnetic_sandbox/solver/backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/backend.py)
 - direct-evaluation preview builder in [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
 - viewport field-line drawing path in [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
 - preview geometry tests in [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
+- batch seam tests in [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)
 - code index in [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md)
 - solver acceleration decision record in [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md)
 - rigid-body bridge design plan in [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md)
+- minimal batch field API design note in [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md)
 
 ## Next Milestone
 
@@ -81,3 +87,4 @@ Turn the scaffold into the first visible end-to-end prototype:
 - profile direct sampling against the benchmark scenes
 - decide when to introduce caching or a more advanced backing representation
 - ensure new backend and acceleration work preserves a clean path to future force/torque queries
+- move the first accelerated implementation behind the new batch field-evaluation seam

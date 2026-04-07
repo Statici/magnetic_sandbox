@@ -29,6 +29,9 @@ retired.
 - [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md)
   - long-term design plan for a true rigid-body permanent-magnet simulation bridge
   - defines compatibility requirements that current solver work must preserve
+- [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md)
+  - the intentionally small batched field-evaluation seam for upcoming acceleration work
+  - defines the current request/result/backend interface that multicore work should start from
 
 ## Blender Integration
 
@@ -68,6 +71,14 @@ retired.
 - [magnetic_sandbox/solver/math.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/math.py)
   - `Vec3`: shared 3D tuple type alias
   - `add()`, `subtract()`, `scale()`, `cross()`, `dot()`, `length()`, `normalize()`: small vector helpers
+- [magnetic_sandbox/solver/backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/backend.py)
+  - `FieldEvaluationOptions`: small option set for batched field evaluation
+  - `FieldEvaluationRequest`: ordered batch request for sample points and sources
+  - `FieldEvaluationResult`: ordered field-vector output
+  - `FieldEvaluationBackend`: protocol for accelerated or reference backends
+  - `DirectDipoleFieldBackend`: Python reference backend for the seam
+  - `evaluate_field()`: one-shot batch helper
+  - `evaluate_field_at_point()`: single-point adapter that still uses the batch seam
 - [magnetic_sandbox/solver/models.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/models.py)
   - `MagnetShape`: analytic primitive enum
   - `IntegratorMode`: field-line integration mode enum
@@ -77,6 +88,7 @@ retired.
 - [magnetic_sandbox/solver/dipole.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/dipole.py)
   - `dipole_field_at_point()`: field of one source under the dipole approximation
   - `aggregate_dipole_field_at_point()`: sum of multiple dipole sources at one point
+  - `aggregate_dipole_field_at_points()`: ordered batched reference implementation for many points
 - [magnetic_sandbox/solver/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/field_lines.py)
   - `FieldSampler`: callable type for field evaluation
   - `TraceSegmentTerminator`: optional callback type for early line termination
@@ -109,6 +121,8 @@ retired.
 
 - [tests/unit/test_field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_field_lines.py)
   - unit tests for streamline tracing behavior
+- [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)
+  - unit tests for the minimal batch field-evaluation seam and its reference backend
 - [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
   - unit tests for seed placement and preview geometry generation
 - [tests/blender/test_addon_smoke.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/blender/test_addon_smoke.py)

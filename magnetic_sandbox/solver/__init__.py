@@ -4,7 +4,16 @@ This package re-exports the main solver building blocks so tests and higher-
 level modules can import them from one place without depending on Blender.
 """
 
-from .dipole import aggregate_dipole_field_at_point, dipole_field_at_point
+from .backend import (
+    DirectDipoleFieldBackend,
+    FieldEvaluationBackend,
+    FieldEvaluationOptions,
+    FieldEvaluationRequest,
+    FieldEvaluationResult,
+    evaluate_field,
+    evaluate_field_at_point,
+)
+from .dipole import aggregate_dipole_field_at_point, aggregate_dipole_field_at_points, dipole_field_at_point
 from .field_lines import TraceSegmentTerminator, trace_bidirectional_field_line, trace_field_line
 from .models import FieldLineSettings, IntegratorMode, MagnetShape, MagnetSource
 from .preview_lines import (
@@ -21,6 +30,11 @@ from .preview_lines import (
 )
 
 __all__ = [
+    "DirectDipoleFieldBackend",
+    "FieldEvaluationBackend",
+    "FieldEvaluationOptions",
+    "FieldEvaluationRequest",
+    "FieldEvaluationResult",
     "FieldLineSettings",
     "FieldLinePreviewGeometry",
     "FieldLinePreviewParameters",
@@ -30,6 +44,7 @@ __all__ = [
     "MagnetSource",
     "TraceSegmentTerminator",
     "aggregate_dipole_field_at_point",
+    "aggregate_dipole_field_at_points",
     "build_field_line_preview_geometry",
     "build_negative_pole_sinks",
     "build_positive_pole_seeds",
@@ -38,6 +53,8 @@ __all__ = [
     "build_sink_terminator",
     "dipole_field_at_point",
     "distribute_seeds_across_rings",
+    "evaluate_field",
+    "evaluate_field_at_point",
     "trace_bidirectional_field_line",
     "trace_field_line",
 ]

@@ -77,6 +77,7 @@ Note: "equipotentials" should be treated carefully in magnetostatics. For user-f
 - Read [README.md](/c:/Users/htregill/Downloads/Blender_magsim/README.md), [PROGRESS.md](/c:/Users/htregill/Downloads/Blender_magsim/PROGRESS.md), [TODO_SHORT_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_SHORT_TERM.md), [TODO_LONG_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_LONG_TERM.md), and [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md) before making large decisions
 - Read any accepted architecture decision records under [docs](/c:/Users/htregill/Downloads/Blender_magsim/docs) before changing systems that they cover
 - Read [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md) before changing solver boundaries, caches, or acceleration backends
+- Read [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md) before changing the batch field-evaluation seam or adding accelerated backends
 - Update the progress and todo files when scope or status changes materially
 - Update [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md) whenever meaningful reusable code is added, renamed, moved, or removed
 - Preserve the permanent-magnet-first scope unless the user explicitly broadens it

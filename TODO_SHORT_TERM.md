@@ -38,7 +38,7 @@
 
 - Specify magnet properties: dimensions, magnetization axis, strength, display controls
 - Specify scene settings: resolution, quality, preview fidelity, update mode, cache behavior
-- Decide whether to keep the first direct-evaluation path or add a cached/grid-backed mode next
+- Decide which first hot path should be moved behind the new batch field-evaluation seam
 - Decide how live updates should work during object transforms
 - Decide what is baked geometry versus temporary viewport overlay
 - Decide how field-line clutter reduction should work in v1
@@ -56,6 +56,7 @@
 - Add recompute invalidation when a source magnet moves or changes
 - Prototype a cached or grid-backed sampler and compare it against direct evaluation
 - Keep any new cache or batching work reusable for future rigid-body bridge queries
+- Implement the first multicore backend for batched field evaluation
 
 ## Near-Term Testing Tasks
 

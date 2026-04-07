@@ -51,3 +51,21 @@ def aggregate_dipole_field_at_point(
         total = add(total, dipole_field_at_point(point, source, soften_radius=soften_radius))
 
     return total
+
+
+def aggregate_dipole_field_at_points(
+    points: Iterable[Vec3],
+    sources: Iterable[MagnetSource],
+    soften_radius: float = 1.0e-6,
+) -> tuple[Vec3, ...]:
+    """Return aggregate dipole-field samples for many points.
+
+    This is the reference batched implementation used by the backend seam. It
+    is intentionally simple and still single-threaded, but it defines the
+    ordered batched behavior that accelerated backends should match.
+    """
+    sources = tuple(sources)
+    return tuple(
+        aggregate_dipole_field_at_point(point, sources, soften_radius=soften_radius)
+        for point in points
+    )
