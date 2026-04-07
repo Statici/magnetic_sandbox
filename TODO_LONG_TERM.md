@@ -25,6 +25,8 @@
 - add adaptive sampling or sparse grids
 - add native acceleration after profiling demonstrates need
 - investigate GPU compute backends only after the solver boundary is stable
+- add batch force/torque queries for magnetic rigid bodies
+- add shared source/body models so moving magnets can be both emitters and receivers
 
 ## Future Blender Integration
 
@@ -33,6 +35,8 @@
 - add field-following helper objects or probes
 - explore bridges to simulation systems without promising full native force-field parity
 - keep field visualization synchronized during animation playback
+- prototype a true rigid-body permanent-magnet bridge with force and torque support
+- keep future integration options open: custom solver loop, bake path, or limited Blender-physics adapter
 
 ## Future Testing And Tooling
 

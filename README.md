@@ -62,6 +62,7 @@ The likely implementation shape is:
 - dynamic updates driven by dependency graph changes with debounced recomputation
 - field lines as the first user-facing visualization mode
 - direct per-sample dipole evaluation as the first working preview strategy
+- all solver and acceleration work must remain compatible with a future rigid-body permanent-magnet simulation bridge
 
 ## Architecture Overview
 
@@ -74,13 +75,15 @@ The current add-on is split into three broad layers:
 - Visualization
   - conversion of solver output into viewport draw batches
 
-The intent is to keep Blender-specific concerns out of the solver as much as possible. That makes the core logic easier to test outside Blender and leaves room to accelerate the expensive parts later without rewriting the UI layer.
+The intent is to keep Blender-specific concerns out of the solver as much as possible. That makes the core logic easier to test outside Blender and leaves room to accelerate the expensive parts later without rewriting the UI layer. The same separation should also preserve a path to future force/torque queries for moving magnetic bodies rather than only viewport drawing.
 
 ## Code Map
 
 The main package is [magnetic_sandbox](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox).
 
 Architecture decisions are tracked separately in [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md) when they are important enough to shape multiple future milestones.
+
+Longer-range system plans that current work must remain compatible with are tracked in [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md).
 
 - [magnetic_sandbox/__init__.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/__init__.py)
   - Blender add-on entry point and `bl_info`
@@ -140,6 +143,20 @@ The add-on should eventually support:
 
 The visual output should stay understandable, not just dense. Readability features are part of the core product, not polish.
 
+## Future Simulation Direction
+
+The project is visualization-first today, but it is not visualization-only in
+its long-term intent.
+
+Current solver and acceleration work must remain compatible with a future
+rigid-body permanent-magnet bridge that can:
+
+- compute forces and torques on moving magnets
+- keep moving magnets synchronized as field sources
+- cooperate with gravity, momentum, and collision-driven motion
+
+That future plan is described in [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md).
+
 ## Current Preview Behavior
 
 As of the current prototype:
@@ -168,6 +185,7 @@ Based on current testing, the most likely next improvements are:
 - add clutter-reduction rules before simply increasing seed count
 - explore a cached or grid-backed field representation for larger scenes
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
+- keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 
 ## Accuracy Philosophy
 

@@ -26,6 +26,9 @@ retired.
 - [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md)
   - accepted architecture decision for solver acceleration
   - chooses native multicore acceleration first and optional GPU acceleration second
+- [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md)
+  - long-term design plan for a true rigid-body permanent-magnet simulation bridge
+  - defines compatibility requirements that current solver work must preserve
 
 ## Blender Integration
 

@@ -26,6 +26,7 @@ The repository now contains:
 - Dipole preview should eventually transition based on viewport occupancy
 - Visualization should be viewport-driven and avoid excessive scene clutter
 - Python is expected to manage Blender integration; heavier numeric work should remain separable for future acceleration
+- Current solver and acceleration work must remain compatible with a future rigid-body permanent-magnet simulation bridge
 - The first visible preview path uses direct per-sample dipole evaluation
 - The first preview path now uses heuristic sink-based termination near negative poles
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
@@ -39,6 +40,7 @@ The repository now contains:
 - A bar magnet and a cylindrical magnet should not collapse to the same visual field at close range
 - Readability features are as important as raw field computation
 - Blender integration for arbitrary custom force fields is likely harder than viewport visualization and should not block early milestones
+- A future simulation bridge likely needs force/torque queries for moving source/receiver bodies rather than only a one-way field-effector model
 - Early Blender validation showed the first preview path is usable but still limited by simple seed placement and tracer termination behavior
 - Performance currently scales poorly with object count because the preview directly samples every source at every trace step
 - Early sink-based termination is a practical readability/performance improvement, but it is still heuristic rather than physically exact
@@ -51,6 +53,7 @@ The repository now contains:
 - Streamline rendering can become visually cluttered without careful seeding and density controls
 - Live scene updates may require careful caching and debouncing to remain responsive
 - Overcommitting to Blender physics integration too early could slow core progress
+- Optimizing only for visualization output could make later rigid-body bridge work significantly harder
 - Sink heuristics may terminate lines in visually surprising ways until tuned against more scenes
 
 ## What Has Been Produced
@@ -67,6 +70,7 @@ The repository now contains:
 - preview geometry tests in [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
 - code index in [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md)
 - solver acceleration decision record in [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md)
+- rigid-body bridge design plan in [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md)
 
 ## Next Milestone
 
@@ -76,3 +80,4 @@ Turn the scaffold into the first visible end-to-end prototype:
 - tune seed placement, clutter control, and quality defaults
 - profile direct sampling against the benchmark scenes
 - decide when to introduce caching or a more advanced backing representation
+- ensure new backend and acceleration work preserves a clean path to future force/torque queries

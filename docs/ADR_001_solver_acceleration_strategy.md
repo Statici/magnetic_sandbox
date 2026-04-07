@@ -31,6 +31,7 @@ The project therefore needs an acceleration plan that:
 - takes advantage of GPUs when helpful
 - keeps GPU support optional rather than mandatory
 - avoids locking the add-on to one vendor or one graphics API
+- remains compatible with a future rigid-body permanent-magnet simulation bridge
 
 ## Decision
 
@@ -50,6 +51,8 @@ In short:
 - CPU-native acceleration first
 - GPU acceleration second
 - Python remains the coordinator, not the hot path
+
+This ADR should be read alongside [DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md), because current acceleration work must remain reusable for future force/torque queries rather than only viewport rendering.
 
 ## Why This Decision
 

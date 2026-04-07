@@ -34,6 +34,7 @@ The current scope is intentionally narrower than the earliest brainstorm:
 - Python should orchestrate the Blender add-on, UI, data flow, caching, and scene integration
 - Heavy numeric work should be isolated behind a solver boundary so it can later move to native code if needed
 - Performance matters more than high physical fidelity
+- Current optimization work must remain compatible with a future rigid-body permanent-magnet simulation bridge
 
 ## Non-Goals For Early Development
 
@@ -75,12 +76,14 @@ Note: "equipotentials" should be treated carefully in magnetostatics. For user-f
 
 - Read [README.md](/c:/Users/htregill/Downloads/Blender_magsim/README.md), [PROGRESS.md](/c:/Users/htregill/Downloads/Blender_magsim/PROGRESS.md), [TODO_SHORT_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_SHORT_TERM.md), [TODO_LONG_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_LONG_TERM.md), and [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md) before making large decisions
 - Read any accepted architecture decision records under [docs](/c:/Users/htregill/Downloads/Blender_magsim/docs) before changing systems that they cover
+- Read [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md) before changing solver boundaries, caches, or acceleration backends
 - Update the progress and todo files when scope or status changes materially
 - Update [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md) whenever meaningful reusable code is added, renamed, moved, or removed
 - Preserve the permanent-magnet-first scope unless the user explicitly broadens it
 - Prefer small, testable increments over speculative large systems
 - Profile before introducing native code complexity
 - Do not treat Blender's built-in magnetic force field as equivalent to this project's goals
+- Do not optimize the solver in ways that make future force/torque queries or moving source/receiver bodies harder to support
 - When adding code expected to matter later, document it in-place with concise module and function/class explanations rather than relying only on external docs
 
 ## Open Questions To Track

@@ -9,6 +9,7 @@
 - Explore a cached or grid-backed preview mode for scenes with many magnets
 - Tune sink placement so termination feels natural across different source sizes and separations
 - Define the first backend-neutral batch solver API for future native multicore work
+- Make sure the next solver API work is shaped for future force/torque queries, not just field-line rendering
 
 ## Recently Completed
 
@@ -43,6 +44,7 @@
 - Decide how field-line clutter reduction should work in v1
 - Decide how to bias seeding toward lines that connect to other magnets without exploding cost
 - Tune and validate the current sink heuristic against more magnet layouts
+- Define the first body-state record and force/torque query seam that future acceleration backends should preserve
 
 ## Near-Term Engineering Tasks
 
@@ -53,6 +55,7 @@
 - Build a reference solver for one primitive
 - Add recompute invalidation when a source magnet moves or changes
 - Prototype a cached or grid-backed sampler and compare it against direct evaluation
+- Keep any new cache or batching work reusable for future rigid-body bridge queries
 
 ## Near-Term Testing Tasks
 
