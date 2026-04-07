@@ -113,7 +113,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
     field_line_min_strength: FloatProperty(
         name="Min Strength",
         description="Stop tracing when the sampled field drops below this threshold",
-        default=1.0e-6,
+        default=0,
         min=0.0,
         precision=7,
     )
