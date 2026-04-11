@@ -145,23 +145,23 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         name="Seed Rings",
         description="Choose how seed rings are determined",
         items=SEED_RING_MODE_ITEMS,
-        default="MAX_PER_RING",
+        default="RING_COUNT",
     )
     field_line_max_seeds_per_ring: IntProperty(
         name="Max Seeds/Ring",
         description="Maximum number of seeds assigned to a single ring before additional rings are added",
-        default=2,
+        default=4,
         min=1,
-        soft_max=8,
-        max=64,
+        soft_max=32,
+        max=128,
     )
     field_line_seed_ring_count: IntProperty(
         name="Number of Rings",
         description="Explicit number of concentric seed rings to use",
-        default=3,
+        default=1,
         min=1,
-        soft_max=8,
-        max=64,
+        soft_max=32,
+        max=128,
     )
     field_line_sink_offset_scale: FloatProperty(
         name="Sink Offset",
