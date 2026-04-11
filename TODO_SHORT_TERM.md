@@ -8,7 +8,7 @@
 - Decide what the first clutter-reduction controls should be
 - Explore a cached or grid-backed preview mode for scenes with many magnets
 - Tune sink placement so termination feels natural across different source sizes and separations
-- Define the first backend-neutral batch solver API for future native multicore work
+- Clarify the backend API split for future native multicore work: batched field evaluation for non-tracing samples and complete-trace APIs for accelerated field lines
 - Make sure the next solver API work is shaped for future force/torque queries, not just field-line rendering
 
 ## Recently Completed
@@ -38,7 +38,8 @@
 
 - Specify magnet properties: dimensions, magnetization axis, strength, display controls
 - Specify scene settings: resolution, quality, preview fidelity, update mode, cache behavior
-- Decide which first hot path should be moved behind the new batch field-evaluation seam
+- Decide which first regular non-tracing sampled-field hot path should be moved behind the batch field-evaluation seam
+- Define the first backend complete-trace API for accelerated field lines so frontend code submits only full trace jobs and receives only completed traces
 - Decide how live updates should work during object transforms
 - Decide what is baked geometry versus temporary viewport overlay
 - Decide how field-line clutter reduction should work in v1
@@ -55,8 +56,9 @@
 - Build a reference solver for one primitive
 - Add recompute invalidation when a source magnet moves or changes
 - Prototype a cached or grid-backed sampler and compare it against direct evaluation
-- Keep any new cache or batching work reusable for future rigid-body bridge queries
-- Implement the first multicore backend for batched field evaluation
+- Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
+- Implement the first multicore backend for regular batched field-evaluation workloads
+- Prototype a multicore field-line tracer that traces each seeded line to completion inside the backend
 
 ## Near-Term Testing Tasks
 

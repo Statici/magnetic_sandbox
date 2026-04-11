@@ -85,7 +85,7 @@ Architecture decisions are tracked separately in [docs/ADR_001_solver_accelerati
 
 Longer-range system plans that current work must remain compatible with are tracked in [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md).
 
-The smallest current solver seam for upcoming acceleration work is tracked in [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md).
+The smallest current non-tracing sampled-field seam for upcoming acceleration work is tracked in [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md).
 
 - [magnetic_sandbox/__init__.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/__init__.py)
   - Blender add-on entry point and `bl_info`
@@ -107,6 +107,8 @@ The smallest current solver seam for upcoming acceleration work is tracked in [d
   - pure Python field math and field-line generation helpers
 - [magnetic_sandbox/solver/backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/backend.py)
   - minimal backend-neutral seam for batched field evaluation
+  - intended for non-tracing workloads only
+  - accelerated field-line tracing should use a separate backend API that accepts complete trace jobs and returns completed traces
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - viewport drawing for the current field-line preview
 
@@ -122,6 +124,13 @@ The field-line preview currently works like this:
 6. The viewport module converts that snapshot into a GPU line batch and draws it in the 3D View.
 
 This is intentionally simple. It is a good first end-to-end path, but it is not yet the final architecture for performance-heavy scenes.
+
+The intended accelerated direction is different from this prototype path:
+
+- regular sample workloads should use batched field evaluation
+- accelerated field-line tracing should submit complete trace jobs to the backend
+- the backend should trace each line start-to-finish and return completed polylines only
+- Blender should only submit full trace requests and consume completed trace results once tracing moves behind the backend boundary
 
 ## Initial Repository Layout
 
@@ -188,7 +197,8 @@ Based on current testing, the most likely next improvements are:
 - improve seeding so lines are more likely to connect between distant magnets
 - add clutter-reduction rules before simply increasing seed count
 - explore a cached or grid-backed field representation for larger scenes
-- move the first hot path behind the new batched field-evaluation seam
+- use the new batched field-evaluation seam for regular non-tracing sampled-field workloads
+- add a backend complete-trace path for accelerated field lines
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
 - keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 

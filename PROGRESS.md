@@ -28,7 +28,7 @@ The repository now contains:
 - Visualization should be viewport-driven and avoid excessive scene clutter
 - Python is expected to manage Blender integration; heavier numeric work should remain separable for future acceleration
 - Current solver and acceleration work must remain compatible with a future rigid-body permanent-magnet simulation bridge
-- The first explicit acceleration seam should stay intentionally small: batched field evaluation first, broader solver APIs later
+- The first explicit field-line acceleration boundary should be a backend API for complete traces from seed to finished polyline
 - The first visible preview path uses direct per-sample dipole evaluation
 - The first preview path now uses heuristic sink-based termination near negative poles
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
@@ -45,7 +45,7 @@ The repository now contains:
 - A future simulation bridge likely needs force/torque queries for moving source/receiver bodies rather than only a one-way field-effector model
 - Early Blender validation showed the first preview path is usable but still limited by simple seed placement and tracer termination behavior
 - Performance currently scales poorly with object count because the preview directly samples every source at every trace step
-- A minimal batch field seam is enough to start multicore work without prematurely locking down cache or simulation APIs
+- A minimal batch field seam is useful for regular non-tracing sample workloads and backend validation, but field-line acceleration should submit complete trace jobs to the backend and receive only completed traces
 - Early sink-based termination is a practical readability/performance improvement, but it is still heuristic rather than physically exact
 - The first user-facing tuning controls now exist for seed/sink placement, which should make Blender-side iteration much faster
 - Multi-ring seed distribution is now explicit and test-covered instead of being a single fixed-radius ring
@@ -87,4 +87,5 @@ Turn the scaffold into the first visible end-to-end prototype:
 - profile direct sampling against the benchmark scenes
 - decide when to introduce caching or a more advanced backing representation
 - ensure new backend and acceleration work preserves a clean path to future force/torque queries
-- move the first accelerated implementation behind the new batch field-evaluation seam
+- move the first regular non-tracing sampled-field workload behind the batch field-evaluation seam
+- define a backend-owned complete-trace path for accelerated field lines
