@@ -62,6 +62,7 @@ The likely implementation shape is:
 - dynamic updates driven by dependency graph changes with debounced recomputation
 - field lines as the first user-facing visualization mode
 - direct per-sample dipole evaluation as the first working preview strategy
+- complete-trace backend jobs for field-line acceleration instead of Python-side incomplete trace batching
 - all solver and acceleration work must remain compatible with a future rigid-body permanent-magnet simulation bridge
 
 ## Architecture Overview
@@ -109,8 +110,12 @@ The smallest current non-tracing sampled-field seam for upcoming acceleration wo
   - minimal backend-neutral seam for batched field evaluation
   - intended for non-tracing workloads only
   - accelerated field-line tracing should use a separate backend API that accepts complete trace jobs and returns completed traces
+- [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
+  - backend-neutral complete-trace API for field-line jobs
+  - includes the direct Python reference tracer and the current worker-process parallel backend
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - viewport drawing for the current field-line preview
+  - chooses the current trace backend and worker count from scene settings
 
 ## Current Data Flow
 
@@ -119,9 +124,10 @@ The field-line preview currently works like this:
 1. A Blender object is tagged as a magnet source.
 2. Scene and object properties are converted into `MagnetSource` records.
 3. The preview builder creates seed points near the positive pole of each source.
-4. The solver samples the aggregate dipole field at each integration step.
-5. The traced polylines are stored as a preview snapshot.
-6. The viewport module converts that snapshot into a GPU line batch and draws it in the 3D View.
+4. The preview builder creates sink spheres near negative poles and submits one complete trace request.
+5. The trace backend traces each seeded line start-to-finish using the current dipole field model.
+6. The completed polylines are stored as a preview snapshot.
+7. The viewport module converts that snapshot into a GPU line batch and draws it in the 3D View.
 
 This is intentionally simple. It is a good first end-to-end path, but it is not yet the final architecture for performance-heavy scenes.
 
@@ -176,6 +182,8 @@ As of the current prototype:
 
 - field lines are seeded near the positive pole of each source
 - the field itself is evaluated using a point-dipole approximation
+- the preview builder now submits complete trace jobs to a dedicated trace backend
+- field-line tracing can use multiple worker processes, with the worker count exposed in the Blender UI as `Worker Threads`
 - line tracing can stop early when it reaches heuristic sinks near negative poles
 - the result is drawn directly in the viewport using Blender's GPU polyline shader
 - seed offset, sink offset, and sink radius are now exposed as scene-level tuning controls
@@ -198,7 +206,6 @@ Based on current testing, the most likely next improvements are:
 - add clutter-reduction rules before simply increasing seed count
 - explore a cached or grid-backed field representation for larger scenes
 - use the new batched field-evaluation seam for regular non-tracing sampled-field workloads
-- add a backend complete-trace path for accelerated field lines
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
 - keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 
@@ -229,6 +236,8 @@ The current test layout is:
   - pure Python tests for solver behavior
 - [tests/blender](/c:/Users/htregill/Downloads/Blender_magsim/tests/blender)
   - Blender-specific smoke tests that are expected to run inside Blender or with `bpy`
+- [tests/performance](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance)
+  - performance-oriented benchmark tests that generate markdown reports for multicore tracing
 
 ## Repository Status
 

@@ -8,7 +8,6 @@
 - Decide what the first clutter-reduction controls should be
 - Explore a cached or grid-backed preview mode for scenes with many magnets
 - Tune sink placement so termination feels natural across different source sizes and separations
-- Clarify the backend API split for future native multicore work: batched field evaluation for non-tracing samples and complete-trace APIs for accelerated field lines
 - Make sure the next solver API work is shaped for future force/torque queries, not just field-line rendering
 
 ## Recently Completed
@@ -24,6 +23,10 @@
 - seed/sink offsets and sink radius are now adjustable from the UI
 - seed ring radius start/end and max seeds per ring are now adjustable from the UI
 - seed ring distribution mode now supports either max-seeds-per-ring or explicit ring count
+- the backend API split is now explicit in code: batched field evaluation for non-tracing samples and complete-trace APIs for field lines
+- the first multicore complete-trace field-line backend is now integrated into the preview path
+- the Blender UI now exposes a `Worker Threads` control for field-line tracing
+- the first multicore trace performance report now exists in [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
 
 ## Recommended V1 Scope
 
@@ -39,7 +42,6 @@
 - Specify magnet properties: dimensions, magnetization axis, strength, display controls
 - Specify scene settings: resolution, quality, preview fidelity, update mode, cache behavior
 - Decide which first regular non-tracing sampled-field hot path should be moved behind the batch field-evaluation seam
-- Define the first backend complete-trace API for accelerated field lines so frontend code submits only full trace jobs and receives only completed traces
 - Decide how live updates should work during object transforms
 - Decide what is baked geometry versus temporary viewport overlay
 - Decide how field-line clutter reduction should work in v1
@@ -58,14 +60,13 @@
 - Prototype a cached or grid-backed sampler and compare it against direct evaluation
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
 - Implement the first multicore backend for regular batched field-evaluation workloads
-- Prototype a multicore field-line tracer that traces each seeded line to completion inside the backend
 
 ## Near-Term Testing Tasks
 
 - Extend the current unit tests to cover source aggregation and seed tracing
 - Add a test for object property creation and persistence
 - Add a test for scene updates triggering recomputation
-- Add a performance baseline for a small number of magnets
+- Add more benchmark scene families beyond the current circular stress arrangement
 - Add a Blender-side smoke test for field-line preview rebuild and draw registration
 
 ## Things To Avoid Right Now

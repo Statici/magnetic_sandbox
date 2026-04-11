@@ -18,6 +18,7 @@ class RuntimeState:
     revision: int = 0
     dirty_reasons: list[str] = field(default_factory=list)
     field_line_preview_snapshot: dict[str, Any] | None = None
+    field_line_trace_backend: Any | None = None
 
     @property
     def is_dirty(self) -> bool:
@@ -32,6 +33,12 @@ class RuntimeState:
         self.dirty_reasons.clear()
 
     def clear_all(self) -> None:
+        backend = self.field_line_trace_backend
+        self.field_line_trace_backend = None
+        if backend is not None:
+            shutdown = getattr(backend, "shutdown", None)
+            if callable(shutdown):
+                shutdown()
         self.revision = 0
         self.dirty_reasons.clear()
         self.field_line_preview_snapshot = None

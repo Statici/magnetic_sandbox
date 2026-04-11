@@ -18,6 +18,7 @@ from ..runtime import runtime_state
 from ..scene_bridge import iter_scene_magnet_sources
 from ..solver.models import FieldLineSettings, IntegratorMode
 from ..solver.preview_lines import FieldLinePreviewParameters, build_field_line_preview_geometry
+from ..solver.trace_backend import ParallelFieldLineTraceBackend
 
 _DRAW_HANDLER = None
 _LINE_SHADER = None
@@ -77,17 +78,38 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
 
     sources = iter_scene_magnet_sources(scene)
     settings = build_field_line_settings(scene_settings)
+    trace_backend = build_field_line_trace_backend(scene_settings)
+    reset_debug_stats = getattr(trace_backend, "reset_debug_stats", None)
+    if callable(reset_debug_stats):
+        reset_debug_stats()
     geometry = build_field_line_preview_geometry(
         sources,
         total_seed_count=scene_settings.field_line_seed_count,
         settings=settings,
         preview_parameters=build_field_line_preview_parameters(scene_settings),
+        trace_backend=trace_backend,
     )
+    trace_backend_stats = None
+    get_debug_stats = getattr(trace_backend, "get_debug_stats", None)
+    if callable(get_debug_stats):
+        stats = get_debug_stats()
+        trace_backend_stats = {
+            "request_count": stats.request_count,
+            "seed_count": stats.seed_count,
+            "completed_trace_count": stats.completed_trace_count,
+            "worker_count": stats.worker_count,
+            "chunk_count": stats.chunk_count,
+            "parallel_request_count": stats.parallel_request_count,
+            "fallback_request_count": stats.fallback_request_count,
+            "parallel_available": stats.parallel_available,
+        }
 
     snapshot = {
         "source_count": len(sources),
         "source_names": tuple(source.name for source in sources),
         "settings": settings,
+        "trace_backend": type(trace_backend).__name__,
+        "trace_backend_stats": trace_backend_stats,
         "coords": geometry.coords,
         "indices": geometry.indices,
         "line_count": geometry.line_count,
@@ -137,6 +159,24 @@ def build_field_line_preview_parameters(scene_settings) -> FieldLinePreviewParam
         sink_offset_scale=scene_settings.field_line_sink_offset_scale,
         sink_radius_scale=scene_settings.field_line_sink_radius_scale,
     )
+
+
+def build_field_line_trace_backend(scene_settings) -> ParallelFieldLineTraceBackend:
+    """Return the trace backend used by the current preview."""
+    state = runtime_state()
+    desired_worker_count = max(1, int(scene_settings.field_line_worker_count))
+    backend = state.field_line_trace_backend
+    if isinstance(backend, ParallelFieldLineTraceBackend) and backend.max_workers == desired_worker_count:
+        return backend
+
+    if backend is not None:
+        shutdown = getattr(backend, "shutdown", None)
+        if callable(shutdown):
+            shutdown()
+
+    backend = ParallelFieldLineTraceBackend(max_workers=desired_worker_count)
+    state.field_line_trace_backend = backend
+    return backend
 
 
 def request_field_line_redraw(context: bpy.types.Context | None = None) -> None:

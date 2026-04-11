@@ -2,7 +2,7 @@
 
 ## Current State
 
-Status: first visible viewport preview path implemented
+Status: complete-trace field-line backend integrated and benchmarked
 
 The repository now contains:
 
@@ -10,11 +10,13 @@ The repository now contains:
 - Blender property, operator, and panel registration
 - a pure Python solver seam
 - a minimal backend-neutral batch field-evaluation seam
+- a separate backend-neutral complete-trace seam for field-line jobs
 - a point-dipole helper for preview work
-- a direct-evaluation field-line preview builder
+- a field-line preview builder that submits complete trace jobs
+- a configurable worker-count control for multicore field-line tracing
 - a GPU polyline viewport drawing path for field lines
 - unit-test and Blender-smoke-test scaffolding
-- benchmark scene descriptions
+- benchmark scene descriptions and a multicore trace benchmark report
 
 ## Decisions Made
 
@@ -29,7 +31,8 @@ The repository now contains:
 - Python is expected to manage Blender integration; heavier numeric work should remain separable for future acceleration
 - Current solver and acceleration work must remain compatible with a future rigid-body permanent-magnet simulation bridge
 - The first explicit field-line acceleration boundary should be a backend API for complete traces from seed to finished polyline
-- The first visible preview path uses direct per-sample dipole evaluation
+- The first visible preview path still uses dipole field evaluation, but field-line tracing now runs through complete trace requests
+- The first multicore field-line backend uses a worker-process pool and keeps worker count config separate from quality configuration
 - The first preview path now uses heuristic sink-based termination near negative poles
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
 - Seed ring behavior now supports configurable start/end radii and max seeds per ring
@@ -44,11 +47,12 @@ The repository now contains:
 - Blender integration for arbitrary custom force fields is likely harder than viewport visualization and should not block early milestones
 - A future simulation bridge likely needs force/torque queries for moving source/receiver bodies rather than only a one-way field-effector model
 - Early Blender validation showed the first preview path is usable but still limited by simple seed placement and tracer termination behavior
-- Performance currently scales poorly with object count because the preview directly samples every source at every trace step
+- Performance still scales with object count because the current trace backend still evaluates the dipole field directly at trace steps, but complete-trace worker backends now reduce the Python orchestration cost and unlock multicore scaling
 - A minimal batch field seam is useful for regular non-tracing sample workloads and backend validation, but field-line acceleration should submit complete trace jobs to the backend and receive only completed traces
 - Early sink-based termination is a practical readability/performance improvement, but it is still heuristic rather than physically exact
 - The first user-facing tuning controls now exist for seed/sink placement, which should make Blender-side iteration much faster
 - Multi-ring seed distribution is now explicit and test-covered instead of being a single fixed-radius ring
+- The first multicore trace benchmark shows strong gains at larger scenes, but high worker counts can still regress on smaller jobs due to overhead and trace imbalance
 
 ## Risks Identified
 
@@ -70,9 +74,13 @@ The repository now contains:
 - solver scaffold in [magnetic_sandbox/solver/models.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/models.py)
 - minimal batch seam in [magnetic_sandbox/solver/backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/backend.py)
 - direct-evaluation preview builder in [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
+- complete-trace field-line backend in [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
 - viewport field-line drawing path in [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
 - preview geometry tests in [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
 - batch seam tests in [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)
+- trace backend tests in [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
+- performance benchmark test in [tests/performance/test_multicore_trace_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_multicore_trace_benchmarks.py)
+- generated benchmark report in [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
 - code index in [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md)
 - solver acceleration decision record in [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md)
 - rigid-body bridge design plan in [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md)
@@ -80,12 +88,11 @@ The repository now contains:
 
 ## Next Milestone
 
-Turn the scaffold into the first visible end-to-end prototype:
+Tune and validate the new complete-trace path:
 
-- validate the first field-line viewport path inside Blender
+- validate the worker-count control and backend behavior inside Blender
 - tune seed placement, clutter control, and quality defaults
-- profile direct sampling against the benchmark scenes
+- tune worker-count defaults and chunk sizing against more benchmark scenes
 - decide when to introduce caching or a more advanced backing representation
 - ensure new backend and acceleration work preserves a clean path to future force/torque queries
 - move the first regular non-tracing sampled-field workload behind the batch field-evaluation seam
-- define a backend-owned complete-trace path for accelerated field lines

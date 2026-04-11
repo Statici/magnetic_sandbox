@@ -1,4 +1,4 @@
-"""Helpers for building a direct-evaluation field-line preview.
+"""Helpers for building a field-line preview trace request.
 
 This module answers the question: "Given a set of magnet sources and some trace
 settings, what line segments should we draw in the viewport right now?"
@@ -7,10 +7,9 @@ The current strategy is intentionally straightforward:
 
 1. distribute seed points near each source's positive pole
    - seeds can be spread across multiple concentric rings
-2. sample the aggregate dipole field directly at each integration step
-3. stop traces early when they hit heuristic sinks near negative poles
-4. trace one forward streamline from each seed
-5. flatten the result into GPU-friendly coordinates and line indices
+2. build heuristic sinks near each source's negative pole
+3. submit one complete-trace job to a trace backend
+4. flatten the completed polylines into GPU-friendly coordinates and line indices
 
 This is a useful prototype path, but it is also the place where we expect to
 revisit performance and clutter behavior later.
@@ -22,10 +21,16 @@ import math
 from dataclasses import dataclass
 from itertools import cycle
 
-from .dipole import aggregate_dipole_field_at_point
-from .field_lines import TraceSegmentTerminator, trace_field_line
-from .math import Vec3, add, cross, dot, length, normalize, scale, subtract
+from .math import Vec3, add, cross, length, normalize, scale
 from .models import FieldLineSettings, MagnetSource
+from .backend import FieldEvaluationOptions
+from .trace_backend import (
+    DirectFieldLineTraceBackend,
+    FieldLineSink,
+    FieldLineTraceBackend,
+    FieldLineTraceRequest,
+    build_sink_terminator,
+)
 
 
 @dataclass(frozen=True)
@@ -63,45 +68,32 @@ class FieldLinePreviewParameters:
     sink_min_step_scale: float = 1.10
 
 
-@dataclass(frozen=True)
-class FieldLineSink:
-    """A spherical sink used to terminate field lines near a magnet pole.
-
-    The sink position and radius are heuristic. They are meant to reduce long,
-    cluttered loops in the preview rather than define an exact physical
-    boundary.
-    """
-
-    center: Vec3
-    radius: float
-    source_name: str
-
-
 def build_field_line_preview_geometry(
     sources: list[MagnetSource],
     total_seed_count: int,
     settings: FieldLineSettings,
     preview_parameters: FieldLinePreviewParameters | None = None,
+    trace_backend: FieldLineTraceBackend | None = None,
 ) -> FieldLinePreviewGeometry:
-    """Generate direct-sampled field-line preview geometry.
+    """Generate field-line preview geometry from a complete trace job.
 
-    The preview currently evaluates every source for every traced sample. That
-    makes the implementation easy to understand, but it also means performance
-    degrades with both source count and trace density even after sink-based
-    early termination.
+    The preview builder owns seed and sink placement, but the actual line
+    tracing now runs behind a separate complete-trace backend boundary. The
+    default backend is still a direct Python reference implementation, while
+    parallel backends can be supplied without changing the Blender-facing code.
     """
     if not sources or total_seed_count <= 0:
         return FieldLinePreviewGeometry(coords=(), indices=(), line_count=0, seed_count=0)
 
     preview_parameters = preview_parameters or FieldLinePreviewParameters()
+    trace_backend = trace_backend or DirectFieldLineTraceBackend()
 
     # The soften radius is a simple guard against singularities at the source.
     # Tying it loosely to source size makes it scale more naturally across very
     # small and very large magnets.
     soften_radius = max(max(source.size) for source in sources) * 0.05
     soften_radius = max(soften_radius, 1.0e-4)
-    sample_field = lambda point: aggregate_dipole_field_at_point(point, sources, soften_radius=soften_radius)
-    sink_terminator = build_sink_terminator(
+    sinks = tuple(
         build_negative_pole_sinks(
             sources,
             step_size=settings.step_size,
@@ -110,44 +102,41 @@ def build_field_line_preview_geometry(
             min_step_scale=preview_parameters.sink_min_step_scale,
         )
     )
+    all_seeds = tuple(
+        build_all_positive_pole_seeds(
+            sources,
+            total_seed_count=total_seed_count,
+            preview_parameters=preview_parameters,
+        )
+    )
+    polylines = trace_backend.trace_field_lines(
+        FieldLineTraceRequest(
+            seeds=all_seeds,
+            sources=tuple(sources),
+            settings=settings,
+            options=FieldEvaluationOptions(soften_radius=soften_radius),
+            sinks=sinks,
+            direction=1,
+        )
+    ).polylines
 
     coords: list[Vec3] = []
     indices: list[tuple[int, int]] = []
     line_count = 0
     seed_count = 0
 
-    for source, seed_budget in zip(sources, _allocate_seed_counts(len(sources), total_seed_count), strict=True):
-        for seed in build_positive_pole_seeds(
-            source,
-            seed_budget,
-            offset_scale=preview_parameters.seed_offset_scale,
-            radius_start_scale=preview_parameters.seed_radius_start_scale,
-            radius_end_scale=preview_parameters.seed_radius_end_scale,
-            ring_mode=preview_parameters.seed_ring_mode,
-            max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
-            ring_count=preview_parameters.seed_ring_count,
-        ):
-            # We currently trace only one direction away from the positive pole.
-            # This keeps the preview simple, but it also contributes to the
-            # current "seed placement matters a lot" behavior for wide scenes.
-            polyline = trace_field_line(
-                seed,
-                sample_field,
-                settings,
-                direction=1,
-                segment_terminator=sink_terminator,
-            )
-            if len(polyline) < 2:
-                continue
+    for polyline in polylines:
+        if len(polyline) < 2:
+            continue
 
-            seed_count += 1
-            base_index = len(coords)
-            coords.extend(polyline)
-            indices.extend(
-                (base_index + point_index, base_index + point_index + 1)
-                for point_index in range(len(polyline) - 1)
-            )
-            line_count += 1
+        seed_count += 1
+        base_index = len(coords)
+        coords.extend(polyline)
+        indices.extend(
+            (base_index + point_index, base_index + point_index + 1)
+            for point_index in range(len(polyline) - 1)
+        )
+        line_count += 1
 
     return FieldLinePreviewGeometry(
         coords=tuple(coords),
@@ -155,6 +144,31 @@ def build_field_line_preview_geometry(
         line_count=line_count,
         seed_count=seed_count,
     )
+
+
+def build_all_positive_pole_seeds(
+    sources: list[MagnetSource],
+    total_seed_count: int,
+    preview_parameters: FieldLinePreviewParameters,
+) -> list[Vec3]:
+    """Build the whole-scene seed list used by the current preview."""
+    seeds: list[Vec3] = []
+
+    for source, seed_budget in zip(sources, _allocate_seed_counts(len(sources), total_seed_count), strict=True):
+        seeds.extend(
+            build_positive_pole_seeds(
+                source,
+                seed_budget,
+                offset_scale=preview_parameters.seed_offset_scale,
+                radius_start_scale=preview_parameters.seed_radius_start_scale,
+                radius_end_scale=preview_parameters.seed_radius_end_scale,
+                ring_mode=preview_parameters.seed_ring_mode,
+                max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
+                ring_count=preview_parameters.seed_ring_count,
+            )
+        )
+
+    return seeds
 
 
 def build_positive_pole_seeds(
@@ -349,35 +363,6 @@ def build_negative_pole_sinks(
     return sinks
 
 
-def build_sink_terminator(sinks: list[FieldLineSink]) -> TraceSegmentTerminator | None:
-    """Return a segment terminator that stops lines when they enter a sink.
-
-    The returned callback tests the traced segment against every sink and, when
-    a hit occurs, returns the earliest hit point along that segment so the line
-    ends cleanly at the sink boundary.
-    """
-    if not sinks:
-        return None
-
-    def terminate(start: Vec3, end: Vec3) -> Vec3 | None:
-        earliest_hit_t: float | None = None
-        earliest_hit_point: Vec3 | None = None
-
-        for sink in sinks:
-            hit = _segment_sphere_intersection(start, end, sink.center, sink.radius)
-            if hit is None:
-                continue
-
-            hit_t, hit_point = hit
-            if earliest_hit_t is None or hit_t < earliest_hit_t:
-                earliest_hit_t = hit_t
-                earliest_hit_point = hit_point
-
-        return earliest_hit_point
-
-    return terminate
-
-
 def orthonormal_basis(axis: Vec3) -> tuple[Vec3, Vec3]:
     """Return two unit vectors perpendicular to the given unit axis.
 
@@ -406,40 +391,3 @@ def _allocate_seed_counts(source_count: int, total_seed_count: int) -> list[int]
         counts[next(remainder_indices)] += 1
 
     return counts
-
-
-def _segment_sphere_intersection(
-    start: Vec3,
-    end: Vec3,
-    center: Vec3,
-    radius: float,
-) -> tuple[float, Vec3] | None:
-    """Return the first intersection between a line segment and a sphere.
-
-    The returned ``t`` value is normalized to the segment range ``[0, 1]`` and
-    is mainly used so the caller can choose the earliest hit across many sinks.
-    """
-    direction = subtract(end, start)
-    offset = subtract(start, center)
-    a = dot(direction, direction)
-    if a <= 1.0e-12:
-        return None
-
-    b = 2.0 * dot(offset, direction)
-    c = dot(offset, offset) - radius * radius
-    discriminant = b * b - 4.0 * a * c
-    if discriminant < 0.0:
-        return None
-
-    sqrt_discriminant = math.sqrt(discriminant)
-    candidates = [
-        (-b - sqrt_discriminant) / (2.0 * a),
-        (-b + sqrt_discriminant) / (2.0 * a),
-    ]
-    valid_candidates = [candidate for candidate in candidates if 0.0 <= candidate <= 1.0]
-    if not valid_candidates:
-        return None
-
-    hit_t = min(valid_candidates)
-    hit_point = add(start, scale(direction, hit_t))
-    return hit_t, hit_point

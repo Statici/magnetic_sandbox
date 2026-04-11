@@ -108,7 +108,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default=96,
         min=8,
         soft_max=256,
-        max=4096,
+        max=1000000000,
     )
     field_line_min_strength: FloatProperty(
         name="Min Strength",
@@ -178,6 +178,14 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         min=0.01,
         soft_max=2.0,
         precision=3,
+    )
+    field_line_worker_count: IntProperty(
+        name="Worker Threads",
+        description="Number of parallel trace workers to use for complete field-line trace jobs",
+        default=8,
+        min=1,
+        soft_max=64,
+        max=128,
     )
     dipole_transition_screen_fraction: FloatProperty(
         name="Dipole LOD Threshold",

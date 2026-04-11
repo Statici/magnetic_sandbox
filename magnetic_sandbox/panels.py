@@ -43,6 +43,7 @@ class VIEW3D_PT_magnetic_sandbox(Panel):
         line_box.prop(scene_settings, "field_line_step_size")
         line_box.prop(scene_settings, "field_line_max_steps")
         line_box.prop(scene_settings, "field_line_min_strength")
+        line_box.prop(scene_settings, "field_line_worker_count")
         line_box.prop(scene_settings, "field_line_seed_offset_scale")
         line_box.prop(scene_settings, "field_line_seed_radius_start_scale")
         line_box.prop(scene_settings, "field_line_seed_radius_end_scale")
