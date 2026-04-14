@@ -51,7 +51,7 @@ def length(v: Vec3) -> float:
     return math.sqrt(length_squared(v))
 
 
-def normalize(v: Vec3, eps: float = 1.0e-12) -> Vec3:
+def normalize(v: Vec3, eps: float = 1.0e-17) -> Vec3:
     """Return a unit-length copy of ``v`` or the zero vector if too small."""
     magnitude = length(v)
     if magnitude <= eps:
