@@ -1,16 +1,20 @@
+import math
+
 from magnetic_sandbox.solver.models import FieldLineSettings, MagnetShape, MagnetSource, identity_matrix
 from magnetic_sandbox.solver.preview_lines import (
     FieldLinePreviewParameters,
     FieldLineSink,
+    build_negative_pole_seeds,
     build_field_line_preview_geometry,
     build_negative_pole_sinks,
     build_positive_pole_seeds,
+    build_positive_pole_sinks,
     build_seed_ring_radii,
     build_ring_fill_order,
-    build_sink_terminator,
     distribute_seeds_across_rings,
     orthonormal_basis,
 )
+from magnetic_sandbox.solver.trace_backend import build_sink_terminator
 
 
 def make_source(**overrides):
@@ -25,6 +29,24 @@ def make_source(**overrides):
     }
     data.update(overrides)
     return MagnetSource(**data)
+
+
+def ring_angle(seed, source, pole_sign=1.0, offset_scale=0.35):
+    axis = source.magnetization_axis
+    tangent, bitangent = orthonormal_basis(axis)
+    pole_center = (
+        source.position[0] + pole_sign * axis[0] * offset_scale * max(source.size),
+        source.position[1] + pole_sign * axis[1] * offset_scale * max(source.size),
+        source.position[2] + pole_sign * axis[2] * offset_scale * max(source.size),
+    )
+    offset = (
+        seed[0] - pole_center[0],
+        seed[1] - pole_center[1],
+        seed[2] - pole_center[2],
+    )
+    tangent_component = sum(a * b for a, b in zip(offset, tangent, strict=True))
+    bitangent_component = sum(a * b for a, b in zip(offset, bitangent, strict=True))
+    return math.atan2(bitangent_component, tangent_component)
 
 
 def test_positive_pole_seeds_shift_in_axis_direction() -> None:
@@ -52,6 +74,48 @@ def test_seed_and_sink_offsets_can_match() -> None:
 
     assert all(abs(seed[0] - offset_scale * 2.0) < 1.0e-12 for seed in seeds)
     assert abs(sinks[0].center[0] + offset_scale * 2.0) < 1.0e-12
+
+
+def test_negative_pole_seeds_shift_opposite_axis_direction() -> None:
+    seeds = build_negative_pole_seeds(make_source(), seed_count=8)
+
+    assert len(seeds) == 8
+    assert all(seed[0] < 0.0 for seed in seeds)
+
+
+def test_negative_pole_seeds_are_staggered_from_positive_pole_seeds() -> None:
+    source = make_source()
+    positive_seeds = build_positive_pole_seeds(source, seed_count=4, ring_mode="RING_COUNT", ring_count=1)
+    negative_seeds = build_negative_pole_seeds(source, seed_count=4, ring_mode="RING_COUNT", ring_count=1)
+
+    positive_angle = ring_angle(positive_seeds[0], source)
+    negative_angle = ring_angle(negative_seeds[0], source, pole_sign=-1.0)
+
+    assert abs((negative_angle - positive_angle) - (math.pi / 4.0)) < 1.0e-9
+
+
+def test_seed_spawn_angles_rotate_each_pole_ring() -> None:
+    source = make_source()
+    positive_seed = build_positive_pole_seeds(
+        source,
+        seed_count=4,
+        ring_mode="RING_COUNT",
+        ring_count=1,
+        spawn_angle=math.pi / 3.0,
+    )[0]
+    negative_seed = build_negative_pole_seeds(
+        source,
+        seed_count=4,
+        ring_mode="RING_COUNT",
+        ring_count=1,
+        spawn_angle=math.pi / 3.0,
+    )[0]
+
+    positive_angle = ring_angle(positive_seed, source)
+    negative_angle = ring_angle(negative_seed, source, pole_sign=-1.0)
+
+    assert abs(positive_angle - (math.pi / 3.0)) < 1.0e-9
+    assert abs(negative_angle - ((math.pi / 3.0) + (math.pi / 4.0))) < 1.0e-9
 
 
 def test_three_seeds_use_one_midpoint_ring() -> None:
@@ -154,6 +218,14 @@ def test_negative_pole_sink_shifts_opposite_axis_direction() -> None:
 
     assert len(sinks) == 1
     assert sinks[0].center[0] < 0.0
+    assert sinks[0].radius > 0.0
+
+
+def test_positive_pole_sink_shifts_in_axis_direction() -> None:
+    sinks = build_positive_pole_sinks([make_source()], step_size=0.2)
+
+    assert len(sinks) == 1
+    assert sinks[0].center[0] > 0.0
     assert sinks[0].radius > 0.0
 
 

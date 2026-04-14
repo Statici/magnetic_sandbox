@@ -12,7 +12,8 @@ The repository now contains:
 - a minimal backend-neutral batch field-evaluation seam
 - a separate backend-neutral complete-trace seam for field-line jobs
 - a point-dipole helper for preview work
-- a field-line preview builder that submits complete trace jobs
+- a field-line preview builder that submits unified complete trace requests
+- bidirectional pole seeding with reverse south-pole traces and opposite-pole sinks
 - a configurable worker-count control for multicore field-line tracing
 - a GPU polyline viewport drawing path for field lines
 - unit-test and Blender-smoke-test scaffolding
@@ -34,9 +35,11 @@ The repository now contains:
 - The first visible preview path still uses dipole field evaluation, but field-line tracing now runs through complete trace requests
 - The first multicore field-line backend uses a worker-process pool and keeps worker count config separate from quality configuration
 - The first preview path now uses heuristic sink-based termination near negative poles
+- The preview now traces from both poles: north seeds follow the field toward south sinks, and south seeds trace in reverse toward north sinks
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
 - Seed ring behavior now supports configurable start/end radii and max seeds per ring
 - Seed ring distribution now supports an explicit ring-count mode as an alternative to max-seeds-per-ring mode
+- North and south seed rings now have separate angle controls, with south rings automatically phase-shifted to reduce overlap
 
 ## Key Insights Captured So Far
 
@@ -47,12 +50,13 @@ The repository now contains:
 - Blender integration for arbitrary custom force fields is likely harder than viewport visualization and should not block early milestones
 - A future simulation bridge likely needs force/torque queries for moving source/receiver bodies rather than only a one-way field-effector model
 - Early Blender validation showed the first preview path is usable but still limited by simple seed placement and tracer termination behavior
-- Performance still scales with object count because the current trace backend still evaluates the dipole field directly at trace steps, but complete-trace worker backends now reduce the Python orchestration cost and unlock multicore scaling
-- A minimal batch field seam is useful for regular non-tracing sample workloads and backend validation, but field-line acceleration should submit complete trace jobs to the backend and receive only completed traces
+- Performance still scales with object count because the current trace backend still evaluates the dipole field directly at trace steps
+- A minimal batch field seam is useful for regular non-tracing sample workloads and backend validation, but field-line acceleration should submit complete trace requests to the backend and receive only completed traces
 - Early sink-based termination is a practical readability/performance improvement, but it is still heuristic rather than physically exact
 - The first user-facing tuning controls now exist for seed/sink placement, which should make Blender-side iteration much faster
 - Multi-ring seed distribution is now explicit and test-covered instead of being a single fixed-radius ring
-- The first multicore trace benchmark shows strong gains at larger scenes, but high worker counts can still regress on smaller jobs due to overhead and trace imbalance
+- A half-step phase offset between opposite-pole seed rings helps reduce redundant overlap without changing the trace-backend seam
+- The most recent unsandboxed multicore trace rerun still shows strong scaling on this machine after the unified mixed-direction request update: 8 workers are about 3.45x faster at 4 magnets, 16 workers are about 5.56x faster at 8 magnets, and 20 workers are about 7.56x faster at 32 magnets
 
 ## Risks Identified
 

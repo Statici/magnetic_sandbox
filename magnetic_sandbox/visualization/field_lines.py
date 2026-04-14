@@ -153,6 +153,8 @@ def build_field_line_preview_parameters(scene_settings) -> FieldLinePreviewParam
         seed_offset_scale=scene_settings.field_line_seed_offset_scale,
         seed_radius_start_scale=scene_settings.field_line_seed_radius_start_scale,
         seed_radius_end_scale=scene_settings.field_line_seed_radius_end_scale,
+        north_seed_angle=scene_settings.field_line_north_seed_angle,
+        south_seed_angle=scene_settings.field_line_south_seed_angle,
         seed_ring_mode=scene_settings.field_line_seed_ring_mode,
         max_seeds_per_ring=scene_settings.field_line_max_seeds_per_ring,
         seed_ring_count=scene_settings.field_line_seed_ring_count,

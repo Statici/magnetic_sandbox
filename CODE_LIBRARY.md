@@ -17,6 +17,8 @@ retired.
   - project overview, architecture, current behavior, and validation notes
 - [AGENTS.md](/c:/Users/htregill/Downloads/Blender_magsim/AGENTS.md)
   - working rules and scope guardrails for future development
+  - includes the rule to rerun the multicore trace benchmark report after performance-sensitive changes
+  - notes that multicore benchmark claims should prefer unsandboxed runs when possible
 - [PROGRESS.md](/c:/Users/htregill/Downloads/Blender_magsim/PROGRESS.md)
   - current status, recent decisions, and milestone tracking
 - [TODO_SHORT_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_SHORT_TERM.md)
@@ -45,7 +47,7 @@ retired.
   - `MagneticSandboxSceneProperties`: scene-level preview settings
     - includes field-line tracing controls plus seed/sink placement controls
     - now includes a `field_line_worker_count` control for complete trace jobs
-    - seed controls now include offset, radius start/end, ring distribution mode, max seeds per ring, and explicit ring count
+    - seed controls now include offset, radius start/end, north/south seed angles, ring distribution mode, max seeds per ring, and explicit ring count
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings
   - `register_properties()`: attaches property groups to `Scene` and `Object`
   - `unregister_properties()`: removes attached property groups
@@ -97,6 +99,7 @@ retired.
   - `trace_bidirectional_field_line()`: traces in both directions and stitches the result
 - [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
   - `FieldLineSink`: spherical sink primitive used by complete trace jobs
+  - `FieldLineTraceSeed`: per-trace seed record with direction and sink selection
   - `FieldLineTraceRequest`: backend-facing complete field-line trace request
   - `FieldLineTraceResult`: ordered completed-polylines result
   - `FieldLineTraceStats`: lightweight trace-backend debug counters
@@ -106,14 +109,16 @@ retired.
   - `build_sink_terminator()`: sink-intersection terminator builder shared by preview tracing
 - [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
   - `FieldLinePreviewGeometry`: draw-ready coords and indices for Blender GPU batches
-  - `FieldLinePreviewParameters`: heuristic controls for seed/sink placement
+  - `FieldLinePreviewParameters`: heuristic controls for seed/sink placement, including separate north/south seed angles
   - `FieldLineSink`: heuristic sink sphere used for early field-line termination
-  - `build_field_line_preview_geometry()`: preview builder that now submits complete trace jobs
+  - `build_field_line_preview_geometry()`: preview builder that now submits one mixed-direction complete trace request
   - `build_all_positive_pole_seeds()`: builds the whole-scene seed list for one trace request
   - `build_positive_pole_seeds()`: ring-based seeding around a source's positive pole
+  - `build_negative_pole_seeds()`: ring-based seeding around a source's negative pole with automatic opposite-side staggering
   - `build_seed_ring_radii()`: computes the concentric ring radii for the current seed count
   - `distribute_seeds_across_rings()`: distributes seeds across those rings in an outer-to-inner pattern
   - `build_ring_fill_order()`: helper that defines the stable ring fill priority
+  - `build_positive_pole_sinks()`: sink placement near positive poles for reverse traces
   - `build_negative_pole_sinks()`: sink placement near negative poles
   - `orthonormal_basis()`: local ring-plane helper for seed placement
 
@@ -140,6 +145,7 @@ retired.
   - unit tests for the complete-trace backend seam and preview integration
 - [tests/performance/test_multicore_trace_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_multicore_trace_benchmarks.py)
   - performance test that runs the multicore trace benchmark matrix and writes a markdown report
+  - should be rerun when trace scheduling or other performance-sensitive paths change
 - [tests/blender/test_addon_smoke.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/blender/test_addon_smoke.py)
   - minimal add-on import/entry-point smoke test for Blender environments
 - [benchmarks/scene_presets.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/scene_presets.py)

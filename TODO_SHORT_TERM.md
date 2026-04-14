@@ -23,10 +23,13 @@
 - seed/sink offsets and sink radius are now adjustable from the UI
 - seed ring radius start/end and max seeds per ring are now adjustable from the UI
 - seed ring distribution mode now supports either max-seeds-per-ring or explicit ring count
+- field-line preview seeds now launch from both poles, with reverse south-pole traces terminating at north-pole sinks
+- north and south seed rings now have separate angle controls, with south-side seeds automatically staggered off-angle
 - the backend API split is now explicit in code: batched field evaluation for non-tracing samples and complete-trace APIs for field lines
 - the first multicore complete-trace field-line backend is now integrated into the preview path
 - the Blender UI now exposes a `Worker Threads` control for field-line tracing
 - the first multicore trace performance report now exists in [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
+- the regenerated unsandboxed multicore trace report now includes a before/after comparison and confirms that large-scene worker scaling is still strong on the host machine
 
 ## Recommended V1 Scope
 

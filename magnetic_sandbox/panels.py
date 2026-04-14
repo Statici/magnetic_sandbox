@@ -47,6 +47,8 @@ class VIEW3D_PT_magnetic_sandbox(Panel):
         line_box.prop(scene_settings, "field_line_seed_offset_scale")
         line_box.prop(scene_settings, "field_line_seed_radius_start_scale")
         line_box.prop(scene_settings, "field_line_seed_radius_end_scale")
+        line_box.prop(scene_settings, "field_line_north_seed_angle")
+        line_box.prop(scene_settings, "field_line_south_seed_angle")
         line_box.prop(scene_settings, "field_line_seed_ring_mode")
         if scene_settings.field_line_seed_ring_mode == "RING_COUNT":
             line_box.prop(scene_settings, "field_line_seed_ring_count")

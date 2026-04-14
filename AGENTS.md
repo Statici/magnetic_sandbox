@@ -80,6 +80,9 @@ Note: "equipotentials" should be treated carefully in magnetostatics. For user-f
 - Read [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md) before changing the batch field-evaluation seam or adding accelerated backends
 - Update the progress and todo files when scope or status changes materially
 - Update [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md) whenever meaningful reusable code is added, renamed, moved, or removed
+- When changing trace backends, worker scheduling, seed generation, caching, or other performance-sensitive code paths, rerun [tests/performance/test_multicore_trace_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_multicore_trace_benchmarks.py) so [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md) is refreshed from the current code
+- For multicore benchmark claims, prefer running that benchmark outside the sandbox when possible, because sandbox scheduling can flatten worker-scaling results enough to mislead tuning decisions
+- If that regenerated performance report changes the practical tuning story, update the relevant status docs such as [README.md](/c:/Users/htregill/Downloads/Blender_magsim/README.md), [PROGRESS.md](/c:/Users/htregill/Downloads/Blender_magsim/PROGRESS.md), and [TODO_SHORT_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_SHORT_TERM.md)
 - Preserve the permanent-magnet-first scope unless the user explicitly broadens it
 - Prefer small, testable increments over speculative large systems
 - Profile before introducing native code complexity

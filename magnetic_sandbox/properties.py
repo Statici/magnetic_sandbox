@@ -91,8 +91,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         description="How many field-line seeds to attempt during preview generation",
         default=48,
         min=4,
-        soft_max=256,
-        max=4096,
+        soft_max=4096,
     )
     field_line_step_size: FloatProperty(
         name="Step Size",
@@ -107,8 +106,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         description="Maximum integration steps per half-streamline",
         default=96,
         min=8,
-        soft_max=256,
-        max=1000000000,
+        soft_max=131072,
     )
     field_line_min_strength: FloatProperty(
         name="Min Strength",
@@ -128,7 +126,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
     field_line_seed_radius_start_scale: FloatProperty(
         name="Seed Radius Start",
         description="Inner ring radius multiplier based on magnet thickness",
-        default=0.12,
+        default=0.08,
         min=0.0,
         soft_max=2.0,
         precision=3,
@@ -136,10 +134,22 @@ class MagneticSandboxSceneProperties(PropertyGroup):
     field_line_seed_radius_end_scale: FloatProperty(
         name="Seed Radius End",
         description="Outer ring radius multiplier based on magnet thickness",
-        default=0.24,
+        default=0.20,
         min=0.0,
         soft_max=2.0,
         precision=3,
+    )
+    field_line_north_seed_angle: FloatProperty(
+        name="North Seed Angle",
+        description="Rotation of north-side seed rings around the magnet axis",
+        default=0.0,
+        subtype="ANGLE",
+    )
+    field_line_south_seed_angle: FloatProperty(
+        name="South Seed Angle",
+        description="Additional rotation of south-side seed rings after the automatic opposite-side offset",
+        default=0.0,
+        subtype="ANGLE",
     )
     field_line_seed_ring_mode: EnumProperty(
         name="Seed Rings",
@@ -153,7 +163,6 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default=4,
         min=1,
         soft_max=32,
-        max=128,
     )
     field_line_seed_ring_count: IntProperty(
         name="Number of Rings",
@@ -161,7 +170,6 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default=1,
         min=1,
         soft_max=32,
-        max=128,
     )
     field_line_sink_offset_scale: FloatProperty(
         name="Sink Offset",
@@ -185,7 +193,6 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default=8,
         min=1,
         soft_max=64,
-        max=128,
     )
     dipole_transition_screen_fraction: FloatProperty(
         name="Dipole LOD Threshold",

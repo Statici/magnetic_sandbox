@@ -123,8 +123,8 @@ The field-line preview currently works like this:
 
 1. A Blender object is tagged as a magnet source.
 2. Scene and object properties are converted into `MagnetSource` records.
-3. The preview builder creates seed points near the positive pole of each source.
-4. The preview builder creates sink spheres near negative poles and submits one complete trace request.
+3. The preview builder creates seed points near both poles of each source.
+4. North-side seeds trace with the field toward south-side sinks, while south-side seeds trace in reverse toward north-side sinks.
 5. The trace backend traces each seeded line start-to-finish using the current dipole field model.
 6. The completed polylines are stored as a preview snapshot.
 7. The viewport module converts that snapshot into a GPU line batch and draws it in the 3D View.
@@ -134,7 +134,7 @@ This is intentionally simple. It is a good first end-to-end path, but it is not 
 The intended accelerated direction is different from this prototype path:
 
 - regular sample workloads should use batched field evaluation
-- accelerated field-line tracing should submit complete trace jobs to the backend
+- accelerated field-line tracing should submit complete trace requests to the backend
 - the backend should trace each line start-to-finish and return completed polylines only
 - Blender should only submit full trace requests and consume completed trace results once tracing moves behind the backend boundary
 
@@ -180,13 +180,14 @@ That future plan is described in [docs/DESIGN_rigid_body_simulation_bridge.md](/
 
 As of the current prototype:
 
-- field lines are seeded near the positive pole of each source
+- field lines are seeded near both poles of each source
 - the field itself is evaluated using a point-dipole approximation
-- the preview builder now submits complete trace jobs to a dedicated trace backend
+- the preview builder now submits one complete trace request to a dedicated trace backend, with per-trace direction and sink selection
 - field-line tracing can use multiple worker processes, with the worker count exposed in the Blender UI as `Worker Threads`
-- line tracing can stop early when it reaches heuristic sinks near negative poles
+- north-side seeds trace toward south-side sinks, and south-side seeds trace in reverse toward north-side sinks
+- north and south seed rings each have their own angle control, with south-side seeds automatically staggered off-angle from the north-side rings
 - the result is drawn directly in the viewport using Blender's GPU polyline shader
-- seed offset, sink offset, and sink radius are now exposed as scene-level tuning controls
+- seed offset, north/south seed angles, sink offset, and sink radius are now exposed as scene-level tuning controls
 - seed rings now support configurable inner/outer radii and a max-seeds-per-ring control
 - seed ring distribution can now be driven either by `Max Seeds/Ring` or by an explicit `Number of Rings`
 
@@ -195,6 +196,7 @@ This means the current preview is useful for proving interaction, update flow, a
 - seed placement is still a heuristic ring-based distribution
 - sink placement is heuristic and will still need tuning
 - performance scales poorly with high object counts because every sample sums every source
+- the latest unsandboxed multicore trace benchmark rerun still shows strong scaling on this machine: 8 workers are about 3.45x faster at 4 magnets, 16 workers are about 5.56x faster at 8 magnets, and 20 workers are about 7.56x faster at 32 magnets
 - the UI already exposes cuboid and cylinder source types, but the preview field still uses dipole evaluation rather than a finite-shape field model
 - clutter reduction is still minimal
 
@@ -206,6 +208,7 @@ Based on current testing, the most likely next improvements are:
 - add clutter-reduction rules before simply increasing seed count
 - explore a cached or grid-backed field representation for larger scenes
 - use the new batched field-evaluation seam for regular non-tracing sampled-field workloads
+- tune the unified all-traces request path so it recovers more of the old small-scene performance while preserving the restored large-scene multicore scaling seen in the unsandboxed rerun
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
 - keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 
@@ -238,6 +241,7 @@ The current test layout is:
   - Blender-specific smoke tests that are expected to run inside Blender or with `bpy`
 - [tests/performance](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance)
   - performance-oriented benchmark tests that generate markdown reports for multicore tracing
+  - rerun these when performance-sensitive code changes so [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md) stays current
 
 ## Repository Status
 
