@@ -58,6 +58,48 @@ SEED_RING_MODE_ITEMS = (
 )
 
 
+def _mark_preview_dirty(context, reason: str) -> None:
+    """Mark the field preview dirty and request a redraw when context is valid."""
+    scene = getattr(context, "scene", None)
+    if scene is None:
+        return
+
+    from .runtime import runtime_state
+    from .visualization import request_field_line_redraw
+
+    runtime_state().mark_dirty(reason)
+    request_field_line_redraw(context)
+
+
+def _on_field_setting_changed(_self, context) -> None:
+    """Mark the preview dirty for scene or object changes that affect the field."""
+    _mark_preview_dirty(context, "property:field")
+
+
+def _on_enable_visualization_changed(self, context) -> None:
+    """Redraw when visualization toggles, and rebuild on the next draw if enabled."""
+    from .visualization import request_field_line_redraw
+
+    if getattr(context, "scene", None) is None:
+        return
+
+    if self.enable_visualization:
+        _mark_preview_dirty(context, "property:enable_visualization")
+        return
+
+    request_field_line_redraw(context)
+
+
+def _on_update_policy_changed(_self, context) -> None:
+    """Redraw so AUTO mode can pick up any already-dirty preview state."""
+    from .visualization import request_field_line_redraw
+
+    if getattr(context, "scene", None) is None:
+        return
+
+    request_field_line_redraw(context)
+
+
 class MagneticSandboxSceneProperties(PropertyGroup):
     """Scene-level settings for the active magnetic visualization.
 
@@ -70,28 +112,33 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         name="Enable Visualization",
         description="Enable Magnetic Sandbox viewport drawing",
         default=True,
+        update=_on_enable_visualization_changed,
     )
     visualization_mode: EnumProperty(
         name="Visualization",
         items=VISUALIZATION_MODE_ITEMS,
         default="FIELD_LINES",
+        update=_on_field_setting_changed,
     )
     update_policy: EnumProperty(
         name="Update",
         items=UPDATE_POLICY_ITEMS,
         default="AUTO",
+        update=_on_update_policy_changed,
     )
     quality_mode: EnumProperty(
         name="Quality",
         items=QUALITY_MODE_ITEMS,
         default="BALANCED",
+        update=_on_field_setting_changed,
     )
     field_line_seed_count: IntProperty(
         name="Seed Count",
         description="How many field-line seeds to attempt during preview generation",
         default=48,
-        min=4,
-        soft_max=4096,
+        min=1,
+        soft_max=8192,
+        update=_on_field_setting_changed,
     )
     field_line_step_size: FloatProperty(
         name="Step Size",
@@ -100,13 +147,15 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         min=0.001,
         soft_max=2.0,
         precision=4,
+        update=_on_field_setting_changed,
     )
     field_line_max_steps: IntProperty(
         name="Max Steps",
         description="Maximum integration steps per half-streamline",
         default=96,
-        min=8,
+        min=1,
         soft_max=131072,
+        update=_on_field_setting_changed,
     )
     field_line_min_strength: FloatProperty(
         name="Min Strength",
@@ -114,6 +163,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default=0,
         min=0.0,
         precision=7,
+        update=_on_field_setting_changed,
     )
     field_line_seed_offset_scale: FloatProperty(
         name="Seed Offset",
@@ -122,6 +172,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         min=0.01,
         soft_max=2.0,
         precision=3,
+        update=_on_field_setting_changed,
     )
     field_line_seed_radius_start_scale: FloatProperty(
         name="Seed Radius Start",
@@ -130,6 +181,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         min=0.0,
         soft_max=2.0,
         precision=3,
+        update=_on_field_setting_changed,
     )
     field_line_seed_radius_end_scale: FloatProperty(
         name="Seed Radius End",
@@ -138,38 +190,44 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         min=0.0,
         soft_max=2.0,
         precision=3,
+        update=_on_field_setting_changed,
     )
     field_line_north_seed_angle: FloatProperty(
         name="North Seed Angle",
         description="Rotation of north-side seed rings around the magnet axis",
         default=0.0,
         subtype="ANGLE",
+        update=_on_field_setting_changed,
     )
     field_line_south_seed_angle: FloatProperty(
         name="South Seed Angle",
         description="Additional rotation of south-side seed rings after the automatic opposite-side offset",
         default=0.0,
         subtype="ANGLE",
+        update=_on_field_setting_changed,
     )
     field_line_seed_ring_mode: EnumProperty(
         name="Seed Rings",
         description="Choose how seed rings are determined",
         items=SEED_RING_MODE_ITEMS,
         default="RING_COUNT",
+        update=_on_field_setting_changed,
     )
     field_line_max_seeds_per_ring: IntProperty(
         name="Max Seeds/Ring",
         description="Maximum number of seeds assigned to a single ring before additional rings are added",
         default=4,
         min=1,
-        soft_max=32,
+        soft_max=256,
+        update=_on_field_setting_changed,
     )
     field_line_seed_ring_count: IntProperty(
         name="Number of Rings",
         description="Explicit number of concentric seed rings to use",
         default=1,
         min=1,
-        soft_max=32,
+        soft_max=64,
+        update=_on_field_setting_changed,
     )
     field_line_sink_offset_scale: FloatProperty(
         name="Sink Offset",
@@ -178,6 +236,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         min=0.01,
         soft_max=2.0,
         precision=3,
+        update=_on_field_setting_changed,
     )
     field_line_sink_radius_scale: FloatProperty(
         name="Sink Radius",
@@ -186,6 +245,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         min=0.01,
         soft_max=2.0,
         precision=3,
+        update=_on_field_setting_changed,
     )
     field_line_worker_count: IntProperty(
         name="Worker Threads",
@@ -216,18 +276,21 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
         name="Magnet Source",
         description="Treat this object as a magnetic source",
         default=False,
+        update=_on_field_setting_changed,
     )
     shape: EnumProperty(
         name="Shape",
         description="Analytic primitive used by the solver",
         items=MAGNET_SHAPE_ITEMS,
         default="CUBOID",
+        update=_on_field_setting_changed,
     )
     magnetization_axis: EnumProperty(
         name="Magnetization Axis",
         description="Local axis that defines north-to-south orientation",
         items=MAGNETIZATION_AXIS_ITEMS,
         default="POS_Z",
+        update=_on_field_setting_changed,
     )
     magnetization_strength: FloatProperty(
         name="Strength",
@@ -236,6 +299,7 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
         min=0.0,
         soft_max=10.0,
         precision=4,
+        update=_on_field_setting_changed,
     )
 
 

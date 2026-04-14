@@ -118,7 +118,7 @@ def test_seed_spawn_angles_rotate_each_pole_ring() -> None:
     assert abs(negative_angle - ((math.pi / 3.0) + (math.pi / 4.0))) < 1.0e-9
 
 
-def test_three_seeds_use_one_midpoint_ring() -> None:
+def test_three_seeds_with_cap_of_two_use_two_rings() -> None:
     radii = build_seed_ring_radii(
         seed_count=3,
         radius_start_scale=0.12,
@@ -127,9 +127,8 @@ def test_three_seeds_use_one_midpoint_ring() -> None:
     )
     counts = distribute_seeds_across_rings(seed_count=3, ring_count=len(radii), max_seeds_per_ring=2)
 
-    assert len(radii) == 1
-    assert abs(radii[0] - 0.18) < 1.0e-12
-    assert counts == [3]
+    assert radii == [0.12, 0.24]
+    assert counts == [2, 1]
 
 
 def test_four_seeds_split_across_start_and_end_rings() -> None:
@@ -194,7 +193,7 @@ def test_explicit_ring_count_mode_uses_requested_ring_count() -> None:
     assert counts == [2, 1, 1, 2]
 
 
-def test_explicit_ring_count_is_clamped_to_seed_count() -> None:
+def test_explicit_ring_count_is_not_clamped_to_seed_count() -> None:
     radii = build_seed_ring_radii(
         seed_count=2,
         radius_start_scale=0.12,
@@ -202,8 +201,35 @@ def test_explicit_ring_count_is_clamped_to_seed_count() -> None:
         ring_mode="RING_COUNT",
         ring_count=5,
     )
+    counts = distribute_seeds_across_rings(seed_count=2, ring_count=len(radii), max_seeds_per_ring=None)
 
-    assert radii == [0.12, 0.24]
+    assert len(radii) == 5
+    assert abs(radii[0] - 0.12) < 1.0e-12
+    assert abs(radii[-1] - 0.24) < 1.0e-12
+    assert counts == [1, 1, 0, 0, 0]
+
+
+def test_max_seeds_per_ring_of_one_uses_one_seed_per_ring() -> None:
+    radii = build_seed_ring_radii(
+        seed_count=3,
+        radius_start_scale=0.12,
+        radius_end_scale=0.24,
+        max_seeds_per_ring=1,
+    )
+    counts = distribute_seeds_across_rings(seed_count=3, ring_count=len(radii), max_seeds_per_ring=1)
+
+    assert len(radii) == 3
+    assert counts == [1, 1, 1]
+
+
+def test_explicit_ring_count_seed_growth_preserves_existing_prefix() -> None:
+    source = make_source()
+    three_seeds = build_positive_pole_seeds(source, seed_count=3, ring_mode="RING_COUNT", ring_count=3)
+    four_seeds = build_positive_pole_seeds(source, seed_count=4, ring_mode="RING_COUNT", ring_count=3)
+    five_seeds = build_positive_pole_seeds(source, seed_count=5, ring_mode="RING_COUNT", ring_count=3)
+
+    assert four_seeds[:3] == three_seeds
+    assert five_seeds[:4] == four_seeds
 
 
 def test_orthonormal_basis_is_perpendicular_to_axis() -> None:

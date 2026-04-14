@@ -2,7 +2,7 @@
 
 ## Current State
 
-Status: complete-trace field-line backend integrated and benchmarked
+Status: stable-id incremental trace-cache preview path integrated and benchmarked
 
 The repository now contains:
 
@@ -13,11 +13,13 @@ The repository now contains:
 - a separate backend-neutral complete-trace seam for field-line jobs
 - a point-dipole helper for preview work
 - a field-line preview builder that submits unified complete trace requests
+- a reusable stable-id raw-trace and visibility cache for compatible preview rebuilds
+- a bulk cold-build trace-order path that avoids per-seed logical-id generation overhead
 - bidirectional pole seeding with reverse south-pole traces and opposite-pole sinks
 - a configurable worker-count control for multicore field-line tracing
 - a GPU polyline viewport drawing path for field lines
 - unit-test and Blender-smoke-test scaffolding
-- benchmark scene descriptions and a multicore trace benchmark report
+- benchmark scene descriptions plus multicore and incremental-cache benchmark reports
 
 ## Decisions Made
 
@@ -40,6 +42,8 @@ The repository now contains:
 - Seed ring behavior now supports configurable start/end radii and max seeds per ring
 - Seed ring distribution now supports an explicit ring-count mode as an alternative to max-seeds-per-ring mode
 - North and south seed rings now have separate angle controls, with south rings automatically phase-shifted to reduce overlap
+- Compatible preview rebuilds should reuse cached raw trace steps instead of retracing whole lines when only max steps, seed counts, or sink placement change
+- Blender-side preview invalidation should come from explicit field-affecting property changes plus filtered depsgraph transform/geometry updates on source objects
 
 ## Key Insights Captured So Far
 
@@ -56,7 +60,11 @@ The repository now contains:
 - The first user-facing tuning controls now exist for seed/sink placement, which should make Blender-side iteration much faster
 - Multi-ring seed distribution is now explicit and test-covered instead of being a single fixed-radius ring
 - A half-step phase offset between opposite-pole seed rings helps reduce redundant overlap without changing the trace-backend seam
-- The most recent unsandboxed multicore trace rerun still shows strong scaling on this machine after the unified mixed-direction request update: 8 workers are about 3.45x faster at 4 magnets, 16 workers are about 5.56x faster at 8 magnets, and 20 workers are about 7.56x faster at 32 magnets
+- Stable per-ring seed ordering makes it possible to grow seed counts in the common explicit-ring mode without moving the earlier seeds
+- Stable logical trace ids make seed-count changes an append/prefix problem instead of a float-position rematching problem
+- The biggest post-cache regression turned out to be a redundant full-scene sink reclip on cold builds, not the worker trace backend itself
+- The refreshed incremental preview cache benchmark still shows the cache layer doing the intended work after the seed-layout fixes: identical rebuilds take about 1.3 ms, max-step reductions about 4.2 ms, a one-seed increase in the 192-seed case about 5.4 ms, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 134 ms
+- The most recent outside-sandbox multicore trace rerun still shows strong scaling after the seed-layout fixes: 20 workers are best at 4 magnets at about 3.87x vs 1 worker, 16 workers are best at 8 magnets at about 5.19x, and 20 workers are best at 32 magnets at about 7.37x
 
 ## Risks Identified
 
@@ -83,8 +91,12 @@ The repository now contains:
 - preview geometry tests in [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
 - batch seam tests in [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)
 - trace backend tests in [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
+- incremental preview cache tests in [tests/unit/test_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_cache.py)
 - performance benchmark test in [tests/performance/test_multicore_trace_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_multicore_trace_benchmarks.py)
 - generated benchmark report in [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
+- incremental cache benchmark helper in [benchmarks/incremental_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/incremental_preview_cache.py)
+- incremental cache performance test in [tests/performance/test_incremental_preview_cache_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_incremental_preview_cache_benchmarks.py)
+- generated incremental cache report in [magsim_incremental_preview_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_incremental_preview_perf_tests.md)
 - code index in [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md)
 - solver acceleration decision record in [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md)
 - rigid-body bridge design plan in [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md)
@@ -92,11 +104,9 @@ The repository now contains:
 
 ## Next Milestone
 
-Tune and validate the new complete-trace path:
+Add in more controls for seed and trace management:
 
-- validate the worker-count control and backend behavior inside Blender
-- tune seed placement, clutter control, and quality defaults
-- tune worker-count defaults and chunk sizing against more benchmark scenes
-- decide when to introduce caching or a more advanced backing representation
-- ensure new backend and acceleration work preserves a clean path to future force/torque queries
-- move the first regular non-tracing sampled-field workload behind the batch field-evaluation seam
+- allow configuration of seeds on the north poles, south poles, or both (currently only option  is both)
+- connect seed arrangement to object rotation (rotating a magnet along its magnetization direction should also rotate its seed set)
+- add color options to seed rings (e.g. with 2 rings, user could pick blue for the inner ring and red for the outer one, and with more rings, more colors should be configurable)
+- discuss dynamic adjustment of seed placement logic to favor spots between seeds whose traces diverge widely over spots between seeds whose traces remain mostly parallel from start to finish

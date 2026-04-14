@@ -61,10 +61,13 @@ retired.
   - `VIEW3D_PT_magnetic_sandbox_active_object`: active-object magnet controls
 - [magnetic_sandbox/handlers.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/handlers.py)
   - `magnetic_sandbox_load_post()`: clears transient preview state on file load
-  - `magnetic_sandbox_depsgraph_update_post()`: marks preview dirty when relevant scene data changes
+  - `magnetic_sandbox_depsgraph_update_post()`: marks preview dirty only for relevant source-object transform and geometry changes
 - [magnetic_sandbox/runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/runtime.py)
-  - `RuntimeState`: transient dirty flags, preview snapshot cache, and trace-backend instance cache
+  - `RuntimeState`: transient dirty flags, preview snapshot cache, trace-cache state, and trace-backend instance cache
   - `runtime_state()`: singleton accessor for runtime state
+- [magnetic_sandbox/preview_invalidation.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/preview_invalidation.py)
+  - `scene_source_names()`: ordered source-name helper used to detect add/delete/retag changes
+  - `source_membership_changed()`: pure helper for source-set invalidation decisions
 - [magnetic_sandbox/scene_bridge.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/scene_bridge.py)
   - `iter_scene_magnet_sources()`: collects tagged Blender objects as solver sources
   - `magnet_source_from_object()`: converts one Blender object into a `MagnetSource`
@@ -95,13 +98,16 @@ retired.
 - [magnetic_sandbox/solver/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/field_lines.py)
   - `FieldSampler`: callable type for field evaluation
   - `TraceSegmentTerminator`: optional callback type for early line termination
+  - `FieldLineTraceStopReason`: stop classification for detailed trace reuse
+  - `trace_field_line_detailed()`: returns raw step endpoints plus the currently visible sink-clipped polyline
   - `trace_field_line()`: traces one half-streamline from a seed
   - `trace_bidirectional_field_line()`: traces in both directions and stitches the result
 - [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
   - `FieldLineSink`: spherical sink primitive used by complete trace jobs
   - `FieldLineTraceSeed`: per-trace seed record with direction and sink selection
   - `FieldLineTraceRequest`: backend-facing complete field-line trace request
-  - `FieldLineTraceResult`: ordered completed-polylines result
+  - `FieldLineTraceRecord`: one trace with raw and visible points for cache reuse
+  - `FieldLineTraceResult`: ordered complete-trace result with a `polylines` compatibility view
   - `FieldLineTraceStats`: lightweight trace-backend debug counters
   - `DirectFieldLineTraceBackend`: in-process reference backend for complete trace jobs
   - `ParallelFieldLineTraceBackend`: worker-process backend for multicore complete-trace execution
@@ -110,12 +116,18 @@ retired.
 - [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
   - `FieldLinePreviewGeometry`: draw-ready coords and indices for Blender GPU batches
   - `FieldLinePreviewParameters`: heuristic controls for seed/sink placement, including separate north/south seed angles
+  - `FieldLinePreviewBuildStats`: build counters for cache reuse and incremental tracing
+  - `FieldLinePreviewTraceId`: stable logical trace id used to cache traces independently of floating-point seed keys
+  - `FieldLinePreviewTraceCache`: stable-id raw trace, visible polyline, and flattened-geometry cache for compatible preview rebuilds
   - `FieldLineSink`: heuristic sink sphere used for early field-line termination
-  - `build_field_line_preview_geometry()`: preview builder that now submits one mixed-direction complete trace request
+  - `build_cached_field_line_preview()`: incremental preview builder that appends new seed traces, extends reusable traces, reuses compatible geometry prefixes, and keeps cold rebuilds on a bulk trace-construction path
+  - `build_field_line_preview_geometry()`: one-shot wrapper around the cached preview builder
+  - `_build_pending_traces_for_total_seed_count()`: bulk cold-build helper that reconstructs the same stable logical trace order as incremental seed growth
   - `build_all_positive_pole_seeds()`: builds the whole-scene seed list for one trace request
   - `build_positive_pole_seeds()`: ring-based seeding around a source's positive pole
   - `build_negative_pole_seeds()`: ring-based seeding around a source's negative pole with automatic opposite-side staggering
   - `build_seed_ring_radii()`: computes the concentric ring radii for the current seed count
+  - `_build_ring_seed_assignment_order()`: stable seed-addition order that keeps explicit ring-count growth aligned with cacheable logical trace ids
   - `distribute_seeds_across_rings()`: distributes seeds across those rings in an outer-to-inner pattern
   - `build_ring_fill_order()`: helper that defines the stable ring fill priority
   - `build_positive_pole_sinks()`: sink placement near positive poles for reverse traces
@@ -127,7 +139,7 @@ retired.
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - `register_visualization()`: installs viewport draw handlers
   - `unregister_visualization()`: removes draw handlers and clears transient state
-  - `rebuild_field_line_preview()`: rebuilds the current preview snapshot
+  - `rebuild_field_line_preview()`: rebuilds the current preview snapshot and now preserves the GPU batch when the cached geometry object is unchanged
   - `build_field_line_settings()`: translates scene settings into solver settings
   - `build_field_line_preview_parameters()`: translates scene settings into seed/sink heuristics
   - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings
@@ -143,9 +155,15 @@ retired.
   - unit tests for seed placement and preview geometry generation
 - [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
   - unit tests for the complete-trace backend seam and preview integration
+- [tests/unit/test_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_cache.py)
+  - unit tests for incremental max-step, seed-count, and sink-change trace reuse
+- [tests/unit/test_preview_invalidation.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_invalidation.py)
+  - unit tests for source-membership invalidation, including source deletion
 - [tests/performance/test_multicore_trace_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_multicore_trace_benchmarks.py)
   - performance test that runs the multicore trace benchmark matrix and writes a markdown report
   - should be rerun when trace scheduling or other performance-sensitive paths change
+- [tests/performance/test_incremental_preview_cache_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_incremental_preview_cache_benchmarks.py)
+  - performance test that measures cache-hit, max-step-reduction, max-step-growth, single-seed-growth, and seed-growth preview rebuild scenarios
 - [tests/blender/test_addon_smoke.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/blender/test_addon_smoke.py)
   - minimal add-on import/entry-point smoke test for Blender environments
 - [benchmarks/scene_presets.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/scene_presets.py)
@@ -153,3 +171,7 @@ retired.
 - [benchmarks/multicore_trace.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/multicore_trace.py)
   - reusable helpers for the circular-magnet multicore trace benchmark matrix
   - writes the current report to [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
+- [benchmarks/incremental_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/incremental_preview_cache.py)
+  - reusable helpers for benchmarking cache-hit and incremental preview rebuild cases
+  - measures isolated rebuild cost after a primed cache instead of folding warmup time into the reported incremental timings
+  - writes the current report to [magsim_incremental_preview_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_incremental_preview_perf_tests.md)

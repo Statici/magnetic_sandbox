@@ -125,9 +125,11 @@ The field-line preview currently works like this:
 2. Scene and object properties are converted into `MagnetSource` records.
 3. The preview builder creates seed points near both poles of each source.
 4. North-side seeds trace with the field toward south-side sinks, while south-side seeds trace in reverse toward north-side sinks.
-5. The trace backend traces each seeded line start-to-finish using the current dipole field model.
-6. The completed polylines are stored as a preview snapshot.
-7. The viewport module converts that snapshot into a GPU line batch and draws it in the 3D View.
+5. The preview builder caches raw trace steps by stable logical trace ids when the sources and trace settings are compatible.
+6. Seed-count growth only appends the newly introduced traces, while seed-count reduction hides a prefix of the existing trace order instead of rebuilding the whole seed layout.
+7. Sink changes reclip those cached raw traces and only request more steps when a previously blocked line can continue.
+8. The current visible polylines and flattened geometry are reused when the sink layout and max-step visibility state are still compatible.
+9. The viewport module converts that snapshot into a GPU line batch and draws it in the 3D View.
 
 This is intentionally simple. It is a good first end-to-end path, but it is not yet the final architecture for performance-heavy scenes.
 
@@ -186,6 +188,11 @@ As of the current prototype:
 - field-line tracing can use multiple worker processes, with the worker count exposed in the Blender UI as `Worker Threads`
 - north-side seeds trace toward south-side sinks, and south-side seeds trace in reverse toward north-side sinks
 - north and south seed rings each have their own angle control, with south-side seeds automatically staggered off-angle from the north-side rings
+- raw trace steps are now cached by stable logical trace ids and reused across compatible max-step, seed-count, and sink changes instead of retracing whole lines
+- the common explicit-ring seeding path now uses a stable per-ring angle order so increasing seed count can keep earlier seed positions fixed
+- identical rebuilds, max-step reductions, and small seed-count increases now reuse cached visibility and geometry instead of falling back to whole-scene Python post-processing
+- cold rebuilds now stay on a bulk trace-construction path instead of generating logical trace ids one seed at a time, and brand-new traces are no longer redundantly sink-reclipped in Python
+- Blender-side invalidation is now driven by explicit field-affecting properties plus filtered depsgraph transform/geometry updates on source objects instead of blanket scene invalidation
 - the result is drawn directly in the viewport using Blender's GPU polyline shader
 - seed offset, north/south seed angles, sink offset, and sink radius are now exposed as scene-level tuning controls
 - seed rings now support configurable inner/outer radii and a max-seeds-per-ring control
@@ -196,7 +203,8 @@ This means the current preview is useful for proving interaction, update flow, a
 - seed placement is still a heuristic ring-based distribution
 - sink placement is heuristic and will still need tuning
 - performance scales poorly with high object counts because every sample sums every source
-- the latest unsandboxed multicore trace benchmark rerun still shows strong scaling on this machine: 8 workers are about 3.45x faster at 4 magnets, 16 workers are about 5.56x faster at 8 magnets, and 20 workers are about 7.56x faster at 32 magnets
+- the latest outside-sandbox multicore trace benchmark rerun still shows strong host-side scaling after the seed-layout fixes: 20 workers are best at 4 magnets at about 3.87x vs 1 worker, 16 workers are best at 8 magnets at about 5.19x, and 20 workers are best at 32 magnets at about 7.37x
+- the latest incremental preview cache benchmark still reflects isolated rebuild cost rather than warmup cost: identical rebuilds are about 1.3 ms, max-step reductions are about 4.2 ms, a one-seed increase in the 192-seed benchmark is about 5.4 ms and traces only that one new seed, and growing from 144 to 192 seeds traces only the 48 added seeds at about 134 ms
 - the UI already exposes cuboid and cylinder source types, but the preview field still uses dipole evaluation rather than a finite-shape field model
 - clutter reduction is still minimal
 
@@ -206,7 +214,6 @@ Based on current testing, the most likely next improvements are:
 
 - improve seeding so lines are more likely to connect between distant magnets
 - add clutter-reduction rules before simply increasing seed count
-- explore a cached or grid-backed field representation for larger scenes
 - use the new batched field-evaluation seam for regular non-tracing sampled-field workloads
 - tune the unified all-traces request path so it recovers more of the old small-scene performance while preserving the restored large-scene multicore scaling seen in the unsandboxed rerun
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
@@ -240,8 +247,9 @@ The current test layout is:
 - [tests/blender](/c:/Users/htregill/Downloads/Blender_magsim/tests/blender)
   - Blender-specific smoke tests that are expected to run inside Blender or with `bpy`
 - [tests/performance](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance)
-  - performance-oriented benchmark tests that generate markdown reports for multicore tracing
+  - performance-oriented benchmark tests that generate markdown reports for multicore tracing and incremental preview-cache rebuilds
   - rerun these when performance-sensitive code changes so [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md) stays current
+  - the incremental cache report lives in [magsim_incremental_preview_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_incremental_preview_perf_tests.md)
 
 ## Repository Status
 

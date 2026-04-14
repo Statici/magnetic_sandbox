@@ -11,20 +11,30 @@ from __future__ import annotations
 import bpy
 from bpy.app.handlers import persistent
 
+from .preview_invalidation import scene_source_names, source_membership_changed
 from .runtime import runtime_state
 from .visualization import request_field_line_redraw
 
 
-def _update_affects_preview(datablock) -> bool:
-    """Return whether a depsgraph update should invalidate the preview."""
-    if isinstance(datablock, bpy.types.Scene):
-        return True
+def _update_affects_preview(update, cached_source_names: tuple[str, ...]) -> bool:
+    """Return whether a depsgraph update should invalidate the preview.
 
-    if isinstance(datablock, bpy.types.Object):
-        magnet = getattr(datablock, "magnetic_sandbox", None)
-        return magnet is not None and magnet.is_source
+    Blender's depsgraph updates are intentionally broad, so the handler narrows
+    them to transform or geometry changes on objects that currently are, or very
+    recently were, active magnetic sources.
+    """
+    datablock = update.id
+    if not isinstance(datablock, bpy.types.Object):
+        return False
 
-    return False
+    if not (
+        getattr(update, "is_updated_transform", False)
+        or getattr(update, "is_updated_geometry", False)
+    ):
+        return False
+
+    magnet = getattr(datablock, "magnetic_sandbox", None)
+    return (magnet is not None and magnet.is_source) or datablock.name in cached_source_names
 
 
 @persistent
@@ -41,13 +51,22 @@ def magnetic_sandbox_depsgraph_update_post(scene, depsgraph) -> None:
     if scene_settings is None or not scene_settings.enable_visualization:
         return
 
+    state = runtime_state()
+    snapshot = state.field_line_preview_snapshot or {}
+    cached_source_names = tuple(snapshot.get("source_names", ()))
+    current_source_names = scene_source_names(scene.objects)
+    if source_membership_changed(cached_source_names, current_source_names):
+        state.mark_dirty("depsgraph:source_membership")
+        request_field_line_redraw()
+        return
+
     for update in depsgraph.updates:
-        if not _update_affects_preview(update.id):
+        if not _update_affects_preview(update, cached_source_names):
             continue
 
         # We only need to know that *something* relevant changed; the next draw
         # pass can decide whether to rebuild immediately.
-        runtime_state().mark_dirty(f"depsgraph:{update.id.name}")
+        state.mark_dirty(f"depsgraph:{update.id.name}")
         request_field_line_redraw()
         break
 

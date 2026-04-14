@@ -6,7 +6,6 @@
 - Validate the field-line preview path inside Blender and tune defaults
 - Validate that the current property model still feels right now that the first render path exists
 - Decide what the first clutter-reduction controls should be
-- Explore a cached or grid-backed preview mode for scenes with many magnets
 - Tune sink placement so termination feels natural across different source sizes and separations
 - Make sure the next solver API work is shaped for future force/torque queries, not just field-line rendering
 
@@ -29,7 +28,10 @@
 - the first multicore complete-trace field-line backend is now integrated into the preview path
 - the Blender UI now exposes a `Worker Threads` control for field-line tracing
 - the first multicore trace performance report now exists in [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
-- the regenerated unsandboxed multicore trace report now includes a before/after comparison and confirms that large-scene worker scaling is still strong on the host machine
+- the regenerated outside-sandbox multicore trace report now shows the cold-build regression is largely recovered, with 20 workers currently best at 4 magnets, 16 workers best at 8 magnets, and 20 workers best at 32 magnets on this machine
+- compatible field-line previews now cache raw trace steps by stable logical trace id so max-step, seed-count, and sink changes can reuse or extend existing traces instead of retracing whole lines
+- source-affecting scene properties now explicitly invalidate the preview, and the depsgraph handler is filtered down to source-object transform and geometry changes
+- the incremental preview cache benchmark report now shows isolated rebuild timings, with cache hits around 1.3 ms, max-step reductions around 4.2 ms, and a one-seed increase in the 192-seed case around 5.4 ms
 
 ## Recommended V1 Scope
 
@@ -57,18 +59,13 @@
 - Decide whether v1 preview uses dipole-only field evaluation or a finite-shape approximation
 - Tune field-line seeding around poles and add safeguards against redundant lines
 - Add viewport controls for line appearance once the defaults are validated
-- Add a simple benchmark scene builder using the preset definitions
 - Build a reference solver for one primitive
-- Add recompute invalidation when a source magnet moves or changes
-- Prototype a cached or grid-backed sampler and compare it against direct evaluation
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
-- Implement the first multicore backend for regular batched field-evaluation workloads
 
 ## Near-Term Testing Tasks
 
 - Extend the current unit tests to cover source aggregation and seed tracing
 - Add a test for object property creation and persistence
-- Add a test for scene updates triggering recomputation
 - Add more benchmark scene families beyond the current circular stress arrangement
 - Add a Blender-side smoke test for field-line preview rebuild and draw registration
 

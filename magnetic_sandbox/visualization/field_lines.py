@@ -17,7 +17,7 @@ import bpy
 from ..runtime import runtime_state
 from ..scene_bridge import iter_scene_magnet_sources
 from ..solver.models import FieldLineSettings, IntegratorMode
-from ..solver.preview_lines import FieldLinePreviewParameters, build_field_line_preview_geometry
+from ..solver.preview_lines import FieldLinePreviewParameters, build_cached_field_line_preview
 from ..solver.trace_backend import ParallelFieldLineTraceBackend
 
 _DRAW_HANDLER = None
@@ -82,13 +82,18 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
     reset_debug_stats = getattr(trace_backend, "reset_debug_stats", None)
     if callable(reset_debug_stats):
         reset_debug_stats()
-    geometry = build_field_line_preview_geometry(
+    state = runtime_state()
+    previous_snapshot = state.field_line_preview_snapshot
+    build_result = build_cached_field_line_preview(
         sources,
         total_seed_count=scene_settings.field_line_seed_count,
         settings=settings,
         preview_parameters=build_field_line_preview_parameters(scene_settings),
         trace_backend=trace_backend,
+        trace_cache=state.field_line_preview_trace_cache,
     )
+    geometry = build_result.geometry
+    state.field_line_preview_trace_cache = build_result.trace_cache
     trace_backend_stats = None
     get_debug_stats = getattr(trace_backend, "get_debug_stats", None)
     if callable(get_debug_stats):
@@ -103,6 +108,14 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
             "fallback_request_count": stats.fallback_request_count,
             "parallel_available": stats.parallel_available,
         }
+    preview_build_stats = {
+        "active_trace_count": build_result.build_stats.active_trace_count,
+        "reused_trace_count": build_result.build_stats.reused_trace_count,
+        "new_trace_count": build_result.build_stats.new_trace_count,
+        "extended_trace_count": build_result.build_stats.extended_trace_count,
+        "traced_seed_count": build_result.build_stats.traced_seed_count,
+        "backend_request_count": build_result.build_stats.backend_request_count,
+    }
 
     snapshot = {
         "source_count": len(sources),
@@ -110,16 +123,21 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         "settings": settings,
         "trace_backend": type(trace_backend).__name__,
         "trace_backend_stats": trace_backend_stats,
+        "preview_build_stats": preview_build_stats,
         "coords": geometry.coords,
         "indices": geometry.indices,
         "line_count": geometry.line_count,
         "seed_count": geometry.seed_count,
         "line_color": _DEFAULT_LINE_COLOR,
         "line_width": _DEFAULT_LINE_WIDTH,
-        "batch": None,
+        "geometry_ref": geometry,
+        "batch": (
+            previous_snapshot.get("batch")
+            if previous_snapshot is not None and previous_snapshot.get("geometry_ref") is geometry
+            else None
+        ),
     }
 
-    state = runtime_state()
     state.field_line_preview_snapshot = snapshot
     state.clear_dirty()
     return snapshot

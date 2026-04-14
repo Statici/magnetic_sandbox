@@ -18,6 +18,7 @@ class RuntimeState:
     revision: int = 0
     dirty_reasons: list[str] = field(default_factory=list)
     field_line_preview_snapshot: dict[str, Any] | None = None
+    field_line_preview_trace_cache: Any | None = None
     field_line_trace_backend: Any | None = None
 
     @property
@@ -42,6 +43,7 @@ class RuntimeState:
         self.revision = 0
         self.dirty_reasons.clear()
         self.field_line_preview_snapshot = None
+        self.field_line_preview_trace_cache = None
 
 
 _RUNTIME = RuntimeState()

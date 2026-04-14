@@ -23,7 +23,11 @@ from typing import Protocol
 
 from .backend import FieldEvaluationOptions
 from .dipole import aggregate_dipole_field_at_point
-from .field_lines import TraceSegmentTerminator, trace_field_line
+from .field_lines import (
+    FieldLineTraceStopReason,
+    TraceSegmentTerminator,
+    trace_field_line_detailed,
+)
 from .math import Vec3, add, dot, scale, subtract
 from .models import FieldLineSettings, MagnetSource
 
@@ -71,7 +75,26 @@ class FieldLineTraceRequest:
 class FieldLineTraceResult:
     """Completed field-line polylines ordered to match the input seeds."""
 
-    polylines: tuple[tuple[Vec3, ...], ...]
+    traces: tuple["FieldLineTraceRecord", ...]
+
+    @property
+    def polylines(self) -> tuple[tuple[Vec3, ...], ...]:
+        """Compatibility view of the visible polylines only."""
+        return tuple(trace.visible_points for trace in self.traces)
+
+
+@dataclass(frozen=True)
+class FieldLineTraceRecord:
+    """One completed trace with raw and sink-clipped points."""
+
+    raw_points: tuple[Vec3, ...]
+    visible_points: tuple[Vec3, ...]
+    stop_reason: FieldLineTraceStopReason
+
+    @property
+    def raw_step_count(self) -> int:
+        """Return how many full integration steps were computed."""
+        return max(0, len(self.raw_points) - 1)
 
 
 @dataclass(frozen=True)
@@ -104,7 +127,7 @@ class DirectFieldLineTraceBackend:
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         self._record_request(seed_count=len(request.traces), chunk_count=1, parallel=False)
         return FieldLineTraceResult(
-            polylines=_trace_seed_batch(
+            traces=_trace_seed_batch(
                 request.traces,
                 request.sources,
                 request.settings,
@@ -155,14 +178,14 @@ class ParallelFieldLineTraceBackend:
         seed_count = len(request.traces)
         if seed_count == 0:
             self._record_request(seed_count=0, chunk_count=0, parallel=False)
-            return FieldLineTraceResult(polylines=())
+            return FieldLineTraceResult(traces=())
 
         if self.max_workers <= 1 or self._parallel_unavailable:
             self._record_request(seed_count=seed_count, chunk_count=1, parallel=False)
             if self._parallel_unavailable:
                 self._record_fallback()
             return FieldLineTraceResult(
-                polylines=_trace_seed_batch(
+                traces=_trace_seed_batch(
                     request.traces,
                     request.sources,
                     request.settings,
@@ -178,7 +201,7 @@ class ParallelFieldLineTraceBackend:
             self._record_request(seed_count=seed_count, chunk_count=1, parallel=False)
             self._record_fallback()
             return FieldLineTraceResult(
-                polylines=_trace_seed_batch(
+                traces=_trace_seed_batch(
                     request.traces,
                     request.sources,
                     request.settings,
@@ -202,16 +225,16 @@ class ParallelFieldLineTraceBackend:
             )
             for chunk in trace_chunks
         ]
-        polylines: list[tuple[Vec3, ...]] = []
+        trace_records: list[FieldLineTraceRecord] = []
         try:
             for future in futures:
-                polylines.extend(future.result())
+                trace_records.extend(future.result())
         except (OSError, PermissionError):
             self._parallel_unavailable = True
             self.shutdown()
             self._record_fallback()
             return FieldLineTraceResult(
-                polylines=_trace_seed_batch(
+                traces=_trace_seed_batch(
                     request.traces,
                     request.sources,
                     request.settings,
@@ -220,7 +243,7 @@ class ParallelFieldLineTraceBackend:
                 )
             )
 
-        return FieldLineTraceResult(polylines=tuple(polylines))
+        return FieldLineTraceResult(traces=tuple(trace_records))
 
     def shutdown(self) -> None:
         """Shut down the worker pool if it exists."""
@@ -327,11 +350,11 @@ def _trace_seed_batch(
     settings: FieldLineSettings,
     options: FieldEvaluationOptions,
     sinks: tuple[FieldLineSink, ...],
-) -> tuple[tuple[Vec3, ...], ...]:
+) -> tuple[FieldLineTraceRecord, ...]:
     """Trace a seed batch start-to-finish inside one backend worker."""
     sample_field = _build_direct_field_sampler(sources, options)
     terminator_cache: dict[tuple[int, ...] | None, TraceSegmentTerminator | None] = {}
-    polylines: list[tuple[Vec3, ...]] = []
+    trace_records: list[FieldLineTraceRecord] = []
 
     for trace in traces:
         sink_key = trace.sink_indices
@@ -340,19 +363,22 @@ def _trace_seed_batch(
             segment_terminator = build_sink_terminator(_resolve_trace_sinks(sinks, trace.sink_indices))
             terminator_cache[sink_key] = segment_terminator
 
-        polylines.append(
-            tuple(
-                trace_field_line(
-                    trace.seed,
-                    sample_field,
-                    settings,
-                    direction=trace.direction,
-                    segment_terminator=segment_terminator,
-                )
+        detailed_trace = trace_field_line_detailed(
+            trace.seed,
+            sample_field,
+            settings,
+            direction=trace.direction,
+            segment_terminator=segment_terminator,
+        )
+        trace_records.append(
+            FieldLineTraceRecord(
+                raw_points=detailed_trace.raw_points,
+                visible_points=detailed_trace.visible_points,
+                stop_reason=detailed_trace.stop_reason,
             )
         )
 
-    return tuple(polylines)
+    return tuple(trace_records)
 
 
 def _build_direct_field_sampler(
