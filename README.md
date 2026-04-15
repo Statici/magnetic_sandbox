@@ -182,29 +182,31 @@ That future plan is described in [docs/DESIGN_rigid_body_simulation_bridge.md](/
 
 As of the current prototype:
 
-- field lines are seeded near both poles of each source
+- field lines can be seeded from north poles, south poles, or both
 - the field itself is evaluated using a point-dipole approximation
 - the preview builder now submits one complete trace request to a dedicated trace backend, with per-trace direction and sink selection
 - field-line tracing can use multiple worker processes, with the worker count exposed in the Blender UI as `Worker Threads`
-- north-side seeds trace toward south-side sinks, and south-side seeds trace in reverse toward north-side sinks
+- north-side seeds trace toward south-side sinks, and south-side seeds trace in reverse toward north-side sinks when those poles are enabled
 - north and south seed rings each have their own angle control, with south-side seeds automatically staggered off-angle from the north-side rings
+- the `Max Seeds` control can now be interpreted either as one scene-wide budget or as a per-magnet budget
 - raw trace steps are now cached by stable logical trace ids and reused across compatible max-step, seed-count, and sink changes instead of retracing whole lines
 - the common explicit-ring seeding path now uses a stable per-ring angle order so increasing seed count can keep earlier seed positions fixed
 - identical rebuilds, max-step reductions, and small seed-count increases now reuse cached visibility and geometry instead of falling back to whole-scene Python post-processing
 - cold rebuilds now stay on a bulk trace-construction path instead of generating logical trace ids one seed at a time, and brand-new traces are no longer redundantly sink-reclipped in Python
 - Blender-side invalidation is now driven by explicit field-affecting properties plus filtered depsgraph transform/geometry updates on source objects instead of blanket scene invalidation
-- the result is drawn directly in the viewport using Blender's GPU polyline shader
+- the result is drawn directly in the viewport using Blender's GPU polyline shader, with separate draw groups for per-pole and per-ring trace colors
 - seed offset, north/south seed angles, sink offset, and sink radius are now exposed as scene-level tuning controls
 - seed rings now support configurable inner/outer radii and a max-seeds-per-ring control
 - seed ring distribution can now be driven either by `Max Seeds/Ring` or by an explicit `Number of Rings`
+- explicit ring-count mode now exposes per-pole/per-ring trace colors plus optional per-ring seed caps
 
 This means the current preview is useful for proving interaction, update flow, and general UX, but it still has known shortcomings:
 
 - seed placement is still a heuristic ring-based distribution
 - sink placement is heuristic and will still need tuning
 - performance scales poorly with high object counts because every sample sums every source
-- the latest outside-sandbox multicore trace benchmark rerun still shows strong host-side scaling after the seed-layout fixes: 20 workers are best at 4 magnets at about 3.87x vs 1 worker, 16 workers are best at 8 magnets at about 5.19x, and 20 workers are best at 32 magnets at about 7.37x
-- the latest incremental preview cache benchmark still reflects isolated rebuild cost rather than warmup cost: identical rebuilds are about 1.3 ms, max-step reductions are about 4.2 ms, a one-seed increase in the 192-seed benchmark is about 5.4 ms and traces only that one new seed, and growing from 144 to 192 seeds traces only the 48 added seeds at about 134 ms
+- the latest outside-sandbox multicore trace benchmark rerun still shows strong host-side scaling after the seed-control changes: 4 workers are currently best at 4 magnets at about 2.66x vs 1 worker, 20 workers are best at 8 magnets at about 5.03x, and 20 workers are best at 32 magnets at about 7.55x
+- the latest incremental preview cache benchmark still reflects isolated rebuild cost rather than warmup cost: identical rebuilds are about 2.6 ms, max-step reductions are about 4.1 ms, a one-seed increase in the 192-seed benchmark is about 5.8 ms and traces only that one new seed, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 125.0 ms
 - the UI already exposes cuboid and cylinder source types, but the preview field still uses dipole evaluation rather than a finite-shape field model
 - clutter reduction is still minimal
 

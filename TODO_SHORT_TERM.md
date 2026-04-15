@@ -22,16 +22,18 @@
 - seed/sink offsets and sink radius are now adjustable from the UI
 - seed ring radius start/end and max seeds per ring are now adjustable from the UI
 - seed ring distribution mode now supports either max-seeds-per-ring or explicit ring count
-- field-line preview seeds now launch from both poles, with reverse south-pole traces terminating at north-pole sinks
+- field-line preview seeds can now launch from the north poles, south poles, or both, with reverse south-pole traces terminating at north-pole sinks when enabled
 - north and south seed rings now have separate angle controls, with south-side seeds automatically staggered off-angle
+- `Max Seeds` can now be interpreted either as one scene-wide budget or as a per-magnet budget
+- explicit ring-count mode now exposes per-pole/per-ring trace colors plus optional per-ring seed caps
 - the backend API split is now explicit in code: batched field evaluation for non-tracing samples and complete-trace APIs for field lines
 - the first multicore complete-trace field-line backend is now integrated into the preview path
 - the Blender UI now exposes a `Worker Threads` control for field-line tracing
 - the first multicore trace performance report now exists in [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
-- the regenerated outside-sandbox multicore trace report now shows the cold-build regression is largely recovered, with 20 workers currently best at 4 magnets, 16 workers best at 8 magnets, and 20 workers best at 32 magnets on this machine
+- the regenerated outside-sandbox multicore trace report now shows the latest seed-control build still scaling well, with 4 workers currently best at 4 magnets, 20 workers best at 8 magnets, and 20 workers best at 32 magnets on this machine
 - compatible field-line previews now cache raw trace steps by stable logical trace id so max-step, seed-count, and sink changes can reuse or extend existing traces instead of retracing whole lines
 - source-affecting scene properties now explicitly invalidate the preview, and the depsgraph handler is filtered down to source-object transform and geometry changes
-- the incremental preview cache benchmark report now shows isolated rebuild timings, with cache hits around 1.3 ms, max-step reductions around 4.2 ms, and a one-seed increase in the 192-seed case around 5.4 ms
+- the incremental preview cache benchmark report now shows isolated rebuild timings, with cache hits around 2.6 ms, max-step reductions around 4.1 ms, and a one-seed increase in the 192-seed case around 5.8 ms
 
 ## Recommended V1 Scope
 
@@ -58,6 +60,7 @@
 
 - Decide whether v1 preview uses dipole-only field evaluation or a finite-shape approximation
 - Tune field-line seeding around poles and add safeguards against redundant lines
+- Connect seed arrangement to object rotation so spinning a magnet around its magnetization axis also rotates the seed set
 - Add viewport controls for line appearance once the defaults are validated
 - Build a reference solver for one primitive
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries

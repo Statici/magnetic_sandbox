@@ -12,6 +12,7 @@ import bpy
 from bpy.app.handlers import persistent
 
 from .preview_invalidation import scene_source_names, source_membership_changed
+from .properties import ensure_all_scene_ring_styles
 from .runtime import runtime_state
 from .visualization import request_field_line_redraw
 
@@ -40,6 +41,7 @@ def _update_affects_preview(update, cached_source_names: tuple[str, ...]) -> boo
 @persistent
 def magnetic_sandbox_load_post(_dummy) -> None:
     """Clear transient runtime state after loading a file."""
+    ensure_all_scene_ring_styles()
     runtime_state().clear_all()
     request_field_line_redraw()
 

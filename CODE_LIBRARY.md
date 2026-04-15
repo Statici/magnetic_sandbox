@@ -44,11 +44,14 @@ retired.
   - `register_addon()`: registers classes, properties, visualization, and handlers
   - `unregister_addon()`: unregisters add-on components in reverse order
 - [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
+  - `MagneticSandboxFieldLineRingStyle`: Blender collection item for one pole/ring color and optional ring-local seed cap
   - `MagneticSandboxSceneProperties`: scene-level preview settings
     - includes field-line tracing controls plus seed/sink placement controls
     - now includes a `field_line_worker_count` control for complete trace jobs
-    - seed controls now include offset, radius start/end, north/south seed angles, ring distribution mode, max seeds per ring, and explicit ring count
+    - seed controls now include max-seed budget mode, north/south/both pole selection, offset, radius start/end, north/south seed angles, ring distribution mode, max seeds per ring, explicit ring count, and per-ring style data
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings
+  - `ensure_field_line_ring_styles()`: lazily creates default north/south ring-style entries for the UI
+  - `field_line_ring_style()`: lookup helper for one pole/ring style entry
   - `register_properties()`: attaches property groups to `Scene` and `Object`
   - `unregister_properties()`: removes attached property groups
 - [magnetic_sandbox/operators.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/operators.py)
@@ -115,20 +118,26 @@ retired.
   - `build_sink_terminator()`: sink-intersection terminator builder shared by preview tracing
 - [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
   - `FieldLinePreviewGeometry`: draw-ready coords and indices for Blender GPU batches
-  - `FieldLinePreviewParameters`: heuristic controls for seed/sink placement, including separate north/south seed angles
+  - `FieldLinePreviewRingStyle`: per-pole/per-ring display color and optional explicit-ring seed cap
+  - `FieldLinePreviewDrawGroup`: one color-group slice of the flattened preview geometry
+  - `FieldLinePreviewParameters`: heuristic controls for seed/sink placement, including seed-budget mode, pole selection, separate north/south seed angles, and ring styles
   - `FieldLinePreviewBuildStats`: build counters for cache reuse and incremental tracing
   - `FieldLinePreviewTraceId`: stable logical trace id used to cache traces independently of floating-point seed keys
   - `FieldLinePreviewTraceCache`: stable-id raw trace, visible polyline, and flattened-geometry cache for compatible preview rebuilds
   - `FieldLineSink`: heuristic sink sphere used for early field-line termination
-  - `build_cached_field_line_preview()`: incremental preview builder that appends new seed traces, extends reusable traces, reuses compatible geometry prefixes, and keeps cold rebuilds on a bulk trace-construction path
+  - `build_cached_field_line_preview()`: incremental preview builder that appends new seed traces, extends reusable traces, reuses compatible geometry prefixes, and now also returns grouped draw colors for the viewport
   - `build_field_line_preview_geometry()`: one-shot wrapper around the cached preview builder
-  - `_build_pending_traces_for_total_seed_count()`: bulk cold-build helper that reconstructs the same stable logical trace order as incremental seed growth
+  - `_build_pending_traces_for_total_seed_count()`: bulk cold-build helper that reconstructs the same stable logical trace order as incremental seed growth while honoring per-magnet budgets, pole filters, and explicit-ring caps
+  - `_allocate_source_seed_budgets()`: resolves the current scene-wide or per-magnet seed budget into per-source budgets
+  - `_build_source_pending_traces()`: builds one source's deterministic local trace sequence before scene-wide interleave
   - `build_all_positive_pole_seeds()`: builds the whole-scene seed list for one trace request
   - `build_positive_pole_seeds()`: ring-based seeding around a source's positive pole
+  - `build_positive_pole_seed_placements()`: positive-pole seed layout plus ring-index metadata for color/cap logic
   - `build_negative_pole_seeds()`: ring-based seeding around a source's negative pole with automatic opposite-side staggering
+  - `build_negative_pole_seed_placements()`: negative-pole seed layout plus ring-index metadata for color/cap logic
   - `build_seed_ring_radii()`: computes the concentric ring radii for the current seed count
-  - `_build_ring_seed_assignment_order()`: stable seed-addition order that keeps explicit ring-count growth aligned with cacheable logical trace ids
-  - `distribute_seeds_across_rings()`: distributes seeds across those rings in an outer-to-inner pattern
+  - `_build_ring_seed_assignment_order()`: stable seed-addition order that keeps explicit ring-count growth aligned with cacheable logical trace ids and optional per-ring caps
+  - `distribute_seeds_across_rings()`: distributes seeds across those rings in an outer-to-inner pattern, with optional explicit per-ring caps
   - `build_ring_fill_order()`: helper that defines the stable ring fill priority
   - `build_positive_pole_sinks()`: sink placement near positive poles for reverse traces
   - `build_negative_pole_sinks()`: sink placement near negative poles
@@ -139,9 +148,9 @@ retired.
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - `register_visualization()`: installs viewport draw handlers
   - `unregister_visualization()`: removes draw handlers and clears transient state
-  - `rebuild_field_line_preview()`: rebuilds the current preview snapshot and now preserves the GPU batch when the cached geometry object is unchanged
+  - `rebuild_field_line_preview()`: rebuilds the current preview snapshot and now preserves grouped GPU batches when both the cached geometry object and draw groups are unchanged
   - `build_field_line_settings()`: translates scene settings into solver settings
-  - `build_field_line_preview_parameters()`: translates scene settings into seed/sink heuristics
+  - `build_field_line_preview_parameters()`: translates scene settings into seed/sink heuristics, including pole selection, seed-budget mode, and ring-style entries
   - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings
   - `request_field_line_redraw()`: tags all 3D viewports for redraw
 
@@ -152,7 +161,7 @@ retired.
 - [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)
   - unit tests for the minimal batch field-evaluation seam and its reference backend
 - [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
-  - unit tests for seed placement and preview geometry generation
+  - unit tests for seed placement, pole selection, ring caps, preview geometry generation, and color-group output
 - [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
   - unit tests for the complete-trace backend seam and preview integration
 - [tests/unit/test_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_cache.py)

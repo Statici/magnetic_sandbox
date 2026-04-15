@@ -14,16 +14,19 @@ from __future__ import annotations
 
 import bpy
 
+from ..constants import DEFAULT_FIELD_LINE_COLOR, DEFAULT_FIELD_LINE_WIDTH
 from ..runtime import runtime_state
 from ..scene_bridge import iter_scene_magnet_sources
 from ..solver.models import FieldLineSettings, IntegratorMode
-from ..solver.preview_lines import FieldLinePreviewParameters, build_cached_field_line_preview
+from ..solver.preview_lines import (
+    FieldLinePreviewParameters,
+    FieldLinePreviewRingStyle,
+    build_cached_field_line_preview,
+)
 from ..solver.trace_backend import ParallelFieldLineTraceBackend
 
 _DRAW_HANDLER = None
 _LINE_SHADER = None
-_DEFAULT_LINE_COLOR = (0.15, 0.78, 1.0, 0.80)
-_DEFAULT_LINE_WIDTH = 2.0
 
 
 def register_visualization() -> None:
@@ -126,14 +129,15 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         "preview_build_stats": preview_build_stats,
         "coords": geometry.coords,
         "indices": geometry.indices,
+        "draw_groups": build_result.draw_groups,
         "line_count": geometry.line_count,
         "seed_count": geometry.seed_count,
-        "line_color": _DEFAULT_LINE_COLOR,
-        "line_width": _DEFAULT_LINE_WIDTH,
+        "line_width": DEFAULT_FIELD_LINE_WIDTH,
         "geometry_ref": geometry,
-        "batch": (
-            previous_snapshot.get("batch")
+        "batches": (
+            previous_snapshot.get("batches")
             if previous_snapshot is not None and previous_snapshot.get("geometry_ref") is geometry
+            and previous_snapshot.get("draw_groups") == build_result.draw_groups
             else None
         ),
     }
@@ -168,6 +172,8 @@ def build_field_line_preview_parameters(scene_settings) -> FieldLinePreviewParam
     because they affect preview layout rather than the tracer itself.
     """
     return FieldLinePreviewParameters(
+        seed_count_mode=scene_settings.field_line_seed_count_mode,
+        trace_poles=scene_settings.field_line_trace_poles,
         seed_offset_scale=scene_settings.field_line_seed_offset_scale,
         seed_radius_start_scale=scene_settings.field_line_seed_radius_start_scale,
         seed_radius_end_scale=scene_settings.field_line_seed_radius_end_scale,
@@ -176,6 +182,15 @@ def build_field_line_preview_parameters(scene_settings) -> FieldLinePreviewParam
         seed_ring_mode=scene_settings.field_line_seed_ring_mode,
         max_seeds_per_ring=scene_settings.field_line_max_seeds_per_ring,
         seed_ring_count=scene_settings.field_line_seed_ring_count,
+        ring_styles=tuple(
+            FieldLinePreviewRingStyle(
+                pole=item.pole.lower(),
+                ring_index=int(item.ring_index),
+                color=(item.color[0], item.color[1], item.color[2], DEFAULT_FIELD_LINE_COLOR[3]),
+                max_seed_count=(None if int(item.max_seed_count) <= 0 else int(item.max_seed_count)),
+            )
+            for item in scene_settings.field_line_ring_styles
+        ),
         sink_offset_scale=scene_settings.field_line_sink_offset_scale,
         sink_radius_scale=scene_settings.field_line_sink_radius_scale,
     )
@@ -231,7 +246,7 @@ def _draw_field_lines() -> None:
         rebuild_field_line_preview(scene)
 
     snapshot = state.field_line_preview_snapshot
-    if not snapshot or not snapshot["indices"]:
+    if not snapshot or not snapshot["draw_groups"]:
         return
 
     _draw_snapshot(snapshot)
@@ -247,15 +262,22 @@ def _draw_snapshot(snapshot: dict[str, object]) -> None:
     from gpu_extras.batch import batch_for_shader
 
     shader = _get_line_shader()
-    batch = snapshot["batch"]
-    if batch is None:
-        batch = batch_for_shader(
-            shader,
-            "LINES",
-            {"pos": snapshot["coords"]},
-            indices=snapshot["indices"],
+    batches = snapshot["batches"]
+    if batches is None:
+        batches = tuple(
+            (
+                draw_group.color,
+                batch_for_shader(
+                    shader,
+                    "LINES",
+                    {"pos": snapshot["coords"]},
+                    indices=draw_group.indices,
+                ),
+            )
+            for draw_group in snapshot["draw_groups"]
+            if draw_group.indices
         )
-        snapshot["batch"] = batch
+        snapshot["batches"] = batches
 
     previous_blend = gpu.state.blend_get()
     previous_depth_test = gpu.state.depth_test_get()
@@ -267,8 +289,9 @@ def _draw_snapshot(snapshot: dict[str, object]) -> None:
         # uniforms so it can keep line thickness visually consistent on screen.
         shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
         shader.uniform_float("lineWidth", snapshot["line_width"])
-        shader.uniform_float("color", snapshot["line_color"])
-        batch.draw(shader)
+        for color, batch in batches:
+            shader.uniform_float("color", color)
+            batch.draw(shader)
     finally:
         gpu.state.depth_test_set(previous_depth_test)
         gpu.state.blend_set(previous_blend)

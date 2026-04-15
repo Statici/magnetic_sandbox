@@ -17,8 +17,10 @@ from .dipole import aggregate_dipole_field_at_point, aggregate_dipole_field_at_p
 from .field_lines import TraceSegmentTerminator, trace_bidirectional_field_line, trace_field_line
 from .models import FieldLineSettings, IntegratorMode, MagnetShape, MagnetSource
 from .preview_lines import (
+    FieldLinePreviewDrawGroup,
     FieldLinePreviewGeometry,
     FieldLinePreviewParameters,
+    FieldLinePreviewRingStyle,
     FieldLineSink,
     build_negative_pole_seeds,
     build_all_positive_pole_seeds,
@@ -55,8 +57,10 @@ __all__ = [
     "FieldLineTraceSeed",
     "FieldLineTraceStats",
     "FieldLineSettings",
+    "FieldLinePreviewDrawGroup",
     "FieldLinePreviewGeometry",
     "FieldLinePreviewParameters",
+    "FieldLinePreviewRingStyle",
     "FieldLineSink",
     "IntegratorMode",
     "MagnetShape",

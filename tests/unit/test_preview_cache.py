@@ -1,6 +1,10 @@
 from magnetic_sandbox.solver.field_lines import FieldLineTraceStopReason
 from magnetic_sandbox.solver.models import FieldLineSettings, MagnetShape, MagnetSource, identity_matrix
-from magnetic_sandbox.solver.preview_lines import FieldLinePreviewParameters, build_cached_field_line_preview
+from magnetic_sandbox.solver.preview_lines import (
+    FieldLinePreviewParameters,
+    FieldLinePreviewRingStyle,
+    build_cached_field_line_preview,
+)
 from magnetic_sandbox.solver.trace_backend import (
     FieldLineTraceRecord,
     FieldLineTraceRequest,
@@ -363,3 +367,48 @@ def test_sink_tightening_reclips_cached_paths_without_retracing() -> None:
     assert len(backend.requests) == 1
     assert tightened.build_stats.traced_seed_count == 0
     assert len(tightened.geometry.coords) < len(relaxed.geometry.coords)
+
+
+def test_ring_cap_change_only_retraces_moved_traces() -> None:
+    backend = SyntheticLinearTraceBackend()
+    initial_preview_parameters = FieldLinePreviewParameters(
+        trace_poles="NORTH",
+        seed_ring_mode="RING_COUNT",
+        seed_ring_count=2,
+        sink_offset_scale=5.0,
+        sink_radius_scale=0.05,
+    )
+    capped_preview_parameters = FieldLinePreviewParameters(
+        trace_poles="NORTH",
+        seed_ring_mode="RING_COUNT",
+        seed_ring_count=2,
+        ring_styles=(
+            FieldLinePreviewRingStyle(pole="north", ring_index=0, max_seed_count=1),
+        ),
+        sink_offset_scale=5.0,
+        sink_radius_scale=0.05,
+    )
+    settings = FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0)
+
+    initial = build_cached_field_line_preview(
+        [make_source()],
+        total_seed_count=8,
+        settings=settings,
+        preview_parameters=initial_preview_parameters,
+        trace_backend=backend,
+    )
+    capped = build_cached_field_line_preview(
+        [make_source()],
+        total_seed_count=8,
+        settings=settings,
+        preview_parameters=capped_preview_parameters,
+        trace_backend=backend,
+        trace_cache=initial.trace_cache,
+    )
+
+    assert len(backend.requests) == 2
+    assert len(backend.requests[0].traces) == 8
+    assert len(backend.requests[1].traces) == 6
+    assert capped.build_stats.reused_trace_count == 2
+    assert capped.build_stats.new_trace_count == 0
+    assert capped.build_stats.traced_seed_count == 6

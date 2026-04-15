@@ -2,7 +2,7 @@
 
 ## Current State
 
-Status: stable-id incremental trace-cache preview path integrated and benchmarked
+Status: seed-budget, pole-selection, and ring-color preview controls integrated and benchmarked
 
 The repository now contains:
 
@@ -37,11 +37,13 @@ The repository now contains:
 - The first visible preview path still uses dipole field evaluation, but field-line tracing now runs through complete trace requests
 - The first multicore field-line backend uses a worker-process pool and keeps worker count config separate from quality configuration
 - The first preview path now uses heuristic sink-based termination near negative poles
-- The preview now traces from both poles: north seeds follow the field toward south sinks, and south seeds trace in reverse toward north sinks
+- The preview can now trace from north poles, south poles, or both, with north seeds following the field toward south sinks and south seeds tracing in reverse toward north sinks when enabled
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
 - Seed ring behavior now supports configurable start/end radii and max seeds per ring
 - Seed ring distribution now supports an explicit ring-count mode as an alternative to max-seeds-per-ring mode
 - North and south seed rings now have separate angle controls, with south rings automatically phase-shifted to reduce overlap
+- The `Max Seeds` control can now act either as a scene-wide budget or as a per-magnet budget
+- Explicit ring-count mode now supports per-pole/per-ring trace colors and optional per-ring seed caps
 - Compatible preview rebuilds should reuse cached raw trace steps instead of retracing whole lines when only max steps, seed counts, or sink placement change
 - Blender-side preview invalidation should come from explicit field-affecting property changes plus filtered depsgraph transform/geometry updates on source objects
 
@@ -62,9 +64,11 @@ The repository now contains:
 - A half-step phase offset between opposite-pole seed rings helps reduce redundant overlap without changing the trace-backend seam
 - Stable per-ring seed ordering makes it possible to grow seed counts in the common explicit-ring mode without moving the earlier seeds
 - Stable logical trace ids make seed-count changes an append/prefix problem instead of a float-position rematching problem
+- A per-source local trace sequence plus scene-wide round-robin interleave is enough to keep cache-friendly trace ordering while still supporting pole filtering and per-magnet seed budgets
+- Per-ring seed caps fit best in explicit ring-count mode, where ring identities stay stable enough to hang both color and capacity controls on them
 - The biggest post-cache regression turned out to be a redundant full-scene sink reclip on cold builds, not the worker trace backend itself
-- The refreshed incremental preview cache benchmark still shows the cache layer doing the intended work after the seed-layout fixes: identical rebuilds take about 1.3 ms, max-step reductions about 4.2 ms, a one-seed increase in the 192-seed case about 5.4 ms, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 134 ms
-- The most recent outside-sandbox multicore trace rerun still shows strong scaling after the seed-layout fixes: 20 workers are best at 4 magnets at about 3.87x vs 1 worker, 16 workers are best at 8 magnets at about 5.19x, and 20 workers are best at 32 magnets at about 7.37x
+- The refreshed incremental preview cache benchmark still shows the cache layer doing the intended work after the seed-control refactor: identical rebuilds take about 2.6 ms, max-step reductions about 4.1 ms, a one-seed increase in the 192-seed case about 5.8 ms, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 125.0 ms
+- The most recent outside-sandbox multicore trace rerun still shows strong scaling after the seed-control refactor: 4 workers are best at 4 magnets at about 2.66x vs 1 worker, 20 workers are best at 8 magnets at about 5.03x, and 20 workers are best at 32 magnets at about 7.55x
 
 ## Risks Identified
 
@@ -106,7 +110,5 @@ The repository now contains:
 
 Add in more controls for seed and trace management:
 
-- allow configuration of seeds on the north poles, south poles, or both (currently only option  is both)
 - connect seed arrangement to object rotation (rotating a magnet along its magnetization direction should also rotate its seed set)
-- add color options to seed rings (e.g. with 2 rings, user could pick blue for the inner ring and red for the outer one, and with more rings, more colors should be configurable)
 - discuss dynamic adjustment of seed placement logic to favor spots between seeds whose traces diverge widely over spots between seeds whose traces remain mostly parallel from start to finish

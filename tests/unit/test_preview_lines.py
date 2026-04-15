@@ -3,7 +3,9 @@ import math
 from magnetic_sandbox.solver.models import FieldLineSettings, MagnetShape, MagnetSource, identity_matrix
 from magnetic_sandbox.solver.preview_lines import (
     FieldLinePreviewParameters,
+    FieldLinePreviewRingStyle,
     FieldLineSink,
+    build_cached_field_line_preview,
     build_negative_pole_seeds,
     build_field_line_preview_geometry,
     build_negative_pole_sinks,
@@ -222,6 +224,17 @@ def test_max_seeds_per_ring_of_one_uses_one_seed_per_ring() -> None:
     assert counts == [1, 1, 1]
 
 
+def test_explicit_ring_count_respects_per_ring_caps() -> None:
+    counts = distribute_seeds_across_rings(
+        seed_count=8,
+        ring_count=3,
+        max_seeds_per_ring=None,
+        ring_seed_caps=(1, None, 2),
+    )
+
+    assert counts == [1, 5, 2]
+
+
 def test_explicit_ring_count_seed_growth_preserves_existing_prefix() -> None:
     source = make_source()
     three_seeds = build_positive_pole_seeds(source, seed_count=3, ring_mode="RING_COUNT", ring_count=3)
@@ -330,3 +343,82 @@ def test_preview_geometry_accepts_explicit_ring_count_mode() -> None:
     )
 
     assert geometry.line_count > 0
+
+
+def test_preview_can_trace_from_north_poles_only() -> None:
+    result = build_cached_field_line_preview(
+        [make_source()],
+        total_seed_count=4,
+        settings=FieldLineSettings(step_size=0.25, max_steps=8, min_field_strength=0.0),
+        preview_parameters=FieldLinePreviewParameters(
+            trace_poles="NORTH",
+            seed_ring_mode="RING_COUNT",
+            seed_ring_count=1,
+        ),
+    )
+
+    assert result.build_stats.active_trace_count == 4
+    assert all(trace_id.pole == "north" for trace_id in result.trace_cache.trace_order[:4])
+
+
+def test_preview_per_magnet_seed_mode_scales_with_source_count() -> None:
+    result = build_cached_field_line_preview(
+        [make_source(), make_source(name="bar_2", position=(4.0, 0.0, 0.0))],
+        total_seed_count=3,
+        settings=FieldLineSettings(step_size=0.25, max_steps=8, min_field_strength=0.0),
+        preview_parameters=FieldLinePreviewParameters(
+            seed_count_mode="PER_MAGNET",
+            trace_poles="NORTH",
+            seed_ring_mode="RING_COUNT",
+            seed_ring_count=1,
+        ),
+    )
+
+    assert result.build_stats.active_trace_count == 6
+    assert len(result.trace_cache.trace_order[:6]) == 6
+
+
+def test_preview_ring_caps_can_reduce_active_trace_count() -> None:
+    result = build_cached_field_line_preview(
+        [make_source()],
+        total_seed_count=6,
+        settings=FieldLineSettings(step_size=0.25, max_steps=8, min_field_strength=0.0),
+        preview_parameters=FieldLinePreviewParameters(
+            trace_poles="NORTH",
+            seed_ring_mode="RING_COUNT",
+            seed_ring_count=2,
+            ring_styles=(
+                FieldLinePreviewRingStyle(pole="north", ring_index=0, max_seed_count=1),
+                FieldLinePreviewRingStyle(pole="north", ring_index=1, max_seed_count=2),
+            ),
+        ),
+    )
+
+    assert result.build_stats.active_trace_count == 3
+
+
+def test_preview_draw_groups_follow_pole_ring_colors() -> None:
+    colors = (
+        (1.0, 0.0, 0.0, 0.8),
+        (0.0, 1.0, 0.0, 0.8),
+        (0.0, 0.0, 1.0, 0.8),
+        (1.0, 1.0, 0.0, 0.8),
+    )
+    result = build_cached_field_line_preview(
+        [make_source()],
+        total_seed_count=8,
+        settings=FieldLineSettings(step_size=0.25, max_steps=8, min_field_strength=0.0),
+        preview_parameters=FieldLinePreviewParameters(
+            trace_poles="BOTH",
+            seed_ring_mode="RING_COUNT",
+            seed_ring_count=2,
+            ring_styles=(
+                FieldLinePreviewRingStyle(pole="north", ring_index=0, color=colors[0]),
+                FieldLinePreviewRingStyle(pole="north", ring_index=1, color=colors[1]),
+                FieldLinePreviewRingStyle(pole="south", ring_index=0, color=colors[2]),
+                FieldLinePreviewRingStyle(pole="south", ring_index=1, color=colors[3]),
+            ),
+        ),
+    )
+
+    assert {group.color for group in result.draw_groups} == set(colors)

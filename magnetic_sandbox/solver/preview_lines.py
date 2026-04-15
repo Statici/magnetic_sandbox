@@ -21,6 +21,7 @@ import math
 from dataclasses import dataclass, field
 from itertools import cycle
 
+from ..constants import DEFAULT_FIELD_LINE_COLOR
 from .field_lines import FieldLineTraceStopReason
 from .math import Vec3, add, cross, length, normalize, scale
 from .models import FieldLineSettings, MagnetSource
@@ -51,6 +52,24 @@ class FieldLinePreviewGeometry:
 
 
 @dataclass(frozen=True)
+class FieldLinePreviewRingStyle:
+    """Display and allocation controls for one pole/ring combination."""
+
+    pole: str
+    ring_index: int
+    color: tuple[float, float, float, float] = DEFAULT_FIELD_LINE_COLOR
+    max_seed_count: int | None = None
+
+
+@dataclass(frozen=True)
+class FieldLinePreviewDrawGroup:
+    """One uniform-color draw call built from a subset of trace segments."""
+
+    color: tuple[float, float, float, float]
+    indices: tuple[tuple[int, int], ...]
+
+
+@dataclass(frozen=True)
 class FieldLinePreviewParameters:
     """Heuristic controls for seed and sink placement in the preview.
 
@@ -60,6 +79,8 @@ class FieldLinePreviewParameters:
     max-seeds-per-ring rule, depending on ``seed_ring_mode``.
     """
 
+    seed_count_mode: str = "TOTAL"
+    trace_poles: str = "BOTH"
     seed_offset_scale: float = 0.35
     seed_radius_start_scale: float = 0.12
     seed_radius_end_scale: float = 0.24
@@ -68,6 +89,7 @@ class FieldLinePreviewParameters:
     seed_ring_count: int = 3
     north_seed_angle: float = 0.0
     south_seed_angle: float = 0.0
+    ring_styles: tuple[FieldLinePreviewRingStyle, ...] = ()
     sink_offset_scale: float = 0.35
     sink_radius_scale: float = 0.35
     sink_min_step_scale: float = 1.10
@@ -100,6 +122,7 @@ class PendingFieldLineTrace:
 
     trace_id: FieldLinePreviewTraceId
     request_trace: FieldLineTraceSeed
+    ring_index: int
 
 
 @dataclass(frozen=True)
@@ -153,8 +176,17 @@ class FieldLinePreviewBuildResult:
     """Incremental preview build output."""
 
     geometry: FieldLinePreviewGeometry
+    draw_groups: tuple[FieldLinePreviewDrawGroup, ...]
     trace_cache: FieldLinePreviewTraceCache
     build_stats: FieldLinePreviewBuildStats
+
+
+@dataclass(frozen=True)
+class PoleSeedPlacement:
+    """One seed position plus the ring it belongs to."""
+
+    seed: Vec3
+    ring_index: int
 
 
 def build_field_line_preview_geometry(
@@ -204,16 +236,19 @@ def build_cached_field_line_preview(
             trace_options=FieldEvaluationOptions(),
         )
         trace_cache.active_total_seed_count = 0
+        trace_cache.seed_layout_signature = seed_layout_signature
         trace_cache.visible_signature = None
         trace_cache.geometry = empty_geometry
         trace_cache.geometry_signature = _geometry_signature(
             total_seed_count=0,
             max_steps=settings.max_steps,
             sink_signature=(),
+            seed_layout_signature=seed_layout_signature,
         )
         trace_cache.geometry_trace_ranges = ()
         return FieldLinePreviewBuildResult(
             geometry=empty_geometry,
+            draw_groups=(),
             trace_cache=trace_cache,
             build_stats=FieldLinePreviewBuildStats(),
         )
@@ -253,35 +288,6 @@ def build_cached_field_line_preview(
     sink_signature = _sink_signature(all_sinks)
     south_sink_indices = tuple(range(len(south_sinks)))
     north_sink_indices = tuple(range(len(south_sinks), len(all_sinks)))
-    desired_visible_signature = (settings.max_steps, sink_signature)
-    desired_geometry_signature = _geometry_signature(
-        total_seed_count=total_seed_count,
-        max_steps=settings.max_steps,
-        sink_signature=sink_signature,
-    )
-    generated_trace_count = len(trace_cache.trace_order)
-
-    if (
-        generated_trace_count >= total_seed_count
-        and trace_cache.visible_signature == desired_visible_signature
-        and trace_cache.geometry_signature == desired_geometry_signature
-        and trace_cache.geometry is not None
-    ):
-        trace_cache.active_total_seed_count = total_seed_count
-        return FieldLinePreviewBuildResult(
-            geometry=trace_cache.geometry,
-            trace_cache=trace_cache,
-            build_stats=FieldLinePreviewBuildStats(
-                active_trace_count=total_seed_count,
-                reused_trace_count=total_seed_count,
-            ),
-        )
-
-    backend_request_count = 0
-    new_trace_count = 0
-    traced_new_seed_count = 0
-    extended_trace_count = 0
-    sinks_changed = trace_cache.sink_signature != sink_signature
     desired_pending_traces = _build_pending_traces_for_total_seed_count(
         sources,
         total_seed_count=total_seed_count,
@@ -290,6 +296,44 @@ def build_cached_field_line_preview(
         north_sink_indices=north_sink_indices,
     )
     active_trace_ids = tuple(pending_trace.trace_id for pending_trace in desired_pending_traces)
+    desired_trace_count = len(active_trace_ids)
+    desired_visible_signature = (settings.max_steps, sink_signature)
+    desired_geometry_signature = _geometry_signature(
+        total_seed_count=desired_trace_count,
+        max_steps=settings.max_steps,
+        sink_signature=sink_signature,
+        seed_layout_signature=seed_layout_signature,
+    )
+    generated_trace_count = len(trace_cache.trace_order)
+
+    trace_colors = _build_trace_colors(desired_pending_traces, preview_parameters)
+
+    if (
+        generated_trace_count >= desired_trace_count
+        and trace_cache.visible_signature == desired_visible_signature
+        and trace_cache.geometry_signature == desired_geometry_signature
+        and trace_cache.geometry is not None
+    ):
+        trace_cache.active_total_seed_count = total_seed_count
+        return FieldLinePreviewBuildResult(
+            geometry=trace_cache.geometry,
+            draw_groups=_build_draw_groups(
+                trace_cache.geometry,
+                trace_cache.geometry_trace_ranges,
+                trace_colors,
+            ),
+            trace_cache=trace_cache,
+            build_stats=FieldLinePreviewBuildStats(
+                active_trace_count=desired_trace_count,
+                reused_trace_count=desired_trace_count,
+            ),
+        )
+
+    backend_request_count = 0
+    new_trace_count = 0
+    traced_new_seed_count = 0
+    extended_trace_count = 0
+    sinks_changed = trace_cache.sink_signature != sink_signature
     active_trace_id_set = set(active_trace_ids)
     trace_cache.trace_order = active_trace_ids + tuple(
         trace_id for trace_id in trace_cache.trace_order if trace_id not in active_trace_id_set
@@ -416,6 +460,7 @@ def build_cached_field_line_preview(
         traces_to_refresh = [
             trace_id for trace_id in active_trace_ids if trace_id not in trace_cache.visible_polylines
         ]
+        traces_to_refresh.extend(trace_id for trace_id in traced_trace_ids if trace_id in active_trace_id_set)
 
     if trace_cache.visible_signature == desired_visible_signature and extended_trace_count:
         traces_to_refresh.extend(
@@ -424,12 +469,13 @@ def build_cached_field_line_preview(
             for trace_id in trace_ids
         )
 
-    for trace_id in traces_to_refresh:
+    for trace_id in dict.fromkeys(traces_to_refresh):
         trace_cache.visible_polylines[trace_id] = _visible_polyline_for_cached_trace(
             active_entries[trace_id],
             max_steps=settings.max_steps,
         )
 
+    trace_cache.seed_layout_signature = seed_layout_signature
     trace_cache.visible_signature = desired_visible_signature
     trace_cache.sink_signature = sink_signature
     geometry = _build_geometry_for_active_traces(
@@ -441,6 +487,11 @@ def build_cached_field_line_preview(
     trace_cache.active_total_seed_count = total_seed_count
     return FieldLinePreviewBuildResult(
         geometry=geometry,
+        draw_groups=_build_draw_groups(
+            geometry,
+            trace_cache.geometry_trace_ranges,
+            trace_colors,
+        ),
         trace_cache=trace_cache,
         build_stats=FieldLinePreviewBuildStats(
             active_trace_count=len(active_trace_ids),
@@ -461,9 +512,18 @@ def build_all_positive_pole_seeds(
     """Build the whole-scene positive-pole seed list used by the preview."""
     seeds: list[Vec3] = []
 
-    for source, seed_budget in zip(sources, _allocate_seed_counts(len(sources), total_seed_count), strict=True):
+    for source, seed_budget in zip(
+        sources,
+        _allocate_source_seed_budgets(
+            source_count=len(sources),
+            total_seed_count=total_seed_count,
+            seed_count_mode=preview_parameters.seed_count_mode,
+        ),
+        strict=True,
+    ):
         seeds.extend(
-            build_positive_pole_seeds(
+            placement.seed
+            for placement in build_positive_pole_seed_placements(
                 source,
                 seed_budget,
                 offset_scale=preview_parameters.seed_offset_scale,
@@ -473,6 +533,11 @@ def build_all_positive_pole_seeds(
                 max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
                 ring_count=preview_parameters.seed_ring_count,
                 spawn_angle=preview_parameters.north_seed_angle,
+                ring_seed_caps=_ring_seed_caps_for_pole(
+                    preview_parameters,
+                    pole="north",
+                    ring_count=preview_parameters.seed_ring_count,
+                ),
             )
         )
 
@@ -491,7 +556,6 @@ def _prepare_trace_cache(
         trace_cache is not None
         and trace_cache.source_signatures == source_signatures
         and trace_cache.trajectory_signature == trajectory_signature
-        and trace_cache.seed_layout_signature == seed_layout_signature
         and trace_cache.trace_options == trace_options
     ):
         return trace_cache
@@ -528,6 +592,8 @@ def _source_field_signature(source: MagnetSource) -> tuple[object, ...]:
 def _seed_layout_signature(preview_parameters: FieldLinePreviewParameters) -> tuple[object, ...]:
     """Return the preview parameters that change seed placement."""
     return (
+        preview_parameters.seed_count_mode,
+        preview_parameters.trace_poles,
         float(preview_parameters.seed_offset_scale),
         float(preview_parameters.seed_radius_start_scale),
         float(preview_parameters.seed_radius_end_scale),
@@ -536,6 +602,7 @@ def _seed_layout_signature(preview_parameters: FieldLinePreviewParameters) -> tu
         int(preview_parameters.seed_ring_count),
         float(preview_parameters.north_seed_angle),
         float(preview_parameters.south_seed_angle),
+        _ring_cap_signature(preview_parameters),
     )
 
 
@@ -544,101 +611,94 @@ def _sink_signature(sinks: tuple[FieldLineSink, ...]) -> tuple[tuple[Vec3, float
     return tuple((sink.center, float(sink.radius), sink.source_name) for sink in sinks)
 
 
+def _ring_style_lookup(
+    preview_parameters: FieldLinePreviewParameters,
+) -> dict[tuple[str, int], FieldLinePreviewRingStyle]:
+    """Return the current ring-style entries keyed by pole and ring index."""
+    return {
+        (style.pole.lower(), int(style.ring_index)): style
+        for style in preview_parameters.ring_styles
+    }
+
+
+def _ring_cap_signature(preview_parameters: FieldLinePreviewParameters) -> tuple[tuple[str, int, int], ...]:
+    """Return the style caps that change seed placement."""
+    if preview_parameters.seed_ring_mode != "RING_COUNT":
+        return ()
+
+    signature: list[tuple[str, int, int]] = []
+    for pole in _active_poles(preview_parameters.trace_poles):
+        for ring_index, cap in enumerate(
+            _ring_seed_caps_for_pole(
+                preview_parameters,
+                pole=pole,
+                ring_count=preview_parameters.seed_ring_count,
+            )
+            or ()
+        ):
+            signature.append((pole, ring_index, 0 if cap is None else int(cap)))
+
+    return tuple(signature)
+
+
+def _ring_seed_caps_for_pole(
+    preview_parameters: FieldLinePreviewParameters,
+    pole: str,
+    ring_count: int,
+) -> tuple[int | None, ...] | None:
+    """Return the explicit per-ring caps for one pole when ring count is fixed."""
+    if preview_parameters.seed_ring_mode != "RING_COUNT" or ring_count <= 0:
+        return None
+
+    style_lookup = _ring_style_lookup(preview_parameters)
+    caps = tuple(
+        (
+            None
+            if style_lookup.get((pole, ring_index)) is None
+            or style_lookup[(pole, ring_index)].max_seed_count is None
+            or style_lookup[(pole, ring_index)].max_seed_count <= 0
+            else int(style_lookup[(pole, ring_index)].max_seed_count)
+        )
+        for ring_index in range(ring_count)
+    )
+    return caps
+
+
+def _color_for_ring(
+    style_lookup: dict[tuple[str, int], FieldLinePreviewRingStyle],
+    pole: str,
+    ring_index: int,
+) -> tuple[float, float, float, float]:
+    """Return the display color for one pole/ring pair."""
+    style = style_lookup.get((pole, ring_index))
+    return DEFAULT_FIELD_LINE_COLOR if style is None else style.color
+
+
+def _build_trace_colors(
+    pending_traces: tuple[PendingFieldLineTrace, ...],
+    preview_parameters: FieldLinePreviewParameters,
+) -> tuple[tuple[float, float, float, float], ...]:
+    """Return the draw color for every active trace."""
+    style_lookup = _ring_style_lookup(preview_parameters)
+    return tuple(
+        _color_for_ring(style_lookup, pending_trace.trace_id.pole, pending_trace.ring_index)
+        for pending_trace in pending_traces
+    )
+
+
 def _geometry_signature(
     total_seed_count: int,
     max_steps: int,
     sink_signature: tuple[tuple[Vec3, float, str], ...],
+    seed_layout_signature: tuple[object, ...],
 ) -> tuple[object, ...]:
     """Return the cached geometry signature for the current visible state."""
     return (
         int(total_seed_count),
         int(max_steps),
         sink_signature,
+        seed_layout_signature,
     )
-
-
-def _source_pole_seed_counts(source_count: int, total_seed_count: int) -> tuple[tuple[int, int], ...]:
-    """Return the north/south seed counts for every source."""
-    if source_count <= 0 or total_seed_count <= 0:
-        return tuple((0, 0) for _ in range(source_count))
-
-    return tuple(
-        _allocate_pole_seed_counts(seed_budget, source_index)
-        for source_index, seed_budget in enumerate(_allocate_seed_counts(source_count, total_seed_count))
-    )
-
-
-def _build_incremental_pending_trace(
-    sources: list[MagnetSource],
-    new_total_seed_count: int,
-    preview_parameters: FieldLinePreviewParameters,
-    south_sink_indices: tuple[int, ...],
-    north_sink_indices: tuple[int, ...],
-) -> PendingFieldLineTrace:
-    """Return the one new logical trace introduced at this seed count."""
-    previous_counts = _source_pole_seed_counts(len(sources), new_total_seed_count - 1)
-    next_counts = _source_pole_seed_counts(len(sources), new_total_seed_count)
-
-    for source_index, (previous, current) in enumerate(zip(previous_counts, next_counts, strict=True)):
-        previous_north, previous_south = previous
-        current_north, current_south = current
-        if current_north > previous_north:
-            trace_id = FieldLinePreviewTraceId(
-                source_index=source_index,
-                pole="north",
-                seed_index=current_north - 1,
-            )
-            return PendingFieldLineTrace(
-                trace_id=trace_id,
-                request_trace=FieldLineTraceSeed(
-                    seed=_build_single_pole_seed(
-                        sources[source_index],
-                        seed_count=current_north,
-                        seed_index=current_north - 1,
-                        pole_sign=1.0,
-                        offset_scale=preview_parameters.seed_offset_scale,
-                        radius_start_scale=preview_parameters.seed_radius_start_scale,
-                        radius_end_scale=preview_parameters.seed_radius_end_scale,
-                        ring_mode=preview_parameters.seed_ring_mode,
-                        max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
-                        ring_count=preview_parameters.seed_ring_count,
-                        spawn_angle=preview_parameters.north_seed_angle,
-                        apply_opposite_side_phase_offset=False,
-                    ),
-                    direction=1,
-                    sink_indices=south_sink_indices,
-                ),
-            )
-
-        if current_south > previous_south:
-            trace_id = FieldLinePreviewTraceId(
-                source_index=source_index,
-                pole="south",
-                seed_index=current_south - 1,
-            )
-            return PendingFieldLineTrace(
-                trace_id=trace_id,
-                request_trace=FieldLineTraceSeed(
-                    seed=_build_single_pole_seed(
-                        sources[source_index],
-                        seed_count=current_south,
-                        seed_index=current_south - 1,
-                        pole_sign=-1.0,
-                        offset_scale=preview_parameters.seed_offset_scale,
-                        radius_start_scale=preview_parameters.seed_radius_start_scale,
-                        radius_end_scale=preview_parameters.seed_radius_end_scale,
-                        ring_mode=preview_parameters.seed_ring_mode,
-                        max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
-                        ring_count=preview_parameters.seed_ring_count,
-                        spawn_angle=preview_parameters.south_seed_angle,
-                        apply_opposite_side_phase_offset=True,
-                    ),
-                    direction=-1,
-                    sink_indices=north_sink_indices,
-                ),
-            )
-
-    raise RuntimeError("Expected one new preview trace when increasing the seed count")
 
 
 def _build_pending_traces_for_total_seed_count(
@@ -648,93 +708,217 @@ def _build_pending_traces_for_total_seed_count(
     south_sink_indices: tuple[int, ...],
     north_sink_indices: tuple[int, ...],
 ) -> tuple[PendingFieldLineTrace, ...]:
-    """Build the full logical trace order for a cold rebuild in bulk."""
+    """Build the full logical trace order for the current seed budget."""
     if total_seed_count <= 0 or not sources:
         return ()
 
-    seeds_by_source: list[tuple[tuple[Vec3, ...], tuple[Vec3, ...]]] = []
-    for source_index, (source, seed_budget) in enumerate(
-        zip(sources, _allocate_seed_counts(len(sources), total_seed_count), strict=True)
-    ):
-        north_seed_count, south_seed_count = _allocate_pole_seed_counts(seed_budget, source_index)
-        north_seeds = tuple(
-            build_positive_pole_seeds(
-                source,
-                north_seed_count,
-                offset_scale=preview_parameters.seed_offset_scale,
-                radius_start_scale=preview_parameters.seed_radius_start_scale,
-                radius_end_scale=preview_parameters.seed_radius_end_scale,
-                ring_mode=preview_parameters.seed_ring_mode,
-                max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
-                ring_count=preview_parameters.seed_ring_count,
-                spawn_angle=preview_parameters.north_seed_angle,
+    traces_by_source = [
+        _build_source_pending_traces(
+            source=source,
+            source_index=source_index,
+            seed_budget=seed_budget,
+            preview_parameters=preview_parameters,
+            south_sink_indices=south_sink_indices,
+            north_sink_indices=north_sink_indices,
+        )
+        for source_index, (source, seed_budget) in enumerate(
+            zip(
+                sources,
+                _allocate_source_seed_budgets(
+                    source_count=len(sources),
+                    total_seed_count=total_seed_count,
+                    seed_count_mode=preview_parameters.seed_count_mode,
+                ),
+                strict=True,
             )
         )
-        south_seeds = tuple(
-            build_negative_pole_seeds(
-                source,
-                south_seed_count,
-                offset_scale=preview_parameters.seed_offset_scale,
-                radius_start_scale=preview_parameters.seed_radius_start_scale,
-                radius_end_scale=preview_parameters.seed_radius_end_scale,
-                ring_mode=preview_parameters.seed_ring_mode,
-                max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
+    ]
+    return _interleave_source_trace_sequences(traces_by_source)
+
+
+def _allocate_source_seed_budgets(
+    source_count: int,
+    total_seed_count: int,
+    seed_count_mode: str,
+) -> tuple[int, ...]:
+    """Return the per-source maximum seed budgets for the current mode."""
+    if source_count <= 0 or total_seed_count <= 0:
+        return ()
+
+    if seed_count_mode == "PER_MAGNET":
+        return tuple(int(total_seed_count) for _ in range(source_count))
+
+    return tuple(_allocate_seed_counts(source_count, total_seed_count))
+
+
+def _active_poles(trace_poles: str) -> tuple[str, ...]:
+    """Return the pole names that should launch traces."""
+    if trace_poles == "NORTH":
+        return ("north",)
+    if trace_poles == "SOUTH":
+        return ("south",)
+    return ("north", "south")
+
+
+def _preferred_pole_sequence(source_index: int, trace_poles: str) -> tuple[str, ...]:
+    """Return the stable local pole order for one source."""
+    active_poles = _active_poles(trace_poles)
+    if len(active_poles) <= 1:
+        return active_poles
+
+    return ("north", "south") if source_index % 2 == 0 else ("south", "north")
+
+
+def _build_source_pending_traces(
+    source: MagnetSource,
+    source_index: int,
+    seed_budget: int,
+    preview_parameters: FieldLinePreviewParameters,
+    south_sink_indices: tuple[int, ...],
+    north_sink_indices: tuple[int, ...],
+) -> tuple[PendingFieldLineTrace, ...]:
+    """Build one source's local trace sequence before scene-wide interleaving."""
+    if seed_budget <= 0:
+        return ()
+
+    preferred_poles = _preferred_pole_sequence(source_index, preview_parameters.trace_poles)
+    capacities = {
+        "north": _pole_seed_capacity(preview_parameters, pole="north", seed_budget=seed_budget),
+        "south": _pole_seed_capacity(preview_parameters, pole="south", seed_budget=seed_budget),
+    }
+    assigned_poles: list[str] = []
+    seed_counts = {"north": 0, "south": 0}
+
+    for local_slot in range(seed_budget):
+        preferred_pole = preferred_poles[local_slot % len(preferred_poles)]
+        candidate_poles = (preferred_pole,) + tuple(
+            pole_name for pole_name in preferred_poles if pole_name != preferred_pole
+        )
+        chosen_pole = next(
+            (
+                pole_name
+                for pole_name in candidate_poles
+                if seed_counts[pole_name] < capacities[pole_name]
+            ),
+            None,
+        )
+        if chosen_pole is None:
+            break
+
+        assigned_poles.append(chosen_pole)
+        seed_counts[chosen_pole] += 1
+
+    north_layout = tuple(
+        build_positive_pole_seed_placements(
+            source,
+            seed_counts["north"],
+            offset_scale=preview_parameters.seed_offset_scale,
+            radius_start_scale=preview_parameters.seed_radius_start_scale,
+            radius_end_scale=preview_parameters.seed_radius_end_scale,
+            ring_mode=preview_parameters.seed_ring_mode,
+            max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
+            ring_count=preview_parameters.seed_ring_count,
+            spawn_angle=preview_parameters.north_seed_angle,
+            ring_seed_caps=_ring_seed_caps_for_pole(
+                preview_parameters,
+                pole="north",
                 ring_count=preview_parameters.seed_ring_count,
-                spawn_angle=preview_parameters.south_seed_angle,
+            ),
+        )
+        if seed_counts["north"] > 0
+        else ()
+    )
+    south_layout = tuple(
+        build_negative_pole_seed_placements(
+            source,
+            seed_counts["south"],
+            offset_scale=preview_parameters.seed_offset_scale,
+            radius_start_scale=preview_parameters.seed_radius_start_scale,
+            radius_end_scale=preview_parameters.seed_radius_end_scale,
+            ring_mode=preview_parameters.seed_ring_mode,
+            max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
+            ring_count=preview_parameters.seed_ring_count,
+            spawn_angle=preview_parameters.south_seed_angle,
+            ring_seed_caps=_ring_seed_caps_for_pole(
+                preview_parameters,
+                pole="south",
+                ring_count=preview_parameters.seed_ring_count,
+            ),
+        )
+        if seed_counts["south"] > 0
+        else ()
+    )
+
+    next_seed_index = {"north": 0, "south": 0}
+    local_traces: list[PendingFieldLineTrace] = []
+    for chosen_pole in assigned_poles:
+        seed_index = next_seed_index[chosen_pole]
+        placement = north_layout[seed_index] if chosen_pole == "north" else south_layout[seed_index]
+        local_traces.append(
+            PendingFieldLineTrace(
+                trace_id=FieldLinePreviewTraceId(
+                    source_index=source_index,
+                    pole=chosen_pole,
+                    seed_index=seed_index,
+                ),
+                request_trace=FieldLineTraceSeed(
+                    seed=placement.seed,
+                    direction=1 if chosen_pole == "north" else -1,
+                    sink_indices=south_sink_indices if chosen_pole == "north" else north_sink_indices,
+                ),
+                ring_index=placement.ring_index,
             )
         )
-        seeds_by_source.append((north_seeds, south_seeds))
+        next_seed_index[chosen_pole] += 1
+
+    return tuple(local_traces)
+
+
+def _pole_seed_capacity(
+    preview_parameters: FieldLinePreviewParameters,
+    pole: str,
+    seed_budget: int,
+) -> int:
+    """Return how many seeds one pole can contribute under the current rules."""
+    if preview_parameters.trace_poles == "NORTH" and pole != "north":
+        return 0
+    if preview_parameters.trace_poles == "SOUTH" and pole != "south":
+        return 0
+    if seed_budget <= 0:
+        return 0
+    if preview_parameters.seed_ring_mode != "RING_COUNT":
+        return seed_budget
+
+    ring_caps = _ring_seed_caps_for_pole(
+        preview_parameters,
+        pole=pole,
+        ring_count=preview_parameters.seed_ring_count,
+    )
+    if ring_caps is None:
+        return seed_budget
+
+    normalized_caps = _normalize_ring_seed_caps(ring_caps, preview_parameters.seed_ring_count)
+    if any(cap is None for cap in normalized_caps):
+        return seed_budget
+
+    return min(seed_budget, sum(cap for cap in normalized_caps if cap is not None))
+
+
+def _interleave_source_trace_sequences(
+    traces_by_source: list[tuple[PendingFieldLineTrace, ...]],
+) -> tuple[PendingFieldLineTrace, ...]:
+    """Interleave each source's local trace sequence in a stable round-robin order."""
+    if not traces_by_source:
+        return ()
 
     pending_traces: list[PendingFieldLineTrace] = []
-    source_count = len(sources)
-    for seed_ordinal in range(total_seed_count):
-        trace_id = _trace_id_for_seed_ordinal(seed_ordinal, source_count)
-        north_seeds, south_seeds = seeds_by_source[trace_id.source_index]
-        if trace_id.pole == "north":
-            seed = north_seeds[trace_id.seed_index]
-            pending_traces.append(
-                PendingFieldLineTrace(
-                    trace_id=trace_id,
-                    request_trace=FieldLineTraceSeed(
-                        seed=seed,
-                        direction=1,
-                        sink_indices=south_sink_indices,
-                    ),
-                )
-            )
-            continue
-
-        seed = south_seeds[trace_id.seed_index]
-        pending_traces.append(
-            PendingFieldLineTrace(
-                trace_id=trace_id,
-                request_trace=FieldLineTraceSeed(
-                    seed=seed,
-                    direction=-1,
-                    sink_indices=north_sink_indices,
-                ),
-            )
-        )
+    longest_sequence = max((len(traces) for traces in traces_by_source), default=0)
+    for local_index in range(longest_sequence):
+        for traces in traces_by_source:
+            if local_index < len(traces):
+                pending_traces.append(traces[local_index])
 
     return tuple(pending_traces)
-
-
-def _trace_id_for_seed_ordinal(seed_ordinal: int, source_count: int) -> FieldLinePreviewTraceId:
-    """Return the stable logical trace id for one global seed slot."""
-    if seed_ordinal < 0 or source_count <= 0:
-        raise ValueError("Seed ordinal and source count must be positive")
-
-    source_index = seed_ordinal % source_count
-    local_budget = (seed_ordinal // source_count) + 1
-    north_first = source_index % 2 == 0
-    is_first_pole_step = local_budget % 2 == 1
-    pole = "north" if north_first == is_first_pole_step else "south"
-    seed_index = local_budget // 2 if is_first_pole_step else (local_budget // 2) - 1
-    return FieldLinePreviewTraceId(
-        source_index=source_index,
-        pole=pole,
-        seed_index=seed_index,
-    )
 
 
 def _trace_records_for_request(
@@ -891,17 +1075,6 @@ def _build_visible_polyline(
     return tuple(visible_points), False
 
 
-def _resolve_active_sinks(
-    sinks: tuple[FieldLineSink, ...],
-    sink_indices: tuple[int, ...] | None,
-) -> tuple[FieldLineSink, ...]:
-    """Return the sinks that apply to one trace."""
-    if sink_indices is None:
-        return sinks
-
-    return tuple(sinks[index] for index in sink_indices)
-
-
 def _build_geometry_for_active_traces(
     trace_cache: FieldLinePreviewTraceCache,
     active_trace_ids: tuple[FieldLinePreviewTraceId, ...],
@@ -1055,6 +1228,37 @@ def _flatten_polylines(
     return geometry, trace_ranges
 
 
+def _build_draw_groups(
+    geometry: FieldLinePreviewGeometry,
+    trace_ranges: tuple[TraceGeometryRange, ...],
+    trace_colors: tuple[tuple[float, float, float, float], ...],
+) -> tuple[FieldLinePreviewDrawGroup, ...]:
+    """Group traced line segments by color so the viewport can draw them efficiently."""
+    if not geometry.indices or not trace_ranges or not trace_colors:
+        return ()
+
+    grouped_indices: dict[tuple[float, float, float, float], list[tuple[int, int]]] = {}
+    ordered_colors: list[tuple[float, float, float, float]] = []
+    previous_index_end = 0
+
+    for trace_range, color in zip(trace_ranges, trace_colors, strict=False):
+        index_slice = geometry.indices[previous_index_end : trace_range.index_end]
+        previous_index_end = trace_range.index_end
+        if not index_slice:
+            continue
+
+        if color not in grouped_indices:
+            grouped_indices[color] = []
+            ordered_colors.append(color)
+        grouped_indices[color].extend(index_slice)
+
+    return tuple(
+        FieldLinePreviewDrawGroup(color=color, indices=tuple(grouped_indices[color]))
+        for color in ordered_colors
+        if grouped_indices[color]
+    )
+
+
 def _active_sinks_for_direction(
     direction: int,
     south_sinks: tuple[FieldLineSink, ...],
@@ -1071,55 +1275,6 @@ def _sink_indices_for_direction(
 ) -> tuple[int, ...]:
     """Return the request-level sink indices used by one trace direction."""
     return south_sink_indices if direction >= 0 else north_sink_indices
-
-
-def _build_single_pole_seed(
-    source: MagnetSource,
-    seed_count: int,
-    seed_index: int,
-    pole_sign: float,
-    offset_scale: float,
-    radius_start_scale: float,
-    radius_end_scale: float,
-    ring_mode: str,
-    max_seeds_per_ring: int,
-    ring_count: int,
-    spawn_angle: float,
-    apply_opposite_side_phase_offset: bool,
-) -> Vec3:
-    """Return one deterministic pole seed without rebuilding the whole batch."""
-    if seed_count <= 0 or seed_index < 0 or seed_index >= seed_count:
-        raise ValueError("Requested seed index is outside the current pole seed range")
-
-    axis = _resolve_axis(source)
-    pole_axis = axis if pole_sign >= 0.0 else scale(axis, -1.0)
-    largest_extent = max(source.size)
-    smallest_extent = max(min(source.size), 1.0e-4)
-    pole_center = add(source.position, scale(pole_axis, offset_scale * largest_extent))
-    ring_radii = build_seed_ring_radii(
-        seed_count,
-        radius_start_scale=radius_start_scale,
-        radius_end_scale=radius_end_scale,
-        ring_mode=ring_mode,
-        max_seeds_per_ring=max_seeds_per_ring,
-        ring_count=ring_count,
-    )
-    tangent, bitangent = orthonormal_basis(axis)
-    assignments = _build_ring_seed_assignment_order(
-        seed_count,
-        ring_count=len(ring_radii),
-        max_seeds_per_ring=max_seeds_per_ring if ring_mode == "MAX_PER_RING" else None,
-    )
-    ring_index, ring_seed_index = assignments[seed_index]
-    ring_radius = ring_radii[ring_index] * smallest_extent
-    ring_phase = 0.0 if ring_index % 2 == 0 else (math.pi / 8.0)
-    opposite_side_phase = (math.pi / 4.0) if apply_opposite_side_phase_offset else 0.0
-    angle = spawn_angle + ring_phase + opposite_side_phase + (math.tau * _stable_ring_fraction(ring_seed_index))
-    ring_offset = add(
-        scale(tangent, math.cos(angle) * ring_radius),
-        scale(bitangent, math.sin(angle) * ring_radius),
-    )
-    return add(pole_center, ring_offset)
 
 
 def build_positive_pole_seeds(
@@ -1139,7 +1294,36 @@ def build_positive_pole_seeds(
     Seeds can be distributed across multiple concentric rings to keep larger
     seed counts more evenly spread without resorting to one very crowded ring.
     """
-    return _build_pole_seeds(
+    return [
+        placement.seed
+        for placement in build_positive_pole_seed_placements(
+            source,
+            seed_count=seed_count,
+            offset_scale=offset_scale,
+            radius_start_scale=radius_start_scale,
+            radius_end_scale=radius_end_scale,
+            ring_mode=ring_mode,
+            max_seeds_per_ring=max_seeds_per_ring,
+            ring_count=ring_count,
+            spawn_angle=spawn_angle,
+        )
+    ]
+
+
+def build_positive_pole_seed_placements(
+    source: MagnetSource,
+    seed_count: int,
+    offset_scale: float = 0.35,
+    radius_start_scale: float = 0.12,
+    radius_end_scale: float = 0.24,
+    ring_mode: str = "MAX_PER_RING",
+    max_seeds_per_ring: int = 2,
+    ring_count: int = 3,
+    spawn_angle: float = 0.0,
+    ring_seed_caps: tuple[int | None, ...] | None = None,
+) -> list[PoleSeedPlacement]:
+    """Build positive-pole seed positions together with their ring indices."""
+    return _build_pole_seed_placements(
         source,
         seed_count=seed_count,
         pole_sign=1.0,
@@ -1151,6 +1335,7 @@ def build_positive_pole_seeds(
         ring_count=ring_count,
         spawn_angle=spawn_angle,
         apply_opposite_side_phase_offset=False,
+        ring_seed_caps=ring_seed_caps,
     )
 
 
@@ -1171,7 +1356,36 @@ def build_negative_pole_seeds(
     rings receive a built-in half-step phase offset. That keeps them staggered
     from the positive-pole rings instead of stacking directly on top of them.
     """
-    return _build_pole_seeds(
+    return [
+        placement.seed
+        for placement in build_negative_pole_seed_placements(
+            source,
+            seed_count=seed_count,
+            offset_scale=offset_scale,
+            radius_start_scale=radius_start_scale,
+            radius_end_scale=radius_end_scale,
+            ring_mode=ring_mode,
+            max_seeds_per_ring=max_seeds_per_ring,
+            ring_count=ring_count,
+            spawn_angle=spawn_angle,
+        )
+    ]
+
+
+def build_negative_pole_seed_placements(
+    source: MagnetSource,
+    seed_count: int,
+    offset_scale: float = 0.35,
+    radius_start_scale: float = 0.12,
+    radius_end_scale: float = 0.24,
+    ring_mode: str = "MAX_PER_RING",
+    max_seeds_per_ring: int = 2,
+    ring_count: int = 3,
+    spawn_angle: float = 0.0,
+    ring_seed_caps: tuple[int | None, ...] | None = None,
+) -> list[PoleSeedPlacement]:
+    """Build negative-pole seed positions together with their ring indices."""
+    return _build_pole_seed_placements(
         source,
         seed_count=seed_count,
         pole_sign=-1.0,
@@ -1183,10 +1397,11 @@ def build_negative_pole_seeds(
         ring_count=ring_count,
         spawn_angle=spawn_angle,
         apply_opposite_side_phase_offset=True,
+        ring_seed_caps=ring_seed_caps,
     )
 
 
-def _build_pole_seeds(
+def _build_pole_seed_placements(
     source: MagnetSource,
     seed_count: int,
     pole_sign: float,
@@ -1198,7 +1413,8 @@ def _build_pole_seeds(
     ring_count: int,
     spawn_angle: float,
     apply_opposite_side_phase_offset: bool,
-) -> list[Vec3]:
+    ring_seed_caps: tuple[int | None, ...] | None,
+) -> list[PoleSeedPlacement]:
     """Build one pole's seed rings with optional opposite-side phase staggering."""
     if seed_count <= 0:
         return []
@@ -1217,11 +1433,12 @@ def _build_pole_seeds(
         ring_count=ring_count,
     )
     tangent, bitangent = orthonormal_basis(axis)
-    seeds: list[Vec3] = []
+    seeds: list[PoleSeedPlacement] = []
     assignments = _build_ring_seed_assignment_order(
         seed_count,
         ring_count=len(ring_radii),
         max_seeds_per_ring=max_seeds_per_ring if ring_mode == "MAX_PER_RING" else None,
+        ring_seed_caps=ring_seed_caps,
     )
 
     for ring_index, ring_seed_index in assignments:
@@ -1234,7 +1451,7 @@ def _build_pole_seeds(
             scale(tangent, math.cos(angle) * ring_radius),
             scale(bitangent, math.sin(angle) * ring_radius),
         )
-        seeds.append(add(pole_center, ring_offset))
+        seeds.append(PoleSeedPlacement(seed=add(pole_center, ring_offset), ring_index=ring_index))
 
     return seeds
 
@@ -1306,6 +1523,7 @@ def distribute_seeds_across_rings(
     seed_count: int,
     ring_count: int,
     max_seeds_per_ring: int | None = 2,
+    ring_seed_caps: tuple[int | None, ...] | None = None,
 ) -> list[int]:
     """Distribute seeds across rings while preserving append order.
 
@@ -1318,6 +1536,7 @@ def distribute_seeds_across_rings(
         seed_count,
         ring_count=ring_count,
         max_seeds_per_ring=max_seeds_per_ring,
+        ring_seed_caps=ring_seed_caps,
     )
     counts = [0] * max(ring_count, 0)
     for ring_index, _ in assignments:
@@ -1330,17 +1549,23 @@ def _build_ring_seed_assignment_order(
     seed_count: int,
     ring_count: int,
     max_seeds_per_ring: int | None,
+    ring_seed_caps: tuple[int | None, ...] | None = None,
 ) -> list[tuple[int, int]]:
     """Return ring/slot assignments in the order seeds are added."""
     if ring_count <= 0 or seed_count <= 0:
         return []
 
+    normalized_ring_caps = _normalize_ring_seed_caps(ring_seed_caps, ring_count)
     assignments: list[tuple[int, int]] = []
     counts = [0] * ring_count
 
     for ring_index in range(ring_count):
         if len(assignments) >= seed_count:
             return assignments
+
+        ring_cap = normalized_ring_caps[ring_index]
+        if ring_cap is not None and ring_cap <= 0:
+            continue
 
         assignments.append((ring_index, 0))
         counts[ring_index] = 1
@@ -1352,7 +1577,11 @@ def _build_ring_seed_assignment_order(
             if len(assignments) >= seed_count:
                 break
 
+            ring_cap = normalized_ring_caps[ring_index]
             if max_seeds_per_ring is not None and counts[ring_index] >= max_seeds_per_ring:
+                continue
+
+            if ring_cap is not None and counts[ring_index] >= ring_cap:
                 continue
 
             assignments.append((ring_index, counts[ring_index]))
@@ -1384,6 +1613,23 @@ def build_ring_fill_order(ring_count: int) -> list[int]:
         order.append(low)
 
     return order
+
+
+def _normalize_ring_seed_caps(
+    ring_seed_caps: tuple[int | None, ...] | None,
+    ring_count: int,
+) -> tuple[int | None, ...]:
+    """Normalize per-ring caps so missing entries behave as unlimited."""
+    if ring_count <= 0:
+        return ()
+
+    caps = list(ring_seed_caps or ())
+    normalized: list[int | None] = []
+    for ring_index in range(ring_count):
+        cap = caps[ring_index] if ring_index < len(caps) else None
+        normalized.append(None if cap is None or cap <= 0 else int(cap))
+
+    return tuple(normalized)
 
 
 def build_negative_pole_sinks(
@@ -1478,63 +1724,6 @@ def _allocate_seed_counts(source_count: int, total_seed_count: int) -> list[int]
         counts[next(remainder_indices)] += 1
 
     return counts
-
-
-def _build_all_pole_seed_batches(
-    sources: list[MagnetSource],
-    total_seed_count: int,
-    preview_parameters: FieldLinePreviewParameters,
-) -> tuple[list[Vec3], list[Vec3]]:
-    """Split the preview seed budget between positive and negative poles."""
-    north_seeds: list[Vec3] = []
-    south_seeds: list[Vec3] = []
-
-    for source_index, (source, seed_budget) in enumerate(
-        zip(sources, _allocate_seed_counts(len(sources), total_seed_count), strict=True)
-    ):
-        north_seed_count, south_seed_count = _allocate_pole_seed_counts(seed_budget, source_index)
-        north_seeds.extend(
-            build_positive_pole_seeds(
-                source,
-                north_seed_count,
-                offset_scale=preview_parameters.seed_offset_scale,
-                radius_start_scale=preview_parameters.seed_radius_start_scale,
-                radius_end_scale=preview_parameters.seed_radius_end_scale,
-                ring_mode=preview_parameters.seed_ring_mode,
-                max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
-                ring_count=preview_parameters.seed_ring_count,
-                spawn_angle=preview_parameters.north_seed_angle,
-            )
-        )
-        south_seeds.extend(
-            build_negative_pole_seeds(
-                source,
-                south_seed_count,
-                offset_scale=preview_parameters.seed_offset_scale,
-                radius_start_scale=preview_parameters.seed_radius_start_scale,
-                radius_end_scale=preview_parameters.seed_radius_end_scale,
-                ring_mode=preview_parameters.seed_ring_mode,
-                max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
-                ring_count=preview_parameters.seed_ring_count,
-                spawn_angle=preview_parameters.south_seed_angle,
-            )
-        )
-
-    return north_seeds, south_seeds
-
-
-def _allocate_pole_seed_counts(seed_count: int, source_index: int) -> tuple[int, int]:
-    """Split one source's seed budget across both poles while alternating extras."""
-    if seed_count <= 0:
-        return 0, 0
-
-    ordered_poles = ("north", "south") if source_index % 2 == 0 else ("south", "north")
-    ordered_counts = _allocate_seed_counts(2, seed_count)
-    pole_counts = {"north": 0, "south": 0}
-    for pole_name, pole_count in zip(ordered_poles, ordered_counts, strict=True):
-        pole_counts[pole_name] = pole_count
-
-    return pole_counts["north"], pole_counts["south"]
 
 
 def _resolve_axis(source: MagnetSource) -> Vec3:

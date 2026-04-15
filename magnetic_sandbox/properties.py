@@ -14,14 +14,17 @@ from __future__ import annotations
 import bpy
 from bpy.props import (
     BoolProperty,
+    CollectionProperty,
     EnumProperty,
     FloatProperty,
+    FloatVectorProperty,
     IntProperty,
     PointerProperty,
+    StringProperty,
 )
 from bpy.types import PropertyGroup
 
-from .constants import DEFAULT_DIPOLE_TRANSITION_SCREEN_FRACTION
+from .constants import DEFAULT_DIPOLE_TRANSITION_SCREEN_FRACTION, DEFAULT_FIELD_LINE_COLOR_RGB
 
 MAGNET_SHAPE_ITEMS = (
     ("CUBOID", "Cuboid", "Finite bar or block magnet"),
@@ -48,8 +51,19 @@ QUALITY_MODE_ITEMS = (
     ("QUALITY", "Quality", "Bias toward cleaner final viewport previews"),
 )
 
+SEED_COUNT_MODE_ITEMS = (
+    ("TOTAL", "Total", "Treat Max Seeds as one scene-wide budget"),
+    ("PER_MAGNET", "Per Magnet", "Give each magnet up to this many seeds"),
+)
+
 VISUALIZATION_MODE_ITEMS = (
     ("FIELD_LINES", "Field Lines", "Render field lines / streamlines"),
+)
+
+TRACE_POLE_ITEMS = (
+    ("BOTH", "Both", "Launch traces from both north and south poles"),
+    ("NORTH", "North", "Launch traces only from north poles"),
+    ("SOUTH", "South", "Launch traces only from south poles"),
 )
 
 SEED_RING_MODE_ITEMS = (
@@ -73,6 +87,8 @@ def _mark_preview_dirty(context, reason: str) -> None:
 
 def _on_field_setting_changed(_self, context) -> None:
     """Mark the preview dirty for scene or object changes that affect the field."""
+    if hasattr(_self, "field_line_ring_styles") and hasattr(_self, "field_line_seed_ring_count"):
+        ensure_field_line_ring_styles(_self, int(_self.field_line_seed_ring_count))
     _mark_preview_dirty(context, "property:field")
 
 
@@ -98,6 +114,69 @@ def _on_update_policy_changed(_self, context) -> None:
         return
 
     request_field_line_redraw(context)
+
+
+class MagneticSandboxFieldLineRingStyle(PropertyGroup):
+    """Per-pole ring styling and optional ring-local seed caps."""
+
+    pole: StringProperty(options={"HIDDEN"})
+    ring_index: IntProperty(options={"HIDDEN"})
+    color: FloatVectorProperty(
+        name="Color",
+        description="Trace color for this pole/ring combination",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=DEFAULT_FIELD_LINE_COLOR_RGB,
+        update=_on_field_setting_changed,
+    )
+    max_seed_count: IntProperty(
+        name="Max Seeds",
+        description="Maximum seeds for this pole ring when using Number of Rings; 0 means unlimited",
+        default=0,
+        min=0,
+        soft_max=1024,
+        update=_on_field_setting_changed,
+    )
+
+
+def ensure_field_line_ring_styles(scene_settings, ring_count: int) -> None:
+    """Create any missing ring-style entries up to the requested ring count."""
+    existing_keys = {
+        (item.pole.lower(), int(item.ring_index))
+        for item in scene_settings.field_line_ring_styles
+    }
+    for pole in ("north", "south"):
+        for ring_index in range(max(0, ring_count)):
+            key = (pole, ring_index)
+            if key in existing_keys:
+                continue
+
+            item = scene_settings.field_line_ring_styles.add()
+            item.pole = pole
+            item.ring_index = ring_index
+            existing_keys.add(key)
+
+
+def field_line_ring_style(scene_settings, pole: str, ring_index: int):
+    """Return one ring-style entry if it exists."""
+    pole = pole.lower()
+    for item in scene_settings.field_line_ring_styles:
+        if item.pole.lower() == pole and int(item.ring_index) == int(ring_index):
+            return item
+
+    return None
+
+
+def ensure_all_scene_ring_styles() -> None:
+    """Populate default ring-style entries for every currently loaded scene."""
+    for scene in getattr(bpy.data, "scenes", ()):
+        scene_settings = getattr(scene, "magnetic_sandbox", None)
+        if scene_settings is None:
+            continue
+
+        ensure_field_line_ring_styles(scene_settings, int(scene_settings.field_line_seed_ring_count))
 
 
 class MagneticSandboxSceneProperties(PropertyGroup):
@@ -132,9 +211,15 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default="BALANCED",
         update=_on_field_setting_changed,
     )
+    field_line_seed_count_mode: EnumProperty(
+        name="Seed Budget",
+        items=SEED_COUNT_MODE_ITEMS,
+        default="TOTAL",
+        update=_on_field_setting_changed,
+    )
     field_line_seed_count: IntProperty(
-        name="Seed Count",
-        description="How many field-line seeds to attempt during preview generation",
+        name="Max Seeds",
+        description="Maximum number of field-line seeds to attempt during preview generation",
         default=48,
         min=1,
         soft_max=8192,
@@ -206,6 +291,12 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         subtype="ANGLE",
         update=_on_field_setting_changed,
     )
+    field_line_trace_poles: EnumProperty(
+        name="Trace From",
+        items=TRACE_POLE_ITEMS,
+        default="BOTH",
+        update=_on_field_setting_changed,
+    )
     field_line_seed_ring_mode: EnumProperty(
         name="Seed Rings",
         description="Choose how seed rings are determined",
@@ -229,6 +320,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         soft_max=64,
         update=_on_field_setting_changed,
     )
+    field_line_ring_styles: CollectionProperty(type=MagneticSandboxFieldLineRingStyle)
     field_line_sink_offset_scale: FloatProperty(
         name="Sink Offset",
         description="Multiplier on magnet size used to place sink centers away from the source center",
@@ -304,6 +396,7 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
 
 
 CLASSES = (
+    MagneticSandboxFieldLineRingStyle,
     MagneticSandboxSceneProperties,
     MagneticSandboxMagnetProperties,
 )
@@ -318,6 +411,7 @@ def register_properties() -> None:
     """
     bpy.types.Scene.magnetic_sandbox = PointerProperty(type=MagneticSandboxSceneProperties)
     bpy.types.Object.magnetic_sandbox = PointerProperty(type=MagneticSandboxMagnetProperties)
+    ensure_all_scene_ring_styles()
 
 
 def unregister_properties() -> None:
