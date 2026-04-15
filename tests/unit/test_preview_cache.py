@@ -1,3 +1,5 @@
+import math
+
 from magnetic_sandbox.solver.field_lines import FieldLineTraceStopReason
 from magnetic_sandbox.solver.models import FieldLineSettings, MagnetShape, MagnetSource, identity_matrix
 from magnetic_sandbox.solver.preview_lines import (
@@ -25,6 +27,16 @@ def make_source(**overrides):
     }
     data.update(overrides)
     return MagnetSource(**data)
+
+
+def rotate_x(angle: float):
+    cosine = math.cos(angle)
+    sine = math.sin(angle)
+    return (
+        (1.0, 0.0, 0.0),
+        (0.0, cosine, -sine),
+        (0.0, sine, cosine),
+    )
 
 
 class SyntheticLinearTraceBackend:
@@ -412,3 +424,45 @@ def test_ring_cap_change_only_retraces_moved_traces() -> None:
     assert capped.build_stats.reused_trace_count == 2
     assert capped.build_stats.new_trace_count == 0
     assert capped.build_stats.traced_seed_count == 6
+
+
+def test_rotation_around_magnetization_axis_only_retraces_rotated_source_seeds() -> None:
+    backend = SyntheticLinearTraceBackend()
+    preview_parameters = FieldLinePreviewParameters(
+        trace_poles="NORTH",
+        seed_ring_mode="RING_COUNT",
+        seed_ring_count=1,
+        sink_offset_scale=5.0,
+        sink_radius_scale=0.05,
+    )
+    settings = FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0)
+    sources = [
+        make_source(name="bar_a"),
+        make_source(name="bar_b", position=(4.0, 0.0, 0.0)),
+    ]
+
+    initial = build_cached_field_line_preview(
+        sources,
+        total_seed_count=8,
+        settings=settings,
+        preview_parameters=preview_parameters,
+        trace_backend=backend,
+    )
+    rotated = build_cached_field_line_preview(
+        [
+            make_source(name="bar_a"),
+            make_source(name="bar_b", position=(4.0, 0.0, 0.0), orientation=rotate_x(math.pi / 2.0)),
+        ],
+        total_seed_count=8,
+        settings=settings,
+        preview_parameters=preview_parameters,
+        trace_backend=backend,
+        trace_cache=initial.trace_cache,
+    )
+
+    assert len(backend.requests) == 2
+    assert len(backend.requests[0].traces) == 8
+    assert len(backend.requests[1].traces) == 4
+    assert rotated.build_stats.reused_trace_count == 4
+    assert rotated.build_stats.new_trace_count == 0
+    assert rotated.build_stats.traced_seed_count == 4

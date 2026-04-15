@@ -123,13 +123,14 @@ The field-line preview currently works like this:
 
 1. A Blender object is tagged as a magnet source.
 2. Scene and object properties are converted into `MagnetSource` records.
-3. The preview builder creates seed points near both poles of each source.
+3. The preview builder creates seed points near the enabled poles of each source.
 4. North-side seeds trace with the field toward south-side sinks, while south-side seeds trace in reverse toward north-side sinks.
 5. The preview builder caches raw trace steps by stable logical trace ids when the sources and trace settings are compatible.
 6. Seed-count growth only appends the newly introduced traces, while seed-count reduction hides a prefix of the existing trace order instead of rebuilding the whole seed layout.
-7. Sink changes reclip those cached raw traces and only request more steps when a previously blocked line can continue.
-8. The current visible polylines and flattened geometry are reused when the sink layout and max-step visibility state are still compatible.
-9. The viewport module converts that snapshot into a GPU line batch and draws it in the 3D View.
+7. Ring-cap changes or source-local seed-frame changes only retrace the traces whose seed positions actually moved.
+8. Sink changes reclip those cached raw traces and only request more steps when a previously blocked line can continue.
+9. The current visible polylines and flattened geometry are reused when the sink layout, seed layout, and max-step visibility state are still compatible.
+10. The viewport module converts that snapshot into a GPU line batch and draws it in the 3D View.
 
 This is intentionally simple. It is a good first end-to-end path, but it is not yet the final architecture for performance-heavy scenes.
 
@@ -189,8 +190,10 @@ As of the current prototype:
 - north-side seeds trace toward south-side sinks, and south-side seeds trace in reverse toward north-side sinks when those poles are enabled
 - north and south seed rings each have their own angle control, with south-side seeds automatically staggered off-angle from the north-side rings
 - the `Max Seeds` control can now be interpreted either as one scene-wide budget or as a per-magnet budget
+- rotating a magnet around its magnetization axis now rotates that magnet's attached seed rings as well
 - raw trace steps are now cached by stable logical trace ids and reused across compatible max-step, seed-count, and sink changes instead of retracing whole lines
 - the common explicit-ring seeding path now uses a stable per-ring angle order so increasing seed count can keep earlier seed positions fixed
+- compatible ring-cap edits and source-local seed-frame rotations now retrace only the seeds that actually moved instead of forcing a whole-scene retrace
 - identical rebuilds, max-step reductions, and small seed-count increases now reuse cached visibility and geometry instead of falling back to whole-scene Python post-processing
 - cold rebuilds now stay on a bulk trace-construction path instead of generating logical trace ids one seed at a time, and brand-new traces are no longer redundantly sink-reclipped in Python
 - Blender-side invalidation is now driven by explicit field-affecting properties plus filtered depsgraph transform/geometry updates on source objects instead of blanket scene invalidation
@@ -205,8 +208,8 @@ This means the current preview is useful for proving interaction, update flow, a
 - seed placement is still a heuristic ring-based distribution
 - sink placement is heuristic and will still need tuning
 - performance scales poorly with high object counts because every sample sums every source
-- the latest outside-sandbox multicore trace benchmark rerun still shows strong host-side scaling after the seed-control changes: 4 workers are currently best at 4 magnets at about 2.66x vs 1 worker, 20 workers are best at 8 magnets at about 5.03x, and 20 workers are best at 32 magnets at about 7.55x
-- the latest incremental preview cache benchmark still reflects isolated rebuild cost rather than warmup cost: identical rebuilds are about 2.6 ms, max-step reductions are about 4.1 ms, a one-seed increase in the 192-seed benchmark is about 5.8 ms and traces only that one new seed, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 125.0 ms
+- the latest outside-sandbox multicore trace benchmark rerun still shows strong host-side scaling after the rotation-aware seed update: 20 workers are currently best at 4 magnets at about 2.47x vs 1 worker, 16 workers are best at 8 magnets at about 4.09x, and 20 workers are best at 32 magnets at about 6.25x
+- the latest incremental preview cache benchmark still reflects isolated rebuild cost rather than warmup cost: identical rebuilds are about 3.1 ms, max-step reductions are about 4.9 ms, a one-seed increase in the 192-seed benchmark is about 6.1 ms and traces only that one new seed, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
 - the UI already exposes cuboid and cylinder source types, but the preview field still uses dipole evaluation rather than a finite-shape field model
 - clutter reduction is still minimal
 

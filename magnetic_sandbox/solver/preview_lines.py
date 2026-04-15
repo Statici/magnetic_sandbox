@@ -23,7 +23,7 @@ from itertools import cycle
 
 from ..constants import DEFAULT_FIELD_LINE_COLOR
 from .field_lines import FieldLineTraceStopReason
-from .math import Vec3, add, cross, length, normalize, scale
+from .math import Vec3, add, cross, dot, length, normalize, scale, subtract
 from .models import FieldLineSettings, MagnetSource
 from .backend import FieldEvaluationOptions
 from .trace_backend import (
@@ -244,6 +244,7 @@ def build_cached_field_line_preview(
             max_steps=settings.max_steps,
             sink_signature=(),
             seed_layout_signature=seed_layout_signature,
+            source_seed_signatures=(),
         )
         trace_cache.geometry_trace_ranges = ()
         return FieldLinePreviewBuildResult(
@@ -303,6 +304,7 @@ def build_cached_field_line_preview(
         max_steps=settings.max_steps,
         sink_signature=sink_signature,
         seed_layout_signature=seed_layout_signature,
+        source_seed_signatures=tuple(_source_seed_signature(source) for source in sources),
     )
     generated_trace_count = len(trace_cache.trace_order)
 
@@ -578,14 +580,28 @@ def _trajectory_signature(settings: FieldLineSettings) -> tuple[float, float, ob
 
 
 def _source_field_signature(source: MagnetSource) -> tuple[object, ...]:
-    """Return the source fields that affect tracing, excluding display-only data."""
+    """Return the source fields that affect tracing, excluding seed-frame-only data.
+
+    The current preview field model is still a point dipole, so rotating a
+    source around its own magnetization axis does not change the field itself
+    even though it should rotate the source's seed rings.
+    """
     return (
         source.shape,
         source.position,
         source.size,
-        source.orientation,
         source.magnetization_axis,
         float(source.magnetization_strength),
+    )
+
+
+def _source_seed_signature(source: MagnetSource) -> tuple[object, ...]:
+    """Return the source fields that affect seed placement and seed-frame orientation."""
+    return (
+        source.position,
+        source.size,
+        source.orientation,
+        source.magnetization_axis,
     )
 
 
@@ -691,6 +707,7 @@ def _geometry_signature(
     max_steps: int,
     sink_signature: tuple[tuple[Vec3, float, str], ...],
     seed_layout_signature: tuple[object, ...],
+    source_seed_signatures: tuple[tuple[object, ...], ...],
 ) -> tuple[object, ...]:
     """Return the cached geometry signature for the current visible state."""
     return (
@@ -698,6 +715,7 @@ def _geometry_signature(
         int(max_steps),
         sink_signature,
         seed_layout_signature,
+        source_seed_signatures,
     )
 
 
@@ -1432,7 +1450,7 @@ def _build_pole_seed_placements(
         max_seeds_per_ring=max_seeds_per_ring,
         ring_count=ring_count,
     )
-    tangent, bitangent = orthonormal_basis(axis)
+    tangent, bitangent = source_seed_plane_basis(source)
     seeds: list[PoleSeedPlacement] = []
     assignments = _build_ring_seed_assignment_order(
         seed_count,
@@ -1711,6 +1729,49 @@ def orthonormal_basis(axis: Vec3) -> tuple[Vec3, Vec3]:
 
     bitangent = normalize(cross(axis, tangent))
     return tangent, bitangent
+
+
+def source_seed_plane_basis(source: MagnetSource) -> tuple[Vec3, Vec3]:
+    """Return the pole-ring basis aligned to the source's object rotation.
+
+    Unlike :func:`orthonormal_basis`, this basis follows the source's stored
+    orientation around its magnetization axis. That keeps seed rings attached to
+    the rotated magnet instead of snapping back to an arbitrary axis-only frame.
+    """
+    axis = _resolve_axis(source)
+    orientation_basis = tuple(
+        _apply_orientation_matrix(source.orientation, local_axis)
+        for local_axis in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+    )
+    source_axis_index = max(
+        range(len(orientation_basis)),
+        key=lambda axis_index: abs(dot(normalize(orientation_basis[axis_index]), axis)),
+    )
+
+    candidate_indices = (
+        (source_axis_index + 1) % 3,
+        (source_axis_index + 2) % 3,
+    )
+    for candidate_index in candidate_indices:
+        candidate = orientation_basis[candidate_index]
+        projected = subtract(candidate, scale(axis, dot(candidate, axis)))
+        if length(projected) <= 1.0e-9:
+            continue
+
+        tangent = normalize(projected)
+        bitangent = normalize(cross(axis, tangent))
+        if length(bitangent) > 1.0e-9:
+            return tangent, bitangent
+
+    return orthonormal_basis(axis)
+
+
+def _apply_orientation_matrix(matrix, vector: Vec3) -> Vec3:
+    """Apply a row-major 3x3 rotation matrix to a vector."""
+    return tuple(
+        float(row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])
+        for row in matrix
+    )
 
 
 def _allocate_seed_counts(source_count: int, total_seed_count: int) -> list[int]:

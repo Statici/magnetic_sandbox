@@ -15,6 +15,7 @@ from magnetic_sandbox.solver.preview_lines import (
     build_ring_fill_order,
     distribute_seeds_across_rings,
     orthonormal_basis,
+    source_seed_plane_basis,
 )
 from magnetic_sandbox.solver.trace_backend import build_sink_terminator
 
@@ -35,7 +36,7 @@ def make_source(**overrides):
 
 def ring_angle(seed, source, pole_sign=1.0, offset_scale=0.35):
     axis = source.magnetization_axis
-    tangent, bitangent = orthonormal_basis(axis)
+    tangent, bitangent = source_seed_plane_basis(source)
     pole_center = (
         source.position[0] + pole_sign * axis[0] * offset_scale * max(source.size),
         source.position[1] + pole_sign * axis[1] * offset_scale * max(source.size),
@@ -49,6 +50,16 @@ def ring_angle(seed, source, pole_sign=1.0, offset_scale=0.35):
     tangent_component = sum(a * b for a, b in zip(offset, tangent, strict=True))
     bitangent_component = sum(a * b for a, b in zip(offset, bitangent, strict=True))
     return math.atan2(bitangent_component, tangent_component)
+
+
+def rotate_x(angle: float):
+    cosine = math.cos(angle)
+    sine = math.sin(angle)
+    return (
+        (1.0, 0.0, 0.0),
+        (0.0, cosine, -sine),
+        (0.0, sine, cosine),
+    )
 
 
 def test_positive_pole_seeds_shift_in_axis_direction() -> None:
@@ -118,6 +129,19 @@ def test_seed_spawn_angles_rotate_each_pole_ring() -> None:
 
     assert abs(positive_angle - (math.pi / 3.0)) < 1.0e-9
     assert abs(negative_angle - ((math.pi / 3.0) + (math.pi / 4.0))) < 1.0e-9
+
+
+def test_seed_rings_follow_source_rotation_around_magnetization_axis() -> None:
+    base_source = make_source()
+    rotated_source = make_source(orientation=rotate_x(math.pi / 2.0))
+
+    base_seed = build_positive_pole_seeds(base_source, seed_count=1, ring_mode="RING_COUNT", ring_count=1)[0]
+    rotated_seed = build_positive_pole_seeds(rotated_source, seed_count=1, ring_mode="RING_COUNT", ring_count=1)[0]
+
+    assert abs(base_seed[1]) > 1.0e-9
+    assert abs(base_seed[2]) < 1.0e-9
+    assert abs(rotated_seed[1]) < 1.0e-9
+    assert abs(rotated_seed[2]) > 1.0e-9
 
 
 def test_three_seeds_with_cap_of_two_use_two_rings() -> None:

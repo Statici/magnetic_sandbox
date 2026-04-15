@@ -2,7 +2,7 @@
 
 ## Current State
 
-Status: seed-budget, pole-selection, and ring-color preview controls integrated and benchmarked
+Status: rotation-aware seed placement and selective retrace reuse integrated and benchmarked
 
 The repository now contains:
 
@@ -44,7 +44,9 @@ The repository now contains:
 - North and south seed rings now have separate angle controls, with south rings automatically phase-shifted to reduce overlap
 - The `Max Seeds` control can now act either as a scene-wide budget or as a per-magnet budget
 - Explicit ring-count mode now supports per-pole/per-ring trace colors and optional per-ring seed caps
+- Rotating a source around its magnetization axis should rotate that source's seed-ring frame as well
 - Compatible preview rebuilds should reuse cached raw trace steps instead of retracing whole lines when only max steps, seed counts, or sink placement change
+- Compatible ring-cap edits and source-local seed-frame rotations should retrace only the affected seeds instead of invalidating unrelated sources
 - Blender-side preview invalidation should come from explicit field-affecting property changes plus filtered depsgraph transform/geometry updates on source objects
 
 ## Key Insights Captured So Far
@@ -66,9 +68,10 @@ The repository now contains:
 - Stable logical trace ids make seed-count changes an append/prefix problem instead of a float-position rematching problem
 - A per-source local trace sequence plus scene-wide round-robin interleave is enough to keep cache-friendly trace ordering while still supporting pole filtering and per-magnet seed budgets
 - Per-ring seed caps fit best in explicit ring-count mode, where ring identities stay stable enough to hang both color and capacity controls on them
+- Seed rings need their own source-local orientation signature so rotations that move seeds can invalidate geometry without falsely invalidating the underlying field cache
 - The biggest post-cache regression turned out to be a redundant full-scene sink reclip on cold builds, not the worker trace backend itself
-- The refreshed incremental preview cache benchmark still shows the cache layer doing the intended work after the seed-control refactor: identical rebuilds take about 2.6 ms, max-step reductions about 4.1 ms, a one-seed increase in the 192-seed case about 5.8 ms, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 125.0 ms
-- The most recent outside-sandbox multicore trace rerun still shows strong scaling after the seed-control refactor: 4 workers are best at 4 magnets at about 2.66x vs 1 worker, 20 workers are best at 8 magnets at about 5.03x, and 20 workers are best at 32 magnets at about 7.55x
+- The refreshed incremental preview cache benchmark still shows the cache layer doing the intended work after the rotation-aware seed update: identical rebuilds take about 3.1 ms, max-step reductions about 4.9 ms, a one-seed increase in the 192-seed case about 6.1 ms, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
+- The most recent outside-sandbox multicore trace rerun still shows strong scaling after the rotation-aware seed update: 20 workers are best at 4 magnets at about 2.47x vs 1 worker, 16 workers are best at 8 magnets at about 4.09x, and 20 workers are best at 32 magnets at about 6.25x
 
 ## Risks Identified
 
@@ -110,5 +113,4 @@ The repository now contains:
 
 Add in more controls for seed and trace management:
 
-- connect seed arrangement to object rotation (rotating a magnet along its magnetization direction should also rotate its seed set)
 - discuss dynamic adjustment of seed placement logic to favor spots between seeds whose traces diverge widely over spots between seeds whose traces remain mostly parallel from start to finish

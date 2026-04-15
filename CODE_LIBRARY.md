@@ -125,7 +125,7 @@ retired.
   - `FieldLinePreviewTraceId`: stable logical trace id used to cache traces independently of floating-point seed keys
   - `FieldLinePreviewTraceCache`: stable-id raw trace, visible polyline, and flattened-geometry cache for compatible preview rebuilds
   - `FieldLineSink`: heuristic sink sphere used for early field-line termination
-  - `build_cached_field_line_preview()`: incremental preview builder that appends new seed traces, extends reusable traces, reuses compatible geometry prefixes, and now also returns grouped draw colors for the viewport
+  - `build_cached_field_line_preview()`: incremental preview builder that appends new seed traces, extends reusable traces, selectively retraces only moved seeds on compatible layout changes, reuses compatible geometry prefixes, and now also returns grouped draw colors for the viewport
   - `build_field_line_preview_geometry()`: one-shot wrapper around the cached preview builder
   - `_build_pending_traces_for_total_seed_count()`: bulk cold-build helper that reconstructs the same stable logical trace order as incremental seed growth while honoring per-magnet budgets, pole filters, and explicit-ring caps
   - `_allocate_source_seed_budgets()`: resolves the current scene-wide or per-magnet seed budget into per-source budgets
@@ -142,6 +142,7 @@ retired.
   - `build_positive_pole_sinks()`: sink placement near positive poles for reverse traces
   - `build_negative_pole_sinks()`: sink placement near negative poles
   - `orthonormal_basis()`: local ring-plane helper for seed placement
+  - `source_seed_plane_basis()`: source-oriented pole-ring basis that follows source rotation around the magnetization axis
 
 ## Visualization
 
@@ -161,11 +162,11 @@ retired.
 - [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)
   - unit tests for the minimal batch field-evaluation seam and its reference backend
 - [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
-  - unit tests for seed placement, pole selection, ring caps, preview geometry generation, and color-group output
+  - unit tests for seed placement, pole selection, rotation-aware seed frames, ring caps, preview geometry generation, and color-group output
 - [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
   - unit tests for the complete-trace backend seam and preview integration
 - [tests/unit/test_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_cache.py)
-  - unit tests for incremental max-step, seed-count, and sink-change trace reuse
+  - unit tests for incremental max-step, seed-count, sink-change, ring-cap, and source-rotation trace reuse
 - [tests/unit/test_preview_invalidation.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_invalidation.py)
   - unit tests for source-membership invalidation, including source deletion
 - [tests/performance/test_multicore_trace_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_multicore_trace_benchmarks.py)

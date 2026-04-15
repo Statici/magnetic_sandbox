@@ -31,6 +31,7 @@ from .preview_lines import (
     build_ring_fill_order,
     build_seed_ring_radii,
     distribute_seeds_across_rings,
+    source_seed_plane_basis,
 )
 from .trace_backend import (
     DirectFieldLineTraceBackend,
@@ -82,6 +83,7 @@ __all__ = [
     "distribute_seeds_across_rings",
     "evaluate_field",
     "evaluate_field_at_point",
+    "source_seed_plane_basis",
     "trace_field_lines",
     "trace_bidirectional_field_line",
     "trace_field_line",
