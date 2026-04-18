@@ -7,6 +7,8 @@
 - Validate that the current property model still feels right now that the first render path exists
 - Decide what the first clutter-reduction controls should be
 - Tune sink placement so termination feels natural across different source sizes and separations
+- Define the first cache-aware GPU trace acceleration target around uncached incremental work instead of total visible trace count
+- Decide the first GPU kernel family to prototype for line tracing and how its dispatch will coexist with the current CPU single-core and multicore paths
 - Make sure the next solver API work is shaped for future force/torque queries, not just field-line rendering
 
 ## Recently Completed
@@ -50,6 +52,9 @@
 - Specify magnet properties: dimensions, magnetization axis, strength, display controls
 - Specify scene settings: resolution, quality, preview fidelity, update mode, cache behavior
 - Decide which first regular non-tracing sampled-field hot path should be moved behind the batch field-evaluation seam
+- Define the first GPU trace backend request/response flow so it can consume the same complete-trace jobs while still respecting the raw-trace cache
+- Decide which cache-aware dispatch inputs matter most for GPU selection: new-trace count, extensible-trace count, max-possible extension steps, magnet count, and ring-layout heuristics
+- Decide where the first GPU prototype should draw the line between a simple trace-parallel kernel and later cooperative-per-trace or tiled trace-by-magnet kernels
 - Decide how live updates should work during object transforms
 - Decide what is baked geometry versus temporary viewport overlay
 - Decide how field-line clutter reduction should work in v1
@@ -64,12 +69,18 @@
 - Add viewport controls for line appearance once the defaults are validated
 - Build a reference solver for one primitive
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
+- Prototype the first GPU trace backend for direct dipole sampling on incremental uncached trace work only
+- Pack magnet/source data into a GPU-friendly structure-of-arrays layout for the first trace backend experiment
+- Implement the simplest GPU field-evaluation mapping first for high-trace / modest-magnet work, then add cooperative-per-trace or tiled trace-by-magnet variants only if high magnet counts demand them
+- Preserve the existing raw-trace cache semantics so GPU work is requested only for truly new or extensible traces, not for already cached visible polylines
 
 ## Near-Term Testing Tasks
 
 - Extend the current unit tests to cover source aggregation and seed tracing
 - Add a test for object property creation and persistence
 - Add more benchmark scene families beyond the current circular stress arrangement
+- Add cache-aware GPU-vs-CPU benchmark cases that vary both uncached trace counts and magnet counts so dispatch thresholds are based on incremental work instead of total visible traces
+- Add benchmark cases that isolate the high-trace / modest-magnet and low-trace / high-magnet regimes before locking in a single GPU kernel shape
 - Add a Blender-side smoke test for field-line preview rebuild and draw registration
 
 ## Things To Avoid Right Now
@@ -77,5 +88,5 @@
 - arbitrary mesh magnets
 - current-carrying conductors
 - deep Blender physics integration
-- premature GPU-specific code
+- premature dense-grid or successor-field dependence for the first GPU tracing milestone
 - overbuilding the UI before solver and rendering basics exist

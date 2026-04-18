@@ -37,6 +37,9 @@ The repository now contains:
 - The first visible preview path still uses dipole field evaluation, but field-line tracing now runs through complete trace requests
 - The first multicore field-line backend uses a worker-process pool and keeps worker count config separate from quality configuration
 - The first preview path now uses heuristic sink-based termination near negative poles
+- The next GPU acceleration step should target direct trace work, not a dense world-space successor grid or other full-field representation
+- GPU dispatch decisions should be driven by uncached incremental trace work plus magnet count, not by total visible trace count alone
+- The first GPU trace backend should start with direct dipole sampling over incremental uncached work, then grow additional field-evaluation kernel shapes if higher magnet counts justify them
 - The preview can now trace from north poles, south poles, or both, with north seeds following the field toward south sinks and south seeds tracing in reverse toward north sinks when enabled
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
 - Seed ring behavior now supports configurable start/end radii and max seeds per ring
@@ -72,6 +75,9 @@ The repository now contains:
 - The biggest post-cache regression turned out to be a redundant full-scene sink reclip on cold builds, not the worker trace backend itself
 - The refreshed incremental preview cache benchmark still shows the cache layer doing the intended work after the rotation-aware seed update: identical rebuilds take about 3.1 ms, max-step reductions about 4.9 ms, a one-seed increase in the 192-seed case about 6.1 ms, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
 - The most recent outside-sandbox multicore trace rerun still shows strong scaling after the rotation-aware seed update: 20 workers are best at 4 magnets at about 2.47x vs 1 worker, 16 workers are best at 8 magnets at about 4.09x, and 20 workers are best at 32 magnets at about 6.25x
+- For GPU planning, the real hot path is the uncached incremental trace work requested on a rebuild, not the full visible trace set already covered by the raw-trace cache
+- The actual extra steps a trace will need cannot be known before tracing, so dispatch planning should use max-possible extension bounds plus ring/layout heuristics rather than pretending those true lengths are available up front
+- A single GPU mapping is unlikely to fit every scene shape: high-trace / modest-magnet jobs suit trace-parallel kernels, while lower-trace / high-magnet jobs may need cooperative-per-trace or tiled trace-by-magnet kernels instead
 
 ## Risks Identified
 
@@ -111,6 +117,10 @@ The repository now contains:
 
 ## Next Milestone
 
-Add in more controls for seed and trace management:
+Cache-aware GPU trace acceleration:
 
-- discuss dynamic adjustment of seed placement logic to favor spots between seeds whose traces diverge widely over spots between seeds whose traces remain mostly parallel from start to finish
+- define the first GPU trace backend around direct dipole sampling for incremental uncached work only
+- define the GPU dispatch inputs around cache-aware upper bounds such as new-trace count, extensible-trace count, max-possible extension steps, magnet count, and seed-ring heuristics
+- prototype the first trace-parallel GPU kernel for the high-trace / modest-magnet regime
+- leave room for later cooperative-per-trace and tiled trace-by-magnet kernels instead of assuming one-thread-per-trace is always the right mapping
+- benchmark the GPU crossover against the current cache-aware CPU single-core and multicore paths
