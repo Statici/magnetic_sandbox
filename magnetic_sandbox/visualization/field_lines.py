@@ -122,6 +122,8 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
             "gpu_request_count",
             "cpu_request_count",
             "gpu_available",
+            "gpu_unavailable_reason",
+            "gpu_dispatch_reason",
             "provider_name",
         ):
             optional_value = getattr(stats, optional_key, None)
@@ -217,11 +219,13 @@ def build_field_line_trace_backend(scene_settings) -> FieldLineTraceBackend:
     state = runtime_state()
     desired_worker_count = max(1, int(scene_settings.field_line_worker_count))
     acceleration_mode = getattr(scene_settings, "field_line_acceleration_mode", "AUTO")
+    gpu_strategy = getattr(scene_settings, "field_line_gpu_strategy", "AUTO")
     backend = state.field_line_trace_backend
     if (
         isinstance(backend, AdaptiveFieldLineTraceBackend)
         and backend.max_workers == desired_worker_count
         and backend.acceleration_mode == acceleration_mode
+        and getattr(backend.gpu_provider, "strategy_mode", "AUTO") == gpu_strategy
     ):
         return backend
     if (
@@ -242,7 +246,7 @@ def build_field_line_trace_backend(scene_settings) -> FieldLineTraceBackend:
     else:
         backend = AdaptiveFieldLineTraceBackend(
             cpu_backend=cpu_backend,
-            gpu_provider=CuPyFieldLineTraceProvider(),
+            gpu_provider=CuPyFieldLineTraceProvider(strategy_mode=gpu_strategy),
             acceleration_mode=acceleration_mode,
         )
     state.field_line_trace_backend = backend

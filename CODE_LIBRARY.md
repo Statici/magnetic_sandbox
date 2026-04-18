@@ -49,6 +49,7 @@ retired.
     - includes field-line tracing controls plus seed/sink placement controls
     - now includes a `field_line_worker_count` control for complete trace jobs
     - now includes a `field_line_acceleration_mode` control so uncached trace work can stay on CPU, choose automatically, or prefer the optional GPU backend
+    - now includes a `field_line_gpu_strategy` control so GPU work can auto-select or force the trace-parallel/tiled strategy
     - seed controls now include max-seed budget mode, north/south/both pole selection, offset, radius start/end, north/south seed angles, ring distribution mode, max seeds per ring, explicit ring count, and per-ring style data
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings
   - `ensure_field_line_ring_styles()`: lazily creates default north/south ring-style entries for the UI
@@ -62,6 +63,7 @@ retired.
   - `MAGNETIC_SANDBOX_OT_refresh_field`: manual preview refresh operator
 - [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
   - `VIEW3D_PT_magnetic_sandbox`: scene-level UI in the `Magnetics` sidebar
+    - now includes a last-build debug readout showing cache reuse, CPU/GPU request counts, and the last GPU provider name
   - `VIEW3D_PT_magnetic_sandbox_active_object`: active-object magnet controls
 - [magnetic_sandbox/handlers.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/handlers.py)
   - `magnetic_sandbox_load_post()`: clears transient preview state on file load
@@ -116,7 +118,9 @@ retired.
   - `DirectFieldLineTraceBackend`: in-process reference backend for complete trace jobs
   - `ParallelFieldLineTraceBackend`: worker-process backend for multicore complete-trace execution
   - `AdaptiveFieldLineTraceBackend`: cache-aware dispatch backend that keeps complete trace requests on CPU or routes them to an optional GPU provider based on acceleration mode and conservative request heuristics
-  - `CuPyFieldLineTraceProvider`: first optional CUDA/CuPy provider that traces whole active frontiers with structure-of-arrays dipole source packing while preserving CPU fallback through the adaptive backend
+  - `TraceParallelCuPyFieldLineTraceProvider`: CuPy strategy that sums every magnet against every active trace directly
+  - `TiledCuPyFieldLineTraceProvider`: CuPy strategy that accumulates magnet contributions in source tiles for higher-magnet-count requests
+  - `CuPyFieldLineTraceProvider`: auto-selecting CuPy strategy wrapper used by the adaptive backend
   - `trace_field_lines()`: one-shot complete-trace helper
   - `build_sink_terminator()`: sink-intersection terminator builder shared by preview tracing
 - [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
@@ -175,6 +179,8 @@ retired.
 - [tests/performance/test_multicore_trace_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_multicore_trace_benchmarks.py)
   - performance test that runs the multicore trace benchmark matrix and writes a markdown report
   - should be rerun when trace scheduling or other performance-sensitive paths change
+- [tests/performance/test_gpu_trace_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_gpu_trace_benchmarks.py)
+  - performance test that runs the uncached CPU-vs-GPU trace benchmark matrix and writes a markdown report when real CuPy execution is available
 - [tests/performance/test_incremental_preview_cache_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_incremental_preview_cache_benchmarks.py)
   - performance test that measures cache-hit, max-step-reduction, max-step-growth, single-seed-growth, and seed-growth preview rebuild scenarios
 - [tests/blender/test_addon_smoke.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/blender/test_addon_smoke.py)
@@ -184,6 +190,9 @@ retired.
 - [benchmarks/multicore_trace.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/multicore_trace.py)
   - reusable helpers for the circular-magnet multicore trace benchmark matrix
   - writes the current report to [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
+- [benchmarks/gpu_trace.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/gpu_trace.py)
+  - reusable helpers for uncached CPU-vs-GPU trace benchmarks built from real preview-style trace requests
+  - writes the current report to [magsim_gpu_trace_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_gpu_trace_perf_tests.md)
 - [benchmarks/incremental_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/incremental_preview_cache.py)
   - reusable helpers for benchmarking cache-hit and incremental preview rebuild cases
   - measures isolated rebuild cost after a primed cache instead of folding warmup time into the reported incremental timings

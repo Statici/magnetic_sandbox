@@ -7,7 +7,8 @@
 - Validate that the current property model still feels right now that the first render path exists
 - Decide what the first clutter-reduction controls should be
 - Tune sink placement so termination feels natural across different source sizes and separations
-- Benchmark and tune the first cache-aware CPU/GPU trace dispatch thresholds around uncached incremental work instead of total visible trace count
+- Compare the new outside-sandbox GPU benchmark data against real Blender interaction patterns so the next GPU work targets the right bottleneck
+- Use the new last-build debug readout in Blender to confirm when interactive edits are really exercising GPU work versus just hitting the raw-trace cache
 - Decide what the second GPU provider path should look like so the adaptive backend is not CUDA-only in long-term shape
 - Make sure the next solver API work is shaped for future force/torque queries, not just field-line rendering
 
@@ -34,9 +35,12 @@
 - the Blender UI now exposes a `Worker Threads` control for field-line tracing
 - the Blender UI now exposes an `Acceleration` control so the adaptive backend can stay on CPU, choose automatically, or prefer the optional GPU path
 - the first adaptive CPU/GPU complete-trace backend is now integrated, with CuPy/CUDA as the first optional provider and CPU fallback preserved behind the same trace API
+- the CuPy path now has both trace-parallel and tiled field-summation providers behind the same adaptive backend seam
 - the first unrestricted CuPy smoke test now matches the CPU trace reference to floating-point noise on this machine
 - the first multicore trace performance report now exists in [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
-- the regenerated outside-sandbox multicore trace report now shows the latest adaptive-backend build still scaling well, with 8 workers currently best at 4 magnets, 20 workers best at 8 magnets, and 20 workers best at 32 magnets on this machine
+- the regenerated outside-sandbox multicore trace report now shows the latest adaptive-backend build still scaling well, with 16 workers currently best at 4 and 8 magnets and effectively tied with 20 workers at 32 magnets on this machine
+- the stale 256-magnet AUTO GPU cutoff has been removed, and the Blender debug readout now reports the last GPU dispatch reason directly
+- the first outside-sandbox GPU trace comparison report now exists in [magsim_gpu_trace_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_gpu_trace_perf_tests.md), comparing CPU multicore, GPU trace-parallel, and GPU tiled uncached trace requests
 - compatible field-line previews now cache raw trace steps by stable logical trace id so max-step, seed-count, and sink changes can reuse or extend existing traces instead of retracing whole lines
 - source-affecting scene properties now explicitly invalidate the preview, and the depsgraph handler is filtered down to source-object transform and geometry changes
 - the incremental preview cache benchmark report now shows isolated rebuild timings, with cache hits around 3.1 ms, max-step reductions around 4.9 ms, and a one-seed increase in the 192-seed case around 6.1 ms
@@ -55,8 +59,8 @@
 - Specify magnet properties: dimensions, magnetization axis, strength, display controls
 - Specify scene settings: resolution, quality, preview fidelity, update mode, cache behavior
 - Decide which first regular non-tracing sampled-field hot path should be moved behind the batch field-evaluation seam
-- Decide which cache-aware dispatch inputs matter most for GPU selection after the first implementation: trace count, max-step upper bounds, magnet count, ring-layout heuristics, or measured survivor prefixes
-- Decide where the current trace-parallel CuPy provider should hand off to future cooperative-per-trace or tiled trace-by-magnet kernels
+- Decide which cache-aware dispatch inputs matter most for GPU selection after the current benchmark pass: trace count, max-step upper bounds, magnet count, ring-layout heuristics, or measured survivor prefixes
+- Decide whether the next GPU investment should be lower-level field-summation work, epoch-based survivor compaction, or both
 - Decide how provider selection should work once there is more than one GPU backend family available
 - Decide how live updates should work during object transforms
 - Decide what is baked geometry versus temporary viewport overlay
@@ -72,9 +76,9 @@
 - Add viewport controls for line appearance once the defaults are validated
 - Build a reference solver for one primitive
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
-- Tune the first adaptive CPU/GPU dispatch thresholds against real unrestricted benchmark data
-- Extend the current GPU source packing and trace-parallel field-evaluation path only if profiling shows the present structure-of-arrays design is not enough
-- Implement a second GPU kernel family only if high magnet counts demand more than the current trace-parallel provider
+- Keep the adaptive CPU/GPU dispatch thresholds conservative until cached incremental benchmarks show a strong reason to move them
+- Profile the current structure-of-arrays CuPy providers before replacing them with lower-level custom kernels
+- Decide whether the current tiled provider should stay as a stepping stone or be replaced by a more explicit shared-memory kernel
 - Preserve the existing raw-trace cache semantics so GPU work is requested only for truly new or extensible traces, not for already cached visible polylines
 
 ## Near-Term Testing Tasks
@@ -83,7 +87,7 @@
 - Add a test for object property creation and persistence
 - Add more benchmark scene families beyond the current circular stress arrangement
 - Add cache-aware GPU-vs-CPU benchmark cases that vary both uncached trace counts and magnet counts so dispatch thresholds are based on incremental work instead of total visible traces
-- Add benchmark cases that isolate the high-trace / modest-magnet and low-trace / high-magnet regimes before locking in a single GPU kernel shape
+- Extend the GPU benchmark matrix with larger scenes once the next kernel iteration lands so trace-parallel vs tiled vs future kernels can be compared on the same report
 - Add unrestricted GPU smoke/regression coverage that exercises the real CuPy provider instead of only mock dispatch tests
 - Add a Blender-side smoke test for field-line preview rebuild and draw registration
 

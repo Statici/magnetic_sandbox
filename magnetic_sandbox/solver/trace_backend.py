@@ -115,6 +115,8 @@ class FieldLineTraceStats:
     gpu_request_count: int = 0
     cpu_request_count: int = 0
     gpu_available: bool = False
+    gpu_unavailable_reason: str | None = None
+    gpu_dispatch_reason: str | None = None
     provider_name: str | None = None
     backend_name: str = "FieldLineTraceBackend"
 
@@ -348,9 +350,10 @@ class AdaptiveFieldLineTraceBackend:
     """Route complete-trace jobs between CPU and an optional GPU provider.
 
     This backend is intentionally conservative. The current GPU provider is a
-    trace-parallel direct dipole sampler that works best when there are many
-    uncached traces to advance and the magnet count is still modest. Requests
-    outside that regime stay on the CPU backend.
+    direct dipole sampler family with both trace-parallel and tiled
+    field-summation strategies. It still works best when there are many
+    uncached traces to advance; smaller jobs or requests that do not fit the
+    current provider heuristics stay on the CPU backend.
     """
 
     def __init__(
@@ -360,7 +363,6 @@ class AdaptiveFieldLineTraceBackend:
         acceleration_mode: str = "AUTO",
         min_gpu_traces: int = 128,
         min_gpu_step_samples: int = 8_192,
-        max_gpu_magnet_count: int = 256,
         max_gpu_point_buffer_bytes: int = 768 * 1024 * 1024,
     ) -> None:
         self.cpu_backend = cpu_backend
@@ -368,9 +370,10 @@ class AdaptiveFieldLineTraceBackend:
         self.acceleration_mode = acceleration_mode
         self.min_gpu_traces = max(1, int(min_gpu_traces))
         self.min_gpu_step_samples = max(1, int(min_gpu_step_samples))
-        self.max_gpu_magnet_count = max(1, int(max_gpu_magnet_count))
         self.max_gpu_point_buffer_bytes = max(1, int(max_gpu_point_buffer_bytes))
         self._gpu_failed = False
+        self._gpu_failure_reason: str | None = None
+        self._gpu_dispatch_reason: str | None = None
         self._request_count = 0
         self._seed_count = 0
         self._completed_trace_count = 0
@@ -391,15 +394,22 @@ class AdaptiveFieldLineTraceBackend:
             self._completed_trace_count += 0
             return FieldLineTraceResult(traces=())
 
-        if self._should_use_gpu(request):
+        should_use_gpu, dispatch_reason = self._should_use_gpu(request)
+        self._gpu_dispatch_reason = dispatch_reason
+        if should_use_gpu:
             assert self.gpu_provider is not None
             try:
                 result = self.gpu_provider.trace_field_lines(request)
                 self._gpu_request_count += 1
                 self._completed_trace_count += len(result.traces)
+                self._gpu_dispatch_reason = (
+                    f"GPU selected: {getattr(self.gpu_provider, 'provider_name', 'GPU provider')}."
+                )
                 return result
             except Exception:
                 self._gpu_failed = True
+                self._gpu_failure_reason = _format_exception_message()
+                self._gpu_dispatch_reason = f"GPU error; fell back to CPU. {self._gpu_failure_reason}"
                 self._fallback_request_count += 1
 
         self._cpu_request_count += 1
@@ -419,6 +429,8 @@ class AdaptiveFieldLineTraceBackend:
         self._gpu_request_count = 0
         self._cpu_request_count = 0
         self._fallback_request_count = 0
+        self._gpu_failure_reason = None
+        self._gpu_dispatch_reason = None
         reset_cpu_stats = getattr(self.cpu_backend, "reset_debug_stats", None)
         if callable(reset_cpu_stats):
             reset_cpu_stats()
@@ -431,13 +443,17 @@ class AdaptiveFieldLineTraceBackend:
 
         provider_name = getattr(self.gpu_provider, "provider_name", None)
         gpu_available = False
+        gpu_unavailable_reason = self._gpu_failure_reason
         if self.gpu_provider is not None and not self._gpu_failed:
             is_available = getattr(self.gpu_provider, "is_available", None)
             if callable(is_available):
                 try:
                     gpu_available = bool(is_available())
+                    if not gpu_available:
+                        gpu_unavailable_reason = getattr(self.gpu_provider, "availability_error", None)
                 except Exception:
                     gpu_available = False
+                    gpu_unavailable_reason = _format_exception_message()
 
         return FieldLineTraceStats(
             request_count=self._request_count,
@@ -451,33 +467,40 @@ class AdaptiveFieldLineTraceBackend:
             gpu_request_count=self._gpu_request_count,
             cpu_request_count=self._cpu_request_count,
             gpu_available=gpu_available,
+            gpu_unavailable_reason=gpu_unavailable_reason,
+            gpu_dispatch_reason=self._gpu_dispatch_reason,
             provider_name=provider_name,
             backend_name=type(self).__name__,
         )
 
-    def _should_use_gpu(self, request: FieldLineTraceRequest) -> bool:
+    def _should_use_gpu(self, request: FieldLineTraceRequest) -> tuple[bool, str]:
         if self.acceleration_mode == "CPU_ONLY":
-            return False
+            return False, "Acceleration mode is CPU Only."
         if self.gpu_provider is None or self._gpu_failed:
-            return False
+            if self._gpu_failed and self._gpu_failure_reason:
+                return False, f"GPU provider disabled after earlier error. {self._gpu_failure_reason}"
+            return False, "No GPU provider is configured."
         if not self.gpu_provider.is_available():
-            return False
+            availability_error = getattr(self.gpu_provider, "availability_error", None)
+            if availability_error:
+                return False, f"GPU provider unavailable. {availability_error}"
+            return False, "GPU provider unavailable."
         if not self._request_fits_gpu_memory_budget(request):
-            return False
+            return False, "Request exceeds the current GPU point-buffer budget."
         if self.acceleration_mode == "GPU_PREFERRED":
-            return True
+            return True, "Acceleration mode prefers GPU."
 
         seed_count = len(request.traces)
-        magnet_count = len(request.sources)
         integrator_multiplier = 2 if request.settings.integrator == IntegratorMode.RK2 else 1
         estimated_step_samples = seed_count * max(1, request.settings.max_steps) * integrator_multiplier
         if seed_count < self.min_gpu_traces:
-            return False
+            return False, f"AUTO kept the request on CPU because only {seed_count} traces were uncached."
         if estimated_step_samples < self.min_gpu_step_samples:
-            return False
-        if magnet_count > self.max_gpu_magnet_count:
-            return False
-        return True
+            return False, (
+                "AUTO kept the request on CPU because the estimated uncached step-sample budget "
+                f"({estimated_step_samples}) is below the GPU threshold."
+            )
+        return True, "AUTO selected GPU from uncached trace workload."
 
     def _request_fits_gpu_memory_budget(self, request: FieldLineTraceRequest) -> bool:
         trace_count = len(request.traces)
@@ -485,22 +508,23 @@ class AdaptiveFieldLineTraceBackend:
         return point_buffer_bytes <= self.max_gpu_point_buffer_bytes
 
 
-class CuPyFieldLineTraceProvider:
-    """CUDA-backed direct dipole trace provider using CuPy.
+class _BaseCuPyFieldLineTraceProvider:
+    """Shared CuPy trace provider logic for different field-summation strategies.
 
-    This first provider keeps Python in charge of request orchestration and
+    The first GPU milestone keeps Python in charge of request orchestration and
     result marshaling, but it evaluates whole active trace frontiers on the GPU
-    step-by-step. That makes it a good fit for large uncached trace batches
-    without hard-coding CUDA into the higher-level trace backend design.
+    step-by-step. Subclasses vary only in how they aggregate magnet
+    contributions for each active frontier.
     """
 
-    provider_name = "CuPyCUDA"
+    provider_name = "CuPyCUDA.Base"
 
     def __init__(self, dtype_name: str = "float64") -> None:
         self.dtype_name = dtype_name
         self._cupy = None
         self._availability_checked = False
         self._available = False
+        self._availability_error: str | None = None
 
     def is_available(self) -> bool:
         if self._availability_checked:
@@ -508,11 +532,18 @@ class CuPyFieldLineTraceProvider:
 
         try:
             cupy = self._import_cupy()
-            self._available = int(cupy.cuda.runtime.getDeviceCount()) > 0
+            device_count = int(cupy.cuda.runtime.getDeviceCount())
+            self._available = device_count > 0
+            self._availability_error = None if self._available else "CuPy imported successfully, but no CUDA devices were reported."
         except Exception:
             self._available = False
+            self._availability_error = _format_exception_message()
         self._availability_checked = True
         return self._available
+
+    @property
+    def availability_error(self) -> str | None:
+        return self._availability_error
 
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         cupy = self._import_cupy()
@@ -685,30 +716,7 @@ class CuPyFieldLineTraceProvider:
         )
 
     def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
-        if int(points.shape[0]) == 0 or int(packed_sources.position_x.size) == 0:
-            return cupy.zeros((int(points.shape[0]), 3), dtype=dtype)
-
-        dx = points[:, 0:1] - packed_sources.position_x[None, :]
-        dy = points[:, 1:2] - packed_sources.position_y[None, :]
-        dz = points[:, 2:3] - packed_sources.position_z[None, :]
-        soften_squared = float(soften_radius * soften_radius)
-        radius_squared = cupy.maximum(dx * dx + dy * dy + dz * dz, soften_squared)
-        radius = cupy.sqrt(radius_squared)
-        inv_radius = 1.0 / radius
-        radius_hat_x = dx * inv_radius
-        radius_hat_y = dy * inv_radius
-        radius_hat_z = dz * inv_radius
-        projection = (
-            radius_hat_x * packed_sources.moment_x[None, :]
-            + radius_hat_y * packed_sources.moment_y[None, :]
-            + radius_hat_z * packed_sources.moment_z[None, :]
-        )
-        leading_scale = 3.0 * projection
-        field_scale = MU0_OVER_4PI / (radius_squared * radius)
-        field_x = cupy.sum((radius_hat_x * leading_scale - packed_sources.moment_x[None, :]) * field_scale, axis=1)
-        field_y = cupy.sum((radius_hat_y * leading_scale - packed_sources.moment_y[None, :]) * field_scale, axis=1)
-        field_z = cupy.sum((radius_hat_z * leading_scale - packed_sources.moment_z[None, :]) * field_scale, axis=1)
-        return cupy.stack((field_x, field_y, field_z), axis=1)
+        raise NotImplementedError
 
     def _normalize_vectors(self, cupy, vectors, dtype):
         magnitude = self._vector_length(cupy, vectors)
@@ -783,12 +791,173 @@ class CuPyFieldLineTraceProvider:
         )
 
 
+class TraceParallelCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider):
+    """CuPy provider that sums every magnet against every active trace directly."""
+
+    provider_name = "CuPyCUDA.TraceParallel"
+
+    def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
+        if int(points.shape[0]) == 0 or int(packed_sources.position_x.size) == 0:
+            return cupy.zeros((int(points.shape[0]), 3), dtype=dtype)
+
+        dx = points[:, 0:1] - packed_sources.position_x[None, :]
+        dy = points[:, 1:2] - packed_sources.position_y[None, :]
+        dz = points[:, 2:3] - packed_sources.position_z[None, :]
+        return _dipole_field_from_components(
+            cupy,
+            dx=dx,
+            dy=dy,
+            dz=dz,
+            packed_sources=packed_sources,
+            soften_radius=soften_radius,
+            dtype=dtype,
+        )
+
+
+class TiledCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider):
+    """CuPy provider that accumulates magnet contributions in source tiles."""
+
+    provider_name = "CuPyCUDA.Tiled"
+
+    def __init__(self, dtype_name: str = "float64", tile_size: int = 64) -> None:
+        super().__init__(dtype_name=dtype_name)
+        self.tile_size = max(1, int(tile_size))
+
+    def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
+        point_count = int(points.shape[0])
+        source_count = int(packed_sources.position_x.size)
+        if point_count == 0 or source_count == 0:
+            return cupy.zeros((point_count, 3), dtype=dtype)
+
+        total = cupy.zeros((point_count, 3), dtype=dtype)
+        for start in range(0, source_count, self.tile_size):
+            stop = min(source_count, start + self.tile_size)
+            dx = points[:, 0:1] - packed_sources.position_x[None, start:stop]
+            dy = points[:, 1:2] - packed_sources.position_y[None, start:stop]
+            dz = points[:, 2:3] - packed_sources.position_z[None, start:stop]
+            tile_sources = _PackedDipoleSources(
+                position_x=packed_sources.position_x[start:stop],
+                position_y=packed_sources.position_y[start:stop],
+                position_z=packed_sources.position_z[start:stop],
+                moment_x=packed_sources.moment_x[start:stop],
+                moment_y=packed_sources.moment_y[start:stop],
+                moment_z=packed_sources.moment_z[start:stop],
+            )
+            total += _dipole_field_from_components(
+                cupy,
+                dx=dx,
+                dy=dy,
+                dz=dz,
+                packed_sources=tile_sources,
+                soften_radius=soften_radius,
+                dtype=dtype,
+            )
+        return total
+
+
+class CuPyFieldLineTraceProvider:
+    """Auto-select between the available CuPy field-summation strategies."""
+
+    def __init__(
+        self,
+        dtype_name: str = "float64",
+        strategy_mode: str = "AUTO",
+        tiled_magnet_threshold: int = 32,
+        tile_size: int = 64,
+        trace_parallel_provider: FieldLineTraceProvider | None = None,
+        tiled_provider: FieldLineTraceProvider | None = None,
+    ) -> None:
+        self.trace_parallel_provider = trace_parallel_provider or TraceParallelCuPyFieldLineTraceProvider(
+            dtype_name=dtype_name
+        )
+        self.tiled_provider = tiled_provider or TiledCuPyFieldLineTraceProvider(
+            dtype_name=dtype_name,
+            tile_size=tile_size,
+        )
+        self.strategy_mode = strategy_mode
+        self.tiled_magnet_threshold = max(1, int(tiled_magnet_threshold))
+        self._last_provider_name = getattr(self.trace_parallel_provider, "provider_name", "CuPyCUDA.TraceParallel")
+
+    @property
+    def provider_name(self) -> str:
+        if self.strategy_mode == "TRACE_PARALLEL":
+            return getattr(self.trace_parallel_provider, "provider_name", "CuPyCUDA.TraceParallel")
+        if self.strategy_mode == "TILED":
+            return getattr(self.tiled_provider, "provider_name", "CuPyCUDA.Tiled")
+        return f"CuPyCUDA.Auto[{self._last_provider_name}]"
+
+    def is_available(self) -> bool:
+        return bool(self._availability_provider().is_available())
+
+    @property
+    def availability_error(self) -> str | None:
+        return getattr(self._availability_provider(), "availability_error", None)
+
+    def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        provider = self._select_provider(request)
+        self._last_provider_name = getattr(provider, "provider_name", self._last_provider_name)
+        return provider.trace_field_lines(request)
+
+    def _select_provider(self, request: FieldLineTraceRequest) -> FieldLineTraceProvider:
+        if self.strategy_mode == "TRACE_PARALLEL":
+            return self.trace_parallel_provider
+        if self.strategy_mode == "TILED":
+            return self.tiled_provider
+        if len(request.sources) >= self.tiled_magnet_threshold:
+            return self.tiled_provider
+        return self.trace_parallel_provider
+
+    def _availability_provider(self) -> FieldLineTraceProvider:
+        if self.strategy_mode == "TILED":
+            return self.tiled_provider
+        return self.trace_parallel_provider
+
+
+def _dipole_field_from_components(
+    cupy,
+    dx,
+    dy,
+    dz,
+    packed_sources: _PackedDipoleSources,
+    soften_radius: float,
+    dtype,
+):
+    radius_squared = cupy.maximum(dx * dx + dy * dy + dz * dz, float(soften_radius * soften_radius))
+    radius = cupy.sqrt(radius_squared)
+    inv_radius = 1.0 / radius
+    radius_hat_x = dx * inv_radius
+    radius_hat_y = dy * inv_radius
+    radius_hat_z = dz * inv_radius
+    projection = (
+        radius_hat_x * packed_sources.moment_x[None, :]
+        + radius_hat_y * packed_sources.moment_y[None, :]
+        + radius_hat_z * packed_sources.moment_z[None, :]
+    )
+    leading_scale = 3.0 * projection
+    field_scale = MU0_OVER_4PI / (radius_squared * radius)
+    field_x = cupy.sum((radius_hat_x * leading_scale - packed_sources.moment_x[None, :]) * field_scale, axis=1)
+    field_y = cupy.sum((radius_hat_y * leading_scale - packed_sources.moment_y[None, :]) * field_scale, axis=1)
+    field_z = cupy.sum((radius_hat_z * leading_scale - packed_sources.moment_z[None, :]) * field_scale, axis=1)
+    return cupy.stack((field_x, field_y, field_z), axis=1)
+
+
 def _stop_reason_from_code(stop_reason_code: int) -> FieldLineTraceStopReason:
     if stop_reason_code == _TRACE_STOP_REASON_WEAK_FIELD:
         return FieldLineTraceStopReason.WEAK_FIELD
     if stop_reason_code == _TRACE_STOP_REASON_SINK:
         return FieldLineTraceStopReason.SINK
     return FieldLineTraceStopReason.MAX_STEPS
+
+
+def _format_exception_message() -> str:
+    import sys
+
+    exc_type, exc_value, _ = sys.exc_info()
+    if exc_type is None:
+        return "Unknown error."
+    if exc_value is None or not str(exc_value):
+        return exc_type.__name__
+    return f"{exc_type.__name__}: {exc_value}"
 
 
 def trace_field_lines(

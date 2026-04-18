@@ -85,7 +85,7 @@ class FieldLinePreviewParameters:
     seed_radius_start_scale: float = 0.12
     seed_radius_end_scale: float = 0.24
     seed_ring_mode: str = "MAX_PER_RING"
-    max_seeds_per_ring: int = 2
+    max_seeds_per_ring: int = 1
     seed_ring_count: int = 3
     north_seed_angle: float = 0.0
     south_seed_angle: float = 0.0
@@ -1302,7 +1302,7 @@ def build_positive_pole_seeds(
     radius_start_scale: float = 0.12,
     radius_end_scale: float = 0.24,
     ring_mode: str = "MAX_PER_RING",
-    max_seeds_per_ring: int = 2,
+    max_seeds_per_ring: int = 1,
     ring_count: int = 3,
     spawn_angle: float = 0.0,
 ) -> list[Vec3]:
@@ -1335,7 +1335,7 @@ def build_positive_pole_seed_placements(
     radius_start_scale: float = 0.12,
     radius_end_scale: float = 0.24,
     ring_mode: str = "MAX_PER_RING",
-    max_seeds_per_ring: int = 2,
+    max_seeds_per_ring: int = 1,
     ring_count: int = 3,
     spawn_angle: float = 0.0,
     ring_seed_caps: tuple[int | None, ...] | None = None,
@@ -1364,7 +1364,7 @@ def build_negative_pole_seeds(
     radius_start_scale: float = 0.12,
     radius_end_scale: float = 0.24,
     ring_mode: str = "MAX_PER_RING",
-    max_seeds_per_ring: int = 2,
+    max_seeds_per_ring: int = 1,
     ring_count: int = 3,
     spawn_angle: float = 0.0,
 ) -> list[Vec3]:
@@ -1397,7 +1397,7 @@ def build_negative_pole_seed_placements(
     radius_start_scale: float = 0.12,
     radius_end_scale: float = 0.24,
     ring_mode: str = "MAX_PER_RING",
-    max_seeds_per_ring: int = 2,
+    max_seeds_per_ring: int = 1,
     ring_count: int = 3,
     spawn_angle: float = 0.0,
     ring_seed_caps: tuple[int | None, ...] | None = None,
@@ -1506,7 +1506,7 @@ def build_seed_ring_radii(
     radius_start_scale: float = 0.12,
     radius_end_scale: float = 0.24,
     ring_mode: str = "MAX_PER_RING",
-    max_seeds_per_ring: int = 2,
+    max_seeds_per_ring: int = 1,
     ring_count: int = 3,
 ) -> list[float]:
     """Return evenly spaced seed-ring radii for the requested seed count.
@@ -1540,7 +1540,7 @@ def build_seed_ring_radii(
 def distribute_seeds_across_rings(
     seed_count: int,
     ring_count: int,
-    max_seeds_per_ring: int | None = 2,
+    max_seeds_per_ring: int | None = 1,
     ring_seed_caps: tuple[int | None, ...] | None = None,
 ) -> list[int]:
     """Distribute seeds across rings while preserving append order.

@@ -5,6 +5,7 @@ from magnetic_sandbox.solver.models import FieldLineSettings, IntegratorMode, Ma
 from magnetic_sandbox.solver.preview_lines import FieldLinePreviewParameters, build_field_line_preview_geometry
 from magnetic_sandbox.solver.trace_backend import (
     AdaptiveFieldLineTraceBackend,
+    CuPyFieldLineTraceProvider,
     DirectFieldLineTraceBackend,
     FieldLineSink,
     FieldLineTraceRecord,
@@ -163,6 +164,23 @@ class FakeGpuTraceProvider:
         )
 
 
+class FakeGpuStrategyProvider(FakeGpuTraceProvider):
+    def __init__(self, provider_name: str) -> None:
+        super().__init__(fail=False)
+        self.provider_name = provider_name
+
+
+class FakeUnavailableGpuProvider:
+    provider_name = "FakeUnavailableGPU"
+    availability_error = "No module named 'cupy'"
+
+    def is_available(self) -> bool:
+        return False
+
+    def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        raise AssertionError("trace_field_lines should not be called when the provider is unavailable")
+
+
 def test_preview_geometry_routes_tracing_through_trace_backend() -> None:
     backend = RecordingTraceBackend()
     geometry = build_field_line_preview_geometry(
@@ -190,7 +208,6 @@ def test_adaptive_trace_backend_uses_gpu_for_large_uncached_requests() -> None:
         gpu_provider=gpu_provider,
         min_gpu_traces=4,
         min_gpu_step_samples=16,
-        max_gpu_magnet_count=8,
     )
     request = FieldLineTraceRequest(
         traces=tuple(
@@ -212,9 +229,10 @@ def test_adaptive_trace_backend_uses_gpu_for_large_uncached_requests() -> None:
     assert stats.gpu_request_count == 1
     assert stats.cpu_request_count == 0
     assert stats.provider_name == "FakeGPU"
+    assert stats.gpu_dispatch_reason == "GPU selected: FakeGPU."
 
 
-def test_adaptive_trace_backend_uses_cpu_when_request_is_too_small_or_magnet_heavy() -> None:
+def test_adaptive_trace_backend_uses_cpu_when_request_is_too_small() -> None:
     cpu_backend = FakeCpuTraceBackend()
     gpu_provider = FakeGpuTraceProvider()
     backend = AdaptiveFieldLineTraceBackend(
@@ -222,7 +240,6 @@ def test_adaptive_trace_backend_uses_cpu_when_request_is_too_small_or_magnet_hea
         gpu_provider=gpu_provider,
         min_gpu_traces=4,
         min_gpu_step_samples=16,
-        max_gpu_magnet_count=2,
     )
     small_request = FieldLineTraceRequest(
         traces=(
@@ -234,22 +251,41 @@ def test_adaptive_trace_backend_uses_cpu_when_request_is_too_small_or_magnet_hea
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
-    magnet_heavy_request = FieldLineTraceRequest(
+    backend.trace_field_lines(small_request)
+
+    assert len(cpu_backend.requests) == 1
+    assert not gpu_provider.requests
+    assert (
+        backend.get_debug_stats().gpu_dispatch_reason
+        == "AUTO kept the request on CPU because only 2 traces were uncached."
+    )
+
+
+def test_adaptive_trace_backend_auto_mode_no_longer_rejects_high_magnet_counts() -> None:
+    cpu_backend = FakeCpuTraceBackend()
+    gpu_provider = FakeGpuTraceProvider()
+    backend = AdaptiveFieldLineTraceBackend(
+        cpu_backend=cpu_backend,
+        gpu_provider=gpu_provider,
+        min_gpu_traces=4,
+        min_gpu_step_samples=16,
+    )
+    request = FieldLineTraceRequest(
         traces=tuple(
             FieldLineTraceSeed(seed=(float(index), 0.0, 0.0), direction=1)
             for index in range(4)
         ),
-        sources=(make_source(name="A"), make_source(name="B"), make_source(name="C")),
+        sources=tuple(make_source(name=f"M{index}") for index in range(300)),
         settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
 
-    backend.trace_field_lines(small_request)
-    backend.trace_field_lines(magnet_heavy_request)
+    result = backend.trace_field_lines(request)
 
-    assert len(cpu_backend.requests) == 2
-    assert not gpu_provider.requests
+    assert len(gpu_provider.requests) == 1
+    assert not cpu_backend.requests
+    assert result.polylines[0][1][0] == 10.0
 
 
 def test_adaptive_trace_backend_falls_back_to_cpu_after_gpu_error() -> None:
@@ -280,3 +316,151 @@ def test_adaptive_trace_backend_falls_back_to_cpu_after_gpu_error() -> None:
     assert stats.fallback_request_count == 1
     assert stats.gpu_request_count == 0
     assert stats.cpu_request_count == 2
+    assert stats.gpu_dispatch_reason == "GPU provider disabled after earlier error. RuntimeError: boom"
+
+
+def test_adaptive_trace_backend_reports_gpu_unavailable_reason() -> None:
+    cpu_backend = FakeCpuTraceBackend()
+    gpu_provider = FakeUnavailableGpuProvider()
+    backend = AdaptiveFieldLineTraceBackend(
+        cpu_backend=cpu_backend,
+        gpu_provider=gpu_provider,
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+    )
+    request = FieldLineTraceRequest(
+        traces=(FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1),),
+        sources=(make_source(),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    backend.trace_field_lines(request)
+    stats = backend.get_debug_stats()
+
+    assert len(cpu_backend.requests) == 1
+    assert stats.gpu_available is False
+    assert stats.gpu_unavailable_reason == "No module named 'cupy'"
+    assert stats.gpu_dispatch_reason == "GPU provider unavailable. No module named 'cupy'"
+
+
+def test_cupy_provider_selector_prefers_trace_parallel_for_modest_magnet_counts() -> None:
+    trace_parallel = FakeGpuStrategyProvider("TraceParallel")
+    tiled = FakeGpuStrategyProvider("Tiled")
+    provider = CuPyFieldLineTraceProvider(
+        tiled_magnet_threshold=4,
+        trace_parallel_provider=trace_parallel,
+        tiled_provider=tiled,
+    )
+    request = FieldLineTraceRequest(
+        traces=tuple(
+            FieldLineTraceSeed(seed=(float(index), 0.0, 0.0), direction=1)
+            for index in range(4)
+        ),
+        sources=(make_source(name="A"), make_source(name="B"), make_source(name="C")),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    result = provider.trace_field_lines(request)
+
+    assert len(trace_parallel.requests) == 1
+    assert not tiled.requests
+    assert provider.provider_name == "CuPyCUDA.Auto[TraceParallel]"
+    assert result.polylines[0][1][0] == 10.0
+
+
+def test_cupy_provider_selector_prefers_tiled_strategy_for_high_magnet_counts() -> None:
+    trace_parallel = FakeGpuStrategyProvider("TraceParallel")
+    tiled = FakeGpuStrategyProvider("Tiled")
+    provider = CuPyFieldLineTraceProvider(
+        tiled_magnet_threshold=4,
+        trace_parallel_provider=trace_parallel,
+        tiled_provider=tiled,
+    )
+    request = FieldLineTraceRequest(
+        traces=tuple(
+            FieldLineTraceSeed(seed=(float(index), 0.0, 0.0), direction=1)
+            for index in range(4)
+        ),
+        sources=(
+            make_source(name="A"),
+            make_source(name="B"),
+            make_source(name="C"),
+            make_source(name="D"),
+        ),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    result = provider.trace_field_lines(request)
+
+    assert not trace_parallel.requests
+    assert len(tiled.requests) == 1
+    assert provider.provider_name == "CuPyCUDA.Auto[Tiled]"
+    assert result.polylines[0][1][0] == 10.0
+
+
+def test_cupy_provider_selector_can_force_trace_parallel_strategy() -> None:
+    trace_parallel = FakeGpuStrategyProvider("TraceParallel")
+    tiled = FakeGpuStrategyProvider("Tiled")
+    provider = CuPyFieldLineTraceProvider(
+        strategy_mode="TRACE_PARALLEL",
+        tiled_magnet_threshold=1,
+        trace_parallel_provider=trace_parallel,
+        tiled_provider=tiled,
+    )
+    request = FieldLineTraceRequest(
+        traces=tuple(
+            FieldLineTraceSeed(seed=(float(index), 0.0, 0.0), direction=1)
+            for index in range(4)
+        ),
+        sources=(
+            make_source(name="A"),
+            make_source(name="B"),
+            make_source(name="C"),
+            make_source(name="D"),
+        ),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    result = provider.trace_field_lines(request)
+
+    assert len(trace_parallel.requests) == 1
+    assert not tiled.requests
+    assert provider.provider_name == "TraceParallel"
+    assert result.polylines[0][1][0] == 10.0
+
+
+def test_cupy_provider_selector_can_force_tiled_strategy() -> None:
+    trace_parallel = FakeGpuStrategyProvider("TraceParallel")
+    tiled = FakeGpuStrategyProvider("Tiled")
+    provider = CuPyFieldLineTraceProvider(
+        strategy_mode="TILED",
+        tiled_magnet_threshold=999,
+        trace_parallel_provider=trace_parallel,
+        tiled_provider=tiled,
+    )
+    request = FieldLineTraceRequest(
+        traces=tuple(
+            FieldLineTraceSeed(seed=(float(index), 0.0, 0.0), direction=1)
+            for index in range(4)
+        ),
+        sources=(make_source(name="A"),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    result = provider.trace_field_lines(request)
+
+    assert not trace_parallel.requests
+    assert len(tiled.requests) == 1
+    assert provider.provider_name == "Tiled"
+    assert result.polylines[0][1][0] == 10.0

@@ -16,6 +16,7 @@ from bpy.types import Panel
 
 from .constants import VIEW3D_CATEGORY
 from .properties import field_line_ring_style
+from .runtime import runtime_state
 
 
 class VIEW3D_PT_magnetic_sandbox(Panel):
@@ -48,6 +49,8 @@ class VIEW3D_PT_magnetic_sandbox(Panel):
         line_box.prop(scene_settings, "field_line_min_strength")
         line_box.prop(scene_settings, "field_line_worker_count")
         line_box.prop(scene_settings, "field_line_acceleration_mode")
+        if scene_settings.field_line_acceleration_mode != "CPU_ONLY":
+            line_box.prop(scene_settings, "field_line_gpu_strategy")
         line_box.prop(scene_settings, "field_line_seed_offset_scale")
         line_box.prop(scene_settings, "field_line_seed_radius_start_scale")
         line_box.prop(scene_settings, "field_line_seed_radius_end_scale")
@@ -90,8 +93,76 @@ class VIEW3D_PT_magnetic_sandbox(Panel):
             style_box.label(text="Per-ring colors and caps are edited in Number of Rings mode.")
         line_box.prop(scene_settings, "field_line_sink_offset_scale")
         line_box.prop(scene_settings, "field_line_sink_radius_scale")
+        self._draw_trace_debug_box(layout)
 
         layout.operator("magnetic_sandbox.refresh_field", icon="FILE_REFRESH")
+
+    def _draw_trace_debug_box(self, layout) -> None:
+        """Show the last preview-build backend and cache state."""
+        snapshot = runtime_state().field_line_preview_snapshot
+        debug_box = layout.box()
+        debug_box.label(text="Last Build")
+        if snapshot is None:
+            debug_box.label(text="No preview has been built yet.")
+            return
+
+        trace_backend = snapshot.get("trace_backend", "Unknown")
+        trace_backend_stats = snapshot.get("trace_backend_stats") or {}
+        preview_build_stats = snapshot.get("preview_build_stats") or {}
+        backend_request_count = int(preview_build_stats.get("backend_request_count", 0))
+        traced_seed_count = int(preview_build_stats.get("traced_seed_count", 0))
+        provider_name = trace_backend_stats.get("provider_name")
+        gpu_request_count = int(trace_backend_stats.get("gpu_request_count", 0) or 0)
+        cpu_request_count = int(trace_backend_stats.get("cpu_request_count", 0) or 0)
+        gpu_available = trace_backend_stats.get("gpu_available")
+        gpu_unavailable_reason = trace_backend_stats.get("gpu_unavailable_reason")
+        gpu_dispatch_reason = trace_backend_stats.get("gpu_dispatch_reason")
+        fallback_request_count = int(trace_backend_stats.get("fallback_request_count", 0) or 0)
+
+        if backend_request_count <= 0:
+            last_path = "Cache reuse only"
+        elif gpu_request_count > 0:
+            last_path = provider_name or "GPU"
+        else:
+            last_path = "CPU"
+
+        debug_box.label(text=f"Trace Path: {last_path}")
+        debug_box.label(text=f"Backend: {trace_backend}")
+        if provider_name:
+            debug_box.label(text=f"GPU Provider: {provider_name}")
+        if gpu_available is not None:
+            debug_box.label(text=f"GPU Available: {'Yes' if gpu_available else 'No'}")
+        if gpu_unavailable_reason:
+            debug_box.label(text=f"GPU Reason: {gpu_unavailable_reason}")
+        if gpu_dispatch_reason:
+            debug_box.label(text=f"Dispatch: {gpu_dispatch_reason}")
+
+        debug_box.label(
+            text=(
+                f"Backend Requests: {backend_request_count} | "
+                f"Traced Seeds: {traced_seed_count}"
+            )
+        )
+        debug_box.label(
+            text=(
+                f"GPU Requests: {gpu_request_count} | "
+                f"CPU Requests: {cpu_request_count} | "
+                f"Fallbacks: {fallback_request_count}"
+            )
+        )
+        debug_box.label(
+            text=(
+                f"New: {preview_build_stats.get('new_trace_count', 0)} | "
+                f"Extended: {preview_build_stats.get('extended_trace_count', 0)} | "
+                f"Reused: {preview_build_stats.get('reused_trace_count', 0)}"
+            )
+        )
+        debug_box.label(
+            text=(
+                f"Lines: {snapshot.get('line_count', 0)} | "
+                f"Seeds: {snapshot.get('seed_count', 0)}"
+            )
+        )
 
 
 class VIEW3D_PT_magnetic_sandbox_active_object(Panel):
