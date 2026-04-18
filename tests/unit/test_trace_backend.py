@@ -1,12 +1,15 @@
 from magnetic_sandbox.solver.backend import FieldEvaluationOptions
 from magnetic_sandbox.solver.dipole import aggregate_dipole_field_at_point
-from magnetic_sandbox.solver.field_lines import trace_field_line
+from magnetic_sandbox.solver.field_lines import FieldLineTraceStopReason, trace_field_line
 from magnetic_sandbox.solver.models import FieldLineSettings, IntegratorMode, MagnetShape, MagnetSource, identity_matrix
 from magnetic_sandbox.solver.preview_lines import FieldLinePreviewParameters, build_field_line_preview_geometry
 from magnetic_sandbox.solver.trace_backend import (
+    AdaptiveFieldLineTraceBackend,
     DirectFieldLineTraceBackend,
     FieldLineSink,
+    FieldLineTraceRecord,
     FieldLineTraceRequest,
+    FieldLineTraceResult,
     FieldLineTraceSeed,
     ParallelFieldLineTraceBackend,
 )
@@ -107,6 +110,59 @@ class RecordingTraceBackend:
         return _Result(polylines)
 
 
+class FakeCpuTraceBackend:
+    def __init__(self) -> None:
+        self.requests: list[FieldLineTraceRequest] = []
+
+    def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        self.requests.append(request)
+        return FieldLineTraceResult(
+            traces=tuple(
+                FieldLineTraceRecord(
+                    raw_points=(trace.seed,),
+                    visible_points=(trace.seed,),
+                    stop_reason=FieldLineTraceStopReason.MAX_STEPS,
+                )
+                for trace in request.traces
+            )
+        )
+
+    def get_debug_stats(self):
+        class _Stats:
+            chunk_count = 0
+            parallel_request_count = 0
+            fallback_request_count = 0
+            parallel_available = True
+
+        return _Stats()
+
+
+class FakeGpuTraceProvider:
+    provider_name = "FakeGPU"
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.requests: list[FieldLineTraceRequest] = []
+
+    def is_available(self) -> bool:
+        return True
+
+    def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        self.requests.append(request)
+        if self.fail:
+            raise RuntimeError("boom")
+        return FieldLineTraceResult(
+            traces=tuple(
+                FieldLineTraceRecord(
+                    raw_points=(trace.seed, (trace.seed[0] + 10.0, trace.seed[1], trace.seed[2])),
+                    visible_points=(trace.seed, (trace.seed[0] + 10.0, trace.seed[1], trace.seed[2])),
+                    stop_reason=FieldLineTraceStopReason.MAX_STEPS,
+                )
+                for trace in request.traces
+            )
+        )
+
+
 def test_preview_geometry_routes_tracing_through_trace_backend() -> None:
     backend = RecordingTraceBackend()
     geometry = build_field_line_preview_geometry(
@@ -124,3 +180,103 @@ def test_preview_geometry_routes_tracing_through_trace_backend() -> None:
     assert geometry.line_count == 6
     assert geometry.seed_count == 6
     assert geometry.coords[0] == request.seeds[0]
+
+
+def test_adaptive_trace_backend_uses_gpu_for_large_uncached_requests() -> None:
+    cpu_backend = FakeCpuTraceBackend()
+    gpu_provider = FakeGpuTraceProvider()
+    backend = AdaptiveFieldLineTraceBackend(
+        cpu_backend=cpu_backend,
+        gpu_provider=gpu_provider,
+        min_gpu_traces=4,
+        min_gpu_step_samples=16,
+        max_gpu_magnet_count=8,
+    )
+    request = FieldLineTraceRequest(
+        traces=tuple(
+            FieldLineTraceSeed(seed=(float(index), 0.0, 0.0), direction=1)
+            for index in range(4)
+        ),
+        sources=(make_source(),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    result = backend.trace_field_lines(request)
+    stats = backend.get_debug_stats()
+
+    assert len(gpu_provider.requests) == 1
+    assert not cpu_backend.requests
+    assert result.polylines[0][1][0] == 10.0
+    assert stats.gpu_request_count == 1
+    assert stats.cpu_request_count == 0
+    assert stats.provider_name == "FakeGPU"
+
+
+def test_adaptive_trace_backend_uses_cpu_when_request_is_too_small_or_magnet_heavy() -> None:
+    cpu_backend = FakeCpuTraceBackend()
+    gpu_provider = FakeGpuTraceProvider()
+    backend = AdaptiveFieldLineTraceBackend(
+        cpu_backend=cpu_backend,
+        gpu_provider=gpu_provider,
+        min_gpu_traces=4,
+        min_gpu_step_samples=16,
+        max_gpu_magnet_count=2,
+    )
+    small_request = FieldLineTraceRequest(
+        traces=(
+            FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1),
+            FieldLineTraceSeed(seed=(1.0, 0.0, 0.0), direction=1),
+        ),
+        sources=(make_source(),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+    magnet_heavy_request = FieldLineTraceRequest(
+        traces=tuple(
+            FieldLineTraceSeed(seed=(float(index), 0.0, 0.0), direction=1)
+            for index in range(4)
+        ),
+        sources=(make_source(name="A"), make_source(name="B"), make_source(name="C")),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    backend.trace_field_lines(small_request)
+    backend.trace_field_lines(magnet_heavy_request)
+
+    assert len(cpu_backend.requests) == 2
+    assert not gpu_provider.requests
+
+
+def test_adaptive_trace_backend_falls_back_to_cpu_after_gpu_error() -> None:
+    cpu_backend = FakeCpuTraceBackend()
+    gpu_provider = FakeGpuTraceProvider(fail=True)
+    backend = AdaptiveFieldLineTraceBackend(
+        cpu_backend=cpu_backend,
+        gpu_provider=gpu_provider,
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+    )
+    request = FieldLineTraceRequest(
+        traces=(FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1),),
+        sources=(make_source(),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    first = backend.trace_field_lines(request)
+    second = backend.trace_field_lines(request)
+    stats = backend.get_debug_stats()
+
+    assert len(gpu_provider.requests) == 1
+    assert len(cpu_backend.requests) == 2
+    assert first.polylines == second.polylines
+    assert stats.fallback_request_count == 1
+    assert stats.gpu_request_count == 0
+    assert stats.cpu_request_count == 2

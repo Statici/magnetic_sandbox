@@ -94,6 +94,7 @@ The smallest current non-tracing sampled-field seam for upcoming acceleration wo
   - central register/unregister orchestration
 - [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
   - scene-level and object-level Blender properties
+  - includes optional acceleration-mode selection for field-line tracing
 - [magnetic_sandbox/operators.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/operators.py)
   - user actions like tagging magnets and refreshing the field
 - [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
@@ -112,7 +113,7 @@ The smallest current non-tracing sampled-field seam for upcoming acceleration wo
   - accelerated field-line tracing should use a separate backend API that accepts complete trace jobs and returns completed traces
 - [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
   - backend-neutral complete-trace API for field-line jobs
-  - includes the direct Python reference tracer and the current worker-process parallel backend
+  - includes the direct Python reference tracer, the worker-process parallel CPU backend, the adaptive CPU/GPU dispatch backend, and the first optional CuPy/CUDA provider
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - viewport drawing for the current field-line preview
   - chooses the current trace backend and worker count from scene settings
@@ -187,6 +188,7 @@ As of the current prototype:
 - the field itself is evaluated using a point-dipole approximation
 - the preview builder now submits one complete trace request to a dedicated trace backend, with per-trace direction and sink selection
 - field-line tracing can use multiple worker processes, with the worker count exposed in the Blender UI as `Worker Threads`
+- the preview now has an `Acceleration` mode that can stay on CPU, choose automatically, or prefer the optional GPU provider for uncached trace work
 - north-side seeds trace toward south-side sinks, and south-side seeds trace in reverse toward north-side sinks when those poles are enabled
 - north and south seed rings each have their own angle control, with south-side seeds automatically staggered off-angle from the north-side rings
 - the `Max Seeds` control can now be interpreted either as one scene-wide budget or as a per-magnet budget
@@ -208,7 +210,8 @@ This means the current preview is useful for proving interaction, update flow, a
 - seed placement is still a heuristic ring-based distribution
 - sink placement is heuristic and will still need tuning
 - performance scales poorly with high object counts because every sample sums every source
-- the latest outside-sandbox multicore trace benchmark rerun still shows strong host-side scaling after the rotation-aware seed update: 20 workers are currently best at 4 magnets at about 2.47x vs 1 worker, 16 workers are best at 8 magnets at about 4.09x, and 20 workers are best at 32 magnets at about 6.25x
+- the first optional GPU path is a trace-parallel direct dipole sampler, so it is expected to help most in high-trace / modest-magnet uncached workloads rather than every scene shape equally
+- the latest outside-sandbox multicore trace benchmark rerun still shows strong host-side scaling after the adaptive-backend update: 8 workers are currently best at 4 magnets at about 3.16x vs 1 worker, 20 workers are best at 8 magnets at about 4.78x, and 20 workers are best at 32 magnets at about 6.92x
 - the latest incremental preview cache benchmark still reflects isolated rebuild cost rather than warmup cost: identical rebuilds are about 3.1 ms, max-step reductions are about 4.9 ms, a one-seed increase in the 192-seed benchmark is about 6.1 ms and traces only that one new seed, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
 - the UI already exposes cuboid and cylinder source types, but the preview field still uses dipole evaluation rather than a finite-shape field model
 - clutter reduction is still minimal
@@ -221,6 +224,8 @@ Based on current testing, the most likely next improvements are:
 - add clutter-reduction rules before simply increasing seed count
 - use the new batched field-evaluation seam for regular non-tracing sampled-field workloads
 - tune the unified all-traces request path so it recovers more of the old small-scene performance while preserving the restored large-scene multicore scaling seen in the unsandboxed rerun
+- benchmark and tune the new adaptive CPU/GPU dispatch thresholds against uncached incremental work rather than total visible traces
+- add more GPU kernel families only if the current trace-parallel CuPy provider stops scaling well at higher magnet counts
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
 - keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 

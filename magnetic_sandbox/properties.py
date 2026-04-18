@@ -71,6 +71,12 @@ SEED_RING_MODE_ITEMS = (
     ("RING_COUNT", "Number of Rings", "Use an explicit ring count instead of a per-ring cap"),
 )
 
+TRACE_ACCELERATION_MODE_ITEMS = (
+    ("AUTO", "Auto", "Use the CPU by default and route large uncached trace jobs to an optional GPU backend when it is a good fit"),
+    ("CPU_ONLY", "CPU Only", "Disable optional GPU trace acceleration and keep field-line tracing on the CPU"),
+    ("GPU_PREFERRED", "GPU Preferred", "Prefer the optional GPU backend for uncached trace work when one is available, with CPU fallback on errors"),
+)
+
 
 def _mark_preview_dirty(context, reason: str) -> None:
     """Mark the field preview dirty and request a redraw when context is valid."""
@@ -345,6 +351,12 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default=8,
         min=1,
         soft_max=64,
+    )
+    field_line_acceleration_mode: EnumProperty(
+        name="Acceleration",
+        items=TRACE_ACCELERATION_MODE_ITEMS,
+        default="AUTO",
+        update=_on_field_setting_changed,
     )
     dipole_transition_screen_fraction: FloatProperty(
         name="Dipole LOD Threshold",

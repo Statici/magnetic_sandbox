@@ -11,48 +11,48 @@
 
 ## 1 Magnets
 
-Best observed runtime: 0.012786s at 4 workers.
+Best observed runtime: 0.009366s at 4 workers.
 
 | Workers | Median Runtime (s) | Speedup vs 1 Worker | Lines | Notes |
 | --- | ---: | ---: | ---: | --- |
-| 1 | 0.018651 | 1.000x | 24 | None. |
-| 4 | 0.012786 | 1.459x | 24 | None. |
-| 8 | 0.015716 | 1.187x | 24 | Observed performance dip: 22.9% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
-| 16 | 0.016718 | 1.116x | 24 | Observed performance dip: 30.8% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
-| 20 | 0.038954 | 0.479x | 24 | Observed performance dip: 204.7% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
+| 1 | 0.018866 | 1.000x | 24 | None. |
+| 4 | 0.009366 | 2.014x | 24 | None. |
+| 8 | 0.013090 | 1.441x | 24 | Observed performance dip: 39.8% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
+| 16 | 0.024243 | 0.778x | 24 | Observed performance dip: 158.8% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
+| 20 | 0.051559 | 0.366x | 24 | Observed performance dip: 450.5% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
 
 ## 4 Magnets
 
-Best observed runtime: 0.077960s at 20 workers.
+Best observed runtime: 0.060572s at 8 workers.
 
 | Workers | Median Runtime (s) | Speedup vs 1 Worker | Lines | Notes |
 | --- | ---: | ---: | ---: | --- |
-| 1 | 0.192714 | 1.000x | 96 | None. |
-| 4 | 0.082002 | 2.350x | 96 | None. |
-| 8 | 0.091875 | 2.098x | 96 | Observed performance dip: 12.0% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
-| 16 | 0.090073 | 2.140x | 96 | Observed performance dip: 9.8% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
-| 20 | 0.077960 | 2.472x | 96 | None. |
+| 1 | 0.191667 | 1.000x | 96 | None. |
+| 4 | 0.080664 | 2.376x | 96 | None. |
+| 8 | 0.060572 | 3.164x | 96 | None. |
+| 16 | 0.083537 | 2.294x | 96 | Observed performance dip: 37.9% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
+| 20 | 0.082859 | 2.313x | 96 | Observed performance dip: 36.8% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
 
 ## 8 Magnets
 
-Best observed runtime: 0.163723s at 16 workers.
+Best observed runtime: 0.155556s at 20 workers.
 
 | Workers | Median Runtime (s) | Speedup vs 1 Worker | Lines | Notes |
 | --- | ---: | ---: | ---: | --- |
-| 1 | 0.669575 | 1.000x | 192 | None. |
-| 4 | 0.230427 | 2.906x | 192 | None. |
-| 8 | 0.181494 | 3.689x | 192 | None. |
-| 16 | 0.163723 | 4.090x | 192 | None. |
-| 20 | 0.196408 | 3.409x | 192 | Observed performance dip: 20.0% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
+| 1 | 0.743804 | 1.000x | 192 | None. |
+| 4 | 0.250181 | 2.973x | 192 | None. |
+| 8 | 0.164873 | 4.511x | 192 | None. |
+| 16 | 0.175475 | 4.239x | 192 | Observed performance dip: 6.4% slower than the best lower-worker case, likely from worker overhead or trace imbalance. |
+| 20 | 0.155556 | 4.782x | 192 | None. |
 
 ## 32 Magnets
 
-Best observed runtime: 1.281859s at 20 workers.
+Best observed runtime: 1.230462s at 20 workers.
 
 | Workers | Median Runtime (s) | Speedup vs 1 Worker | Lines | Notes |
 | --- | ---: | ---: | ---: | --- |
-| 1 | 8.005661 | 1.000x | 768 | None. |
-| 4 | 2.625715 | 3.049x | 768 | None. |
-| 8 | 1.634064 | 4.899x | 768 | None. |
-| 16 | 1.330536 | 6.017x | 768 | None. |
-| 20 | 1.281859 | 6.245x | 768 | None. |
+| 1 | 8.513734 | 1.000x | 768 | None. |
+| 4 | 2.652906 | 3.209x | 768 | None. |
+| 8 | 1.989770 | 4.279x | 768 | None. |
+| 16 | 1.276014 | 6.672x | 768 | None. |
+| 20 | 1.230462 | 6.919x | 768 | None. |

@@ -23,7 +23,12 @@ from ..solver.preview_lines import (
     FieldLinePreviewRingStyle,
     build_cached_field_line_preview,
 )
-from ..solver.trace_backend import ParallelFieldLineTraceBackend
+from ..solver.trace_backend import (
+    AdaptiveFieldLineTraceBackend,
+    CuPyFieldLineTraceProvider,
+    FieldLineTraceBackend,
+    ParallelFieldLineTraceBackend,
+)
 
 _DRAW_HANDLER = None
 _LINE_SHADER = None
@@ -98,6 +103,7 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
     geometry = build_result.geometry
     state.field_line_preview_trace_cache = build_result.trace_cache
     trace_backend_stats = None
+    trace_backend_name = type(trace_backend).__name__
     get_debug_stats = getattr(trace_backend, "get_debug_stats", None)
     if callable(get_debug_stats):
         stats = get_debug_stats()
@@ -111,6 +117,16 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
             "fallback_request_count": stats.fallback_request_count,
             "parallel_available": stats.parallel_available,
         }
+        trace_backend_name = getattr(stats, "backend_name", trace_backend_name)
+        for optional_key in (
+            "gpu_request_count",
+            "cpu_request_count",
+            "gpu_available",
+            "provider_name",
+        ):
+            optional_value = getattr(stats, optional_key, None)
+            if optional_value is not None:
+                trace_backend_stats[optional_key] = optional_value
     preview_build_stats = {
         "active_trace_count": build_result.build_stats.active_trace_count,
         "reused_trace_count": build_result.build_stats.reused_trace_count,
@@ -124,7 +140,7 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         "source_count": len(sources),
         "source_names": tuple(source.name for source in sources),
         "settings": settings,
-        "trace_backend": type(trace_backend).__name__,
+        "trace_backend": trace_backend_name,
         "trace_backend_stats": trace_backend_stats,
         "preview_build_stats": preview_build_stats,
         "coords": geometry.coords,
@@ -196,12 +212,23 @@ def build_field_line_preview_parameters(scene_settings) -> FieldLinePreviewParam
     )
 
 
-def build_field_line_trace_backend(scene_settings) -> ParallelFieldLineTraceBackend:
+def build_field_line_trace_backend(scene_settings) -> FieldLineTraceBackend:
     """Return the trace backend used by the current preview."""
     state = runtime_state()
     desired_worker_count = max(1, int(scene_settings.field_line_worker_count))
+    acceleration_mode = getattr(scene_settings, "field_line_acceleration_mode", "AUTO")
     backend = state.field_line_trace_backend
-    if isinstance(backend, ParallelFieldLineTraceBackend) and backend.max_workers == desired_worker_count:
+    if (
+        isinstance(backend, AdaptiveFieldLineTraceBackend)
+        and backend.max_workers == desired_worker_count
+        and backend.acceleration_mode == acceleration_mode
+    ):
+        return backend
+    if (
+        acceleration_mode == "CPU_ONLY"
+        and isinstance(backend, ParallelFieldLineTraceBackend)
+        and backend.max_workers == desired_worker_count
+    ):
         return backend
 
     if backend is not None:
@@ -209,7 +236,15 @@ def build_field_line_trace_backend(scene_settings) -> ParallelFieldLineTraceBack
         if callable(shutdown):
             shutdown()
 
-    backend = ParallelFieldLineTraceBackend(max_workers=desired_worker_count)
+    cpu_backend = ParallelFieldLineTraceBackend(max_workers=desired_worker_count)
+    if acceleration_mode == "CPU_ONLY":
+        backend = cpu_backend
+    else:
+        backend = AdaptiveFieldLineTraceBackend(
+            cpu_backend=cpu_backend,
+            gpu_provider=CuPyFieldLineTraceProvider(),
+            acceleration_mode=acceleration_mode,
+        )
     state.field_line_trace_backend = backend
     return backend
 

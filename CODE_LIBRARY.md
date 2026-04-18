@@ -48,6 +48,7 @@ retired.
   - `MagneticSandboxSceneProperties`: scene-level preview settings
     - includes field-line tracing controls plus seed/sink placement controls
     - now includes a `field_line_worker_count` control for complete trace jobs
+    - now includes a `field_line_acceleration_mode` control so uncached trace work can stay on CPU, choose automatically, or prefer the optional GPU backend
     - seed controls now include max-seed budget mode, north/south/both pole selection, offset, radius start/end, north/south seed angles, ring distribution mode, max seeds per ring, explicit ring count, and per-ring style data
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings
   - `ensure_field_line_ring_styles()`: lazily creates default north/south ring-style entries for the UI
@@ -114,6 +115,8 @@ retired.
   - `FieldLineTraceStats`: lightweight trace-backend debug counters
   - `DirectFieldLineTraceBackend`: in-process reference backend for complete trace jobs
   - `ParallelFieldLineTraceBackend`: worker-process backend for multicore complete-trace execution
+  - `AdaptiveFieldLineTraceBackend`: cache-aware dispatch backend that keeps complete trace requests on CPU or routes them to an optional GPU provider based on acceleration mode and conservative request heuristics
+  - `CuPyFieldLineTraceProvider`: first optional CUDA/CuPy provider that traces whole active frontiers with structure-of-arrays dipole source packing while preserving CPU fallback through the adaptive backend
   - `trace_field_lines()`: one-shot complete-trace helper
   - `build_sink_terminator()`: sink-intersection terminator builder shared by preview tracing
 - [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
@@ -152,7 +155,7 @@ retired.
   - `rebuild_field_line_preview()`: rebuilds the current preview snapshot and now preserves grouped GPU batches when both the cached geometry object and draw groups are unchanged
   - `build_field_line_settings()`: translates scene settings into solver settings
   - `build_field_line_preview_parameters()`: translates scene settings into seed/sink heuristics, including pole selection, seed-budget mode, and ring-style entries
-  - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings
+  - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings, including the adaptive CPU/GPU path when enabled
   - `request_field_line_redraw()`: tags all 3D viewports for redraw
 
 ## Tests And Benchmarks

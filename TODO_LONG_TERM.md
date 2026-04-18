@@ -24,10 +24,11 @@
 - add automatic dipole LOD based on viewport occupancy
 - add adaptive sampling or sparse grids
 - add native acceleration after profiling demonstrates need
-- investigate GPU compute backends only after the solver boundary is stable
+- expand beyond the first CUDA/CuPy provider once the adaptive trace-backend seam is stable
 - add cache-aware GPU dispatch for direct field-line tracing so backend choice can depend on incremental uncached work, survivor behavior, and magnet count rather than total visible trace count
 - support multiple GPU field-evaluation kernel shapes instead of assuming one-thread-per-trace is universally best
 - add cooperative-per-trace or tiled trace-by-magnet kernels for high-magnet-count scenes if the simple trace-parallel kernel stops scaling well
+- add non-CUDA GPU providers behind the same adaptive trace backend so NVIDIA hardware is not the only acceleration path
 - add batched GPU field and gradient evaluation paths that can later support force and torque queries without forcing tracing work onto dense field grids
 - add batch force/torque queries for magnetic rigid bodies
 - add shared source/body models so moving magnets can be both emitters and receivers

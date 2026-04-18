@@ -12,24 +12,27 @@ The current implementation provides:
 - a direct Python reference backend
 - a parallel worker backend that traces complete seed batches in worker
   processes so it can use multiple CPU cores in CPython
+- an optional adaptive backend that can route large uncached trace requests to
+  a GPU provider while keeping CPU fallback and future provider portability
 """
 
 from __future__ import annotations
 
 import math
+import warnings
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from typing import Protocol
 
 from .backend import FieldEvaluationOptions
-from .dipole import aggregate_dipole_field_at_point
+from .dipole import MU0_OVER_4PI, aggregate_dipole_field_at_point
 from .field_lines import (
     FieldLineTraceStopReason,
     TraceSegmentTerminator,
     trace_field_line_detailed,
 )
 from .math import Vec3, add, dot, scale, subtract
-from .models import FieldLineSettings, MagnetSource
+from .models import FieldLineSettings, IntegratorMode, MagnetSource
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,11 @@ class FieldLineTraceStats:
     parallel_request_count: int = 0
     fallback_request_count: int = 0
     parallel_available: bool = True
+    gpu_request_count: int = 0
+    cpu_request_count: int = 0
+    gpu_available: bool = False
+    provider_name: str | None = None
+    backend_name: str = "FieldLineTraceBackend"
 
 
 class FieldLineTraceBackend(Protocol):
@@ -118,11 +126,50 @@ class FieldLineTraceBackend(Protocol):
         """Return one completed polyline for each input seed."""
 
 
+class FieldLineTraceProvider(Protocol):
+    """Protocol for optional accelerator providers used behind a trace backend."""
+
+    provider_name: str
+
+    def is_available(self) -> bool:
+        """Return whether this provider can execute requests on the current host."""
+
+    def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        """Execute one complete-trace request through the provider."""
+
+
+@dataclass(frozen=True)
+class _PackedDipoleSources:
+    """GPU-friendly structure-of-arrays source packing for dipole tracing."""
+
+    position_x: object
+    position_y: object
+    position_z: object
+    moment_x: object
+    moment_y: object
+    moment_z: object
+
+
+@dataclass(frozen=True)
+class _PackedSinkSet:
+    """Flat sink arrays used by the CuPy trace provider."""
+
+    center_x: object
+    center_y: object
+    center_z: object
+    radius: object
+
+
+_TRACE_STOP_REASON_MAX_STEPS = 0
+_TRACE_STOP_REASON_WEAK_FIELD = 1
+_TRACE_STOP_REASON_SINK = 2
+
+
 class DirectFieldLineTraceBackend:
     """Reference backend that traces complete lines in-process."""
 
     def __init__(self) -> None:
-        self._stats = FieldLineTraceStats()
+        self._stats = FieldLineTraceStats(backend_name=type(self).__name__)
 
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         self._record_request(seed_count=len(request.traces), chunk_count=1, parallel=False)
@@ -137,7 +184,7 @@ class DirectFieldLineTraceBackend:
         )
 
     def reset_debug_stats(self) -> None:
-        self._stats = FieldLineTraceStats()
+        self._stats = FieldLineTraceStats(backend_name=type(self).__name__)
 
     def get_debug_stats(self) -> FieldLineTraceStats:
         return self._stats
@@ -152,6 +199,8 @@ class DirectFieldLineTraceBackend:
             parallel_request_count=self._stats.parallel_request_count + (1 if parallel else 0),
             fallback_request_count=self._stats.fallback_request_count,
             parallel_available=True,
+            cpu_request_count=self._stats.cpu_request_count + 1,
+            backend_name=type(self).__name__,
         )
 
 
@@ -172,7 +221,7 @@ class ParallelFieldLineTraceBackend:
         self.chunk_size = chunk_size
         self._executor: ProcessPoolExecutor | None = None
         self._parallel_unavailable = False
-        self._stats = FieldLineTraceStats(worker_count=self.max_workers)
+        self._stats = FieldLineTraceStats(worker_count=self.max_workers, backend_name=type(self).__name__)
 
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         seed_count = len(request.traces)
@@ -255,6 +304,7 @@ class ParallelFieldLineTraceBackend:
         self._stats = FieldLineTraceStats(
             worker_count=self.max_workers,
             parallel_available=not self._parallel_unavailable,
+            backend_name=type(self).__name__,
         )
 
     def get_debug_stats(self) -> FieldLineTraceStats:
@@ -275,6 +325,8 @@ class ParallelFieldLineTraceBackend:
             parallel_request_count=self._stats.parallel_request_count + (1 if parallel else 0),
             fallback_request_count=self._stats.fallback_request_count,
             parallel_available=not self._parallel_unavailable,
+            cpu_request_count=self._stats.cpu_request_count + 1,
+            backend_name=type(self).__name__,
         )
 
     def _record_fallback(self) -> None:
@@ -287,7 +339,456 @@ class ParallelFieldLineTraceBackend:
             parallel_request_count=self._stats.parallel_request_count,
             fallback_request_count=self._stats.fallback_request_count + 1,
             parallel_available=not self._parallel_unavailable,
+            cpu_request_count=self._stats.cpu_request_count,
+            backend_name=type(self).__name__,
         )
+
+
+class AdaptiveFieldLineTraceBackend:
+    """Route complete-trace jobs between CPU and an optional GPU provider.
+
+    This backend is intentionally conservative. The current GPU provider is a
+    trace-parallel direct dipole sampler that works best when there are many
+    uncached traces to advance and the magnet count is still modest. Requests
+    outside that regime stay on the CPU backend.
+    """
+
+    def __init__(
+        self,
+        cpu_backend: FieldLineTraceBackend,
+        gpu_provider: FieldLineTraceProvider | None = None,
+        acceleration_mode: str = "AUTO",
+        min_gpu_traces: int = 128,
+        min_gpu_step_samples: int = 8_192,
+        max_gpu_magnet_count: int = 256,
+        max_gpu_point_buffer_bytes: int = 768 * 1024 * 1024,
+    ) -> None:
+        self.cpu_backend = cpu_backend
+        self.gpu_provider = gpu_provider
+        self.acceleration_mode = acceleration_mode
+        self.min_gpu_traces = max(1, int(min_gpu_traces))
+        self.min_gpu_step_samples = max(1, int(min_gpu_step_samples))
+        self.max_gpu_magnet_count = max(1, int(max_gpu_magnet_count))
+        self.max_gpu_point_buffer_bytes = max(1, int(max_gpu_point_buffer_bytes))
+        self._gpu_failed = False
+        self._request_count = 0
+        self._seed_count = 0
+        self._completed_trace_count = 0
+        self._gpu_request_count = 0
+        self._cpu_request_count = 0
+        self._fallback_request_count = 0
+
+    @property
+    def max_workers(self) -> int:
+        return int(getattr(self.cpu_backend, "max_workers", 1))
+
+    def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        seed_count = len(request.traces)
+        self._request_count += 1
+        self._seed_count += seed_count
+
+        if seed_count == 0:
+            self._completed_trace_count += 0
+            return FieldLineTraceResult(traces=())
+
+        if self._should_use_gpu(request):
+            assert self.gpu_provider is not None
+            try:
+                result = self.gpu_provider.trace_field_lines(request)
+                self._gpu_request_count += 1
+                self._completed_trace_count += len(result.traces)
+                return result
+            except Exception:
+                self._gpu_failed = True
+                self._fallback_request_count += 1
+
+        self._cpu_request_count += 1
+        result = self.cpu_backend.trace_field_lines(request)
+        self._completed_trace_count += len(result.traces)
+        return result
+
+    def shutdown(self) -> None:
+        shutdown = getattr(self.cpu_backend, "shutdown", None)
+        if callable(shutdown):
+            shutdown()
+
+    def reset_debug_stats(self) -> None:
+        self._request_count = 0
+        self._seed_count = 0
+        self._completed_trace_count = 0
+        self._gpu_request_count = 0
+        self._cpu_request_count = 0
+        self._fallback_request_count = 0
+        reset_cpu_stats = getattr(self.cpu_backend, "reset_debug_stats", None)
+        if callable(reset_cpu_stats):
+            reset_cpu_stats()
+
+    def get_debug_stats(self) -> FieldLineTraceStats:
+        cpu_stats = None
+        get_cpu_stats = getattr(self.cpu_backend, "get_debug_stats", None)
+        if callable(get_cpu_stats):
+            cpu_stats = get_cpu_stats()
+
+        provider_name = getattr(self.gpu_provider, "provider_name", None)
+        gpu_available = False
+        if self.gpu_provider is not None and not self._gpu_failed:
+            is_available = getattr(self.gpu_provider, "is_available", None)
+            if callable(is_available):
+                try:
+                    gpu_available = bool(is_available())
+                except Exception:
+                    gpu_available = False
+
+        return FieldLineTraceStats(
+            request_count=self._request_count,
+            seed_count=self._seed_count,
+            completed_trace_count=self._completed_trace_count,
+            worker_count=int(getattr(self.cpu_backend, "max_workers", 1)),
+            chunk_count=0 if cpu_stats is None else cpu_stats.chunk_count,
+            parallel_request_count=0 if cpu_stats is None else cpu_stats.parallel_request_count,
+            fallback_request_count=self._fallback_request_count + (0 if cpu_stats is None else cpu_stats.fallback_request_count),
+            parallel_available=True if cpu_stats is None else cpu_stats.parallel_available,
+            gpu_request_count=self._gpu_request_count,
+            cpu_request_count=self._cpu_request_count,
+            gpu_available=gpu_available,
+            provider_name=provider_name,
+            backend_name=type(self).__name__,
+        )
+
+    def _should_use_gpu(self, request: FieldLineTraceRequest) -> bool:
+        if self.acceleration_mode == "CPU_ONLY":
+            return False
+        if self.gpu_provider is None or self._gpu_failed:
+            return False
+        if not self.gpu_provider.is_available():
+            return False
+        if not self._request_fits_gpu_memory_budget(request):
+            return False
+        if self.acceleration_mode == "GPU_PREFERRED":
+            return True
+
+        seed_count = len(request.traces)
+        magnet_count = len(request.sources)
+        integrator_multiplier = 2 if request.settings.integrator == IntegratorMode.RK2 else 1
+        estimated_step_samples = seed_count * max(1, request.settings.max_steps) * integrator_multiplier
+        if seed_count < self.min_gpu_traces:
+            return False
+        if estimated_step_samples < self.min_gpu_step_samples:
+            return False
+        if magnet_count > self.max_gpu_magnet_count:
+            return False
+        return True
+
+    def _request_fits_gpu_memory_budget(self, request: FieldLineTraceRequest) -> bool:
+        trace_count = len(request.traces)
+        point_buffer_bytes = trace_count * max(1, request.settings.max_steps + 1) * 3 * 8
+        return point_buffer_bytes <= self.max_gpu_point_buffer_bytes
+
+
+class CuPyFieldLineTraceProvider:
+    """CUDA-backed direct dipole trace provider using CuPy.
+
+    This first provider keeps Python in charge of request orchestration and
+    result marshaling, but it evaluates whole active trace frontiers on the GPU
+    step-by-step. That makes it a good fit for large uncached trace batches
+    without hard-coding CUDA into the higher-level trace backend design.
+    """
+
+    provider_name = "CuPyCUDA"
+
+    def __init__(self, dtype_name: str = "float64") -> None:
+        self.dtype_name = dtype_name
+        self._cupy = None
+        self._availability_checked = False
+        self._available = False
+
+    def is_available(self) -> bool:
+        if self._availability_checked:
+            return self._available
+
+        try:
+            cupy = self._import_cupy()
+            self._available = int(cupy.cuda.runtime.getDeviceCount()) > 0
+        except Exception:
+            self._available = False
+        self._availability_checked = True
+        return self._available
+
+    def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        cupy = self._import_cupy()
+        dtype = getattr(cupy, self.dtype_name)
+        packed_sources = self._pack_sources(cupy, request.sources, dtype=dtype)
+        records_by_index: list[FieldLineTraceRecord | None] = [None] * len(request.traces)
+
+        grouped_indices: dict[tuple[int, ...], list[int]] = {}
+        for trace_index, trace in enumerate(request.traces):
+            sink_key = tuple(range(len(request.sinks))) if trace.sink_indices is None else tuple(trace.sink_indices)
+            grouped_indices.setdefault(sink_key, []).append(trace_index)
+
+        for sink_key, trace_indices in grouped_indices.items():
+            active_sinks = tuple(request.sinks[index] for index in sink_key)
+            packed_sinks = self._pack_sinks(cupy, active_sinks, dtype=dtype)
+            traces = tuple(request.traces[index] for index in trace_indices)
+            group_records = self._trace_trace_group(
+                cupy=cupy,
+                traces=traces,
+                packed_sources=packed_sources,
+                packed_sinks=packed_sinks,
+                settings=request.settings,
+                soften_radius=request.options.soften_radius,
+                dtype=dtype,
+            )
+            for trace_index, record in zip(trace_indices, group_records, strict=True):
+                records_by_index[trace_index] = record
+
+        if any(record is None for record in records_by_index):
+            raise RuntimeError("CuPy trace provider failed to populate every trace result")
+        return FieldLineTraceResult(traces=tuple(records_by_index))  # type: ignore[arg-type]
+
+    def _import_cupy(self):
+        if self._cupy is not None:
+            return self._cupy
+
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="CUDA path could not be detected.*")
+            import cupy
+
+        self._cupy = cupy
+        return cupy
+
+    def _pack_sources(self, cupy, sources: tuple[MagnetSource, ...], dtype) -> _PackedDipoleSources:
+        moments = tuple(source.estimated_dipole_moment() for source in sources)
+        return _PackedDipoleSources(
+            position_x=cupy.asarray([source.position[0] for source in sources], dtype=dtype),
+            position_y=cupy.asarray([source.position[1] for source in sources], dtype=dtype),
+            position_z=cupy.asarray([source.position[2] for source in sources], dtype=dtype),
+            moment_x=cupy.asarray([moment[0] for moment in moments], dtype=dtype),
+            moment_y=cupy.asarray([moment[1] for moment in moments], dtype=dtype),
+            moment_z=cupy.asarray([moment[2] for moment in moments], dtype=dtype),
+        )
+
+    def _pack_sinks(self, cupy, sinks: tuple[FieldLineSink, ...], dtype) -> _PackedSinkSet | None:
+        if not sinks:
+            return None
+
+        return _PackedSinkSet(
+            center_x=cupy.asarray([sink.center[0] for sink in sinks], dtype=dtype),
+            center_y=cupy.asarray([sink.center[1] for sink in sinks], dtype=dtype),
+            center_z=cupy.asarray([sink.center[2] for sink in sinks], dtype=dtype),
+            radius=cupy.asarray([sink.radius for sink in sinks], dtype=dtype),
+        )
+
+    def _trace_trace_group(
+        self,
+        cupy,
+        traces: tuple[FieldLineTraceSeed, ...],
+        packed_sources: _PackedDipoleSources,
+        packed_sinks: _PackedSinkSet | None,
+        settings: FieldLineSettings,
+        soften_radius: float,
+        dtype,
+    ) -> tuple[FieldLineTraceRecord, ...]:
+        trace_count = len(traces)
+        if trace_count == 0:
+            return ()
+
+        max_steps = max(0, settings.max_steps)
+        positions = cupy.zeros((trace_count, max_steps + 1, 3), dtype=dtype)
+        current_points = cupy.asarray([trace.seed for trace in traces], dtype=dtype)
+        positions[:, 0, :] = current_points
+        directions = cupy.asarray([1.0 if trace.direction >= 0 else -1.0 for trace in traces], dtype=dtype)
+        alive = cupy.ones(trace_count, dtype=cupy.bool_)
+        step_counts = cupy.zeros(trace_count, dtype=cupy.int32)
+        stop_reasons = cupy.full(trace_count, _TRACE_STOP_REASON_MAX_STEPS, dtype=cupy.int8)
+        sink_hit_points = cupy.zeros((trace_count, 3), dtype=dtype)
+        sink_hit_mask = cupy.zeros(trace_count, dtype=cupy.bool_)
+        min_strength = float(settings.min_field_strength)
+
+        for step_index in range(max_steps):
+            active_indices = cupy.where(alive)[0]
+            if int(active_indices.size) == 0:
+                break
+
+            active_points = current_points[active_indices]
+            field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
+            field_strength = self._vector_length(cupy, field)
+            weak_mask = field_strength < min_strength if min_strength > 0.0 else cupy.zeros_like(field_strength, dtype=cupy.bool_)
+            if int(cupy.count_nonzero(weak_mask).item()) > 0:
+                weak_indices = active_indices[weak_mask]
+                alive[weak_indices] = False
+                stop_reasons[weak_indices] = _TRACE_STOP_REASON_WEAK_FIELD
+
+            continuing_indices = active_indices[~weak_mask]
+            if int(continuing_indices.size) == 0:
+                continue
+
+            continuing_points = current_points[continuing_indices]
+            continuing_field = field[~weak_mask]
+            direction_vectors = self._normalize_vectors(cupy, continuing_field, dtype=dtype)
+            if settings.integrator == IntegratorMode.RK2:
+                midpoint = continuing_points + direction_vectors * (
+                    0.5 * settings.step_size * directions[continuing_indices][:, None]
+                )
+                midpoint_field = self._sample_field(cupy, midpoint, packed_sources, soften_radius, dtype=dtype)
+                midpoint_strength = self._vector_length(cupy, midpoint_field)
+                weak_midpoint_mask = (
+                    midpoint_strength < min_strength if min_strength > 0.0 else cupy.zeros_like(midpoint_strength, dtype=cupy.bool_)
+                )
+                if int(cupy.count_nonzero(weak_midpoint_mask).item()) > 0:
+                    weak_midpoint_indices = continuing_indices[weak_midpoint_mask]
+                    alive[weak_midpoint_indices] = False
+                    stop_reasons[weak_midpoint_indices] = _TRACE_STOP_REASON_WEAK_FIELD
+                continuing_indices = continuing_indices[~weak_midpoint_mask]
+                if int(continuing_indices.size) == 0:
+                    continue
+                continuing_points = current_points[continuing_indices]
+                direction_vectors = self._normalize_vectors(cupy, midpoint_field[~weak_midpoint_mask], dtype=dtype)
+
+            next_points = continuing_points + direction_vectors * (
+                settings.step_size * directions[continuing_indices][:, None]
+            )
+            positions[continuing_indices, step_index + 1, :] = next_points
+            step_counts[continuing_indices] = step_index + 1
+            current_points[continuing_indices] = next_points
+
+            hit_mask, hit_points = self._segment_sink_hits(
+                cupy,
+                start_points=continuing_points,
+                end_points=next_points,
+                packed_sinks=packed_sinks,
+                dtype=dtype,
+            )
+            if int(cupy.count_nonzero(hit_mask).item()) > 0:
+                hit_indices = continuing_indices[hit_mask]
+                alive[hit_indices] = False
+                stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
+                sink_hit_mask[hit_indices] = True
+                sink_hit_points[hit_indices] = hit_points[hit_mask]
+
+        positions_host = positions.get()
+        step_counts_host = step_counts.get().tolist()
+        stop_reason_codes = stop_reasons.get().tolist()
+        sink_hit_mask_host = sink_hit_mask.get().tolist()
+        sink_hit_points_host = sink_hit_points.get().tolist()
+        return tuple(
+            self._record_from_host_arrays(
+                positions_host=positions_host,
+                trace_index=trace_index,
+                step_count=step_count,
+                stop_reason_code=stop_reason_code,
+                sink_hit=sink_hit,
+                sink_hit_point=sink_hit_point,
+            )
+            for trace_index, (step_count, stop_reason_code, sink_hit, sink_hit_point) in enumerate(
+                zip(step_counts_host, stop_reason_codes, sink_hit_mask_host, sink_hit_points_host, strict=True)
+            )
+        )
+
+    def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
+        if int(points.shape[0]) == 0 or int(packed_sources.position_x.size) == 0:
+            return cupy.zeros((int(points.shape[0]), 3), dtype=dtype)
+
+        dx = points[:, 0:1] - packed_sources.position_x[None, :]
+        dy = points[:, 1:2] - packed_sources.position_y[None, :]
+        dz = points[:, 2:3] - packed_sources.position_z[None, :]
+        soften_squared = float(soften_radius * soften_radius)
+        radius_squared = cupy.maximum(dx * dx + dy * dy + dz * dz, soften_squared)
+        radius = cupy.sqrt(radius_squared)
+        inv_radius = 1.0 / radius
+        radius_hat_x = dx * inv_radius
+        radius_hat_y = dy * inv_radius
+        radius_hat_z = dz * inv_radius
+        projection = (
+            radius_hat_x * packed_sources.moment_x[None, :]
+            + radius_hat_y * packed_sources.moment_y[None, :]
+            + radius_hat_z * packed_sources.moment_z[None, :]
+        )
+        leading_scale = 3.0 * projection
+        field_scale = MU0_OVER_4PI / (radius_squared * radius)
+        field_x = cupy.sum((radius_hat_x * leading_scale - packed_sources.moment_x[None, :]) * field_scale, axis=1)
+        field_y = cupy.sum((radius_hat_y * leading_scale - packed_sources.moment_y[None, :]) * field_scale, axis=1)
+        field_z = cupy.sum((radius_hat_z * leading_scale - packed_sources.moment_z[None, :]) * field_scale, axis=1)
+        return cupy.stack((field_x, field_y, field_z), axis=1)
+
+    def _normalize_vectors(self, cupy, vectors, dtype):
+        magnitude = self._vector_length(cupy, vectors)
+        inverse_magnitude = cupy.where(magnitude > 1.0e-17, 1.0 / magnitude, 0.0)
+        return vectors * inverse_magnitude[:, None]
+
+    def _vector_length(self, cupy, vectors):
+        return cupy.sqrt(cupy.sum(vectors * vectors, axis=1))
+
+    def _segment_sink_hits(self, cupy, start_points, end_points, packed_sinks: _PackedSinkSet | None, dtype):
+        trace_count = int(start_points.shape[0])
+        if packed_sinks is None or int(packed_sinks.radius.size) == 0 or trace_count == 0:
+            return cupy.zeros(trace_count, dtype=cupy.bool_), cupy.zeros((trace_count, 3), dtype=dtype)
+
+        segment = end_points - start_points
+        seg_x = segment[:, 0]
+        seg_y = segment[:, 1]
+        seg_z = segment[:, 2]
+        a = seg_x * seg_x + seg_y * seg_y + seg_z * seg_z
+        valid_segment = a > 1.0e-12
+        offset_x = start_points[:, 0:1] - packed_sinks.center_x[None, :]
+        offset_y = start_points[:, 1:2] - packed_sinks.center_y[None, :]
+        offset_z = start_points[:, 2:3] - packed_sinks.center_z[None, :]
+        b = 2.0 * (
+            offset_x * seg_x[:, None]
+            + offset_y * seg_y[:, None]
+            + offset_z * seg_z[:, None]
+        )
+        c = (
+            offset_x * offset_x
+            + offset_y * offset_y
+            + offset_z * offset_z
+            - (packed_sinks.radius[None, :] * packed_sinks.radius[None, :])
+        )
+        discriminant = b * b - 4.0 * a[:, None] * c
+        valid_discriminant = valid_segment[:, None] & (discriminant >= 0.0)
+        sqrt_discriminant = cupy.sqrt(cupy.maximum(discriminant, 0.0))
+        denominator = 2.0 * a[:, None]
+        t_a = cupy.where(valid_discriminant, (-b - sqrt_discriminant) / denominator, cupy.inf)
+        t_b = cupy.where(valid_discriminant, (-b + sqrt_discriminant) / denominator, cupy.inf)
+        t_a = cupy.where((t_a >= 0.0) & (t_a <= 1.0), t_a, cupy.inf)
+        t_b = cupy.where((t_b >= 0.0) & (t_b <= 1.0), t_b, cupy.inf)
+        hit_t = cupy.minimum(t_a, t_b).min(axis=1)
+        hit_mask = hit_t < cupy.inf
+        hit_points = start_points + segment * hit_t[:, None]
+        return hit_mask, hit_points
+
+    def _record_from_host_arrays(
+        self,
+        positions_host,
+        trace_index: int,
+        step_count: int,
+        stop_reason_code: int,
+        sink_hit: bool,
+        sink_hit_point: list[float],
+    ) -> FieldLineTraceRecord:
+        raw_points = tuple(
+            tuple(float(component) for component in point)
+            for point in positions_host[trace_index, : step_count + 1]
+        )
+        stop_reason = _stop_reason_from_code(stop_reason_code)
+        if sink_hit and stop_reason == FieldLineTraceStopReason.SINK:
+            visible_points = raw_points[:step_count] + (
+                tuple(float(component) for component in sink_hit_point),
+            )
+        else:
+            visible_points = raw_points
+        return FieldLineTraceRecord(
+            raw_points=raw_points,
+            visible_points=visible_points,
+            stop_reason=stop_reason,
+        )
+
+
+def _stop_reason_from_code(stop_reason_code: int) -> FieldLineTraceStopReason:
+    if stop_reason_code == _TRACE_STOP_REASON_WEAK_FIELD:
+        return FieldLineTraceStopReason.WEAK_FIELD
+    if stop_reason_code == _TRACE_STOP_REASON_SINK:
+        return FieldLineTraceStopReason.SINK
+    return FieldLineTraceStopReason.MAX_STEPS
 
 
 def trace_field_lines(

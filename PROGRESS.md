@@ -2,7 +2,7 @@
 
 ## Current State
 
-Status: rotation-aware seed placement and selective retrace reuse integrated and benchmarked
+Status: adaptive CPU/GPU trace dispatch integrated, smoke-tested, and ready for threshold tuning
 
 The repository now contains:
 
@@ -17,6 +17,8 @@ The repository now contains:
 - a bulk cold-build trace-order path that avoids per-seed logical-id generation overhead
 - bidirectional pole seeding with reverse south-pole traces and opposite-pole sinks
 - a configurable worker-count control for multicore field-line tracing
+- an adaptive complete-trace backend that can keep small or high-magnet uncached jobs on the CPU while routing larger trace-heavy uncached jobs to an optional GPU provider
+- a first optional CUDA/CuPy trace provider behind that adaptive backend
 - a GPU polyline viewport drawing path for field lines
 - unit-test and Blender-smoke-test scaffolding
 - benchmark scene descriptions plus multicore and incremental-cache benchmark reports
@@ -40,6 +42,7 @@ The repository now contains:
 - The next GPU acceleration step should target direct trace work, not a dense world-space successor grid or other full-field representation
 - GPU dispatch decisions should be driven by uncached incremental trace work plus magnet count, not by total visible trace count alone
 - The first GPU trace backend should start with direct dipole sampling over incremental uncached work, then grow additional field-evaluation kernel shapes if higher magnet counts justify them
+- The first GPU implementation should stay optional and provider-backed so CUDA can be the first accelerator without hard-coding the architecture to NVIDIA-only paths
 - The preview can now trace from north poles, south poles, or both, with north seeds following the field toward south sinks and south seeds tracing in reverse toward north sinks when enabled
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
 - Seed ring behavior now supports configurable start/end radii and max seeds per ring
@@ -74,10 +77,11 @@ The repository now contains:
 - Seed rings need their own source-local orientation signature so rotations that move seeds can invalidate geometry without falsely invalidating the underlying field cache
 - The biggest post-cache regression turned out to be a redundant full-scene sink reclip on cold builds, not the worker trace backend itself
 - The refreshed incremental preview cache benchmark still shows the cache layer doing the intended work after the rotation-aware seed update: identical rebuilds take about 3.1 ms, max-step reductions about 4.9 ms, a one-seed increase in the 192-seed case about 6.1 ms, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
-- The most recent outside-sandbox multicore trace rerun still shows strong scaling after the rotation-aware seed update: 20 workers are best at 4 magnets at about 2.47x vs 1 worker, 16 workers are best at 8 magnets at about 4.09x, and 20 workers are best at 32 magnets at about 6.25x
+- The most recent outside-sandbox multicore trace rerun still shows strong scaling after the adaptive-backend update: 8 workers are best at 4 magnets at about 3.16x vs 1 worker, 20 workers are best at 8 magnets at about 4.78x, and 20 workers are best at 32 magnets at about 6.92x
 - For GPU planning, the real hot path is the uncached incremental trace work requested on a rebuild, not the full visible trace set already covered by the raw-trace cache
 - The actual extra steps a trace will need cannot be known before tracing, so dispatch planning should use max-possible extension bounds plus ring/layout heuristics rather than pretending those true lengths are available up front
 - A single GPU mapping is unlikely to fit every scene shape: high-trace / modest-magnet jobs suit trace-parallel kernels, while lower-trace / high-magnet jobs may need cooperative-per-trace or tiled trace-by-magnet kernels instead
+- The first adaptive GPU backend can stay compatible with that future by treating CuPy/CUDA as one provider behind the trace backend rather than as the backend interface itself
 
 ## Risks Identified
 
@@ -119,8 +123,8 @@ The repository now contains:
 
 Cache-aware GPU trace acceleration:
 
-- define the first GPU trace backend around direct dipole sampling for incremental uncached work only
-- define the GPU dispatch inputs around cache-aware upper bounds such as new-trace count, extensible-trace count, max-possible extension steps, magnet count, and seed-ring heuristics
-- prototype the first trace-parallel GPU kernel for the high-trace / modest-magnet regime
+- benchmark and tune the first adaptive CPU/GPU dispatch thresholds against cache-aware incremental workloads instead of total visible trace counts
+- measure when the current trace-parallel CuPy provider loses to the CPU as magnet counts rise
+- add more targeted GPU smoke and regression coverage for unrestricted environments where CuPy can actually JIT kernels
 - leave room for later cooperative-per-trace and tiled trace-by-magnet kernels instead of assuming one-thread-per-trace is always the right mapping
-- benchmark the GPU crossover against the current cache-aware CPU single-core and multicore paths
+- start designing the second provider path so future non-CUDA GPUs can plug into the same adaptive trace-backend seam
