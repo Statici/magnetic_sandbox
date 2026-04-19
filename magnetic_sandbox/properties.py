@@ -82,6 +82,7 @@ GPU_STRATEGY_MODE_ITEMS = (
     ("TRACE_PARALLEL", "GPU Trace-Parallel", "Force the direct trace-parallel GPU strategy"),
     ("TILED", "GPU Tiled", "Force the tiled GPU field-summation strategy"),
     ("EPOCH", "GPU Epoch", "Force the epoch-based GPU tracer with survivor compaction between short batches of steps"),
+    ("HYBRID", "GPU Hybrid", "Use a GPU prefix pass and continue only the surviving traces on the CPU"),
 )
 
 

@@ -118,6 +118,7 @@ retired.
   - `DirectFieldLineTraceBackend`: in-process reference backend for complete trace jobs
   - `ParallelFieldLineTraceBackend`: worker-process backend for multicore complete-trace execution
   - `AdaptiveFieldLineTraceBackend`: cache-aware dispatch backend that keeps complete trace requests on CPU or routes them to an optional GPU provider based on acceleration mode and conservative request heuristics
+  - `HybridPrefixFieldLineTraceBackend`: hybrid backend that runs a short GPU prefix, then continues only surviving traces on the CPU and stitches the results together
   - `TraceParallelCuPyFieldLineTraceProvider`: CuPy strategy that sums every magnet against every active trace directly
   - `TiledCuPyFieldLineTraceProvider`: CuPy strategy that accumulates magnet contributions in source tiles for higher-magnet-count requests
   - `EpochCompactionCuPyFieldLineTraceProvider`: CuPy strategy that traces in short epochs and compacts surviving traces between epochs while still choosing direct or tiled summation internally

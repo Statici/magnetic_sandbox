@@ -94,7 +94,7 @@ The smallest current non-tracing sampled-field seam for upcoming acceleration wo
   - central register/unregister orchestration
 - [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
   - scene-level and object-level Blender properties
-  - includes optional acceleration-mode and GPU-strategy selection for field-line tracing
+  - includes optional acceleration-mode and GPU-strategy selection for field-line tracing, including the hybrid GPU-prefix/CPU-tail path
 - [magnetic_sandbox/operators.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/operators.py)
   - user actions like tagging magnets and refreshing the field
 - [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
@@ -113,7 +113,7 @@ The smallest current non-tracing sampled-field seam for upcoming acceleration wo
   - accelerated field-line tracing should use a separate backend API that accepts complete trace jobs and returns completed traces
 - [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
   - backend-neutral complete-trace API for field-line jobs
-  - includes the direct Python reference tracer, the worker-process parallel CPU backend, the adaptive CPU/GPU dispatch backend, and the current optional CuPy/CUDA providers for trace-parallel, tiled, and epoch-compacted GPU tracing
+  - includes the direct Python reference tracer, the worker-process parallel CPU backend, the adaptive CPU/GPU dispatch backend, the hybrid GPU-prefix/CPU-tail backend, and the current optional CuPy/CUDA providers for trace-parallel, tiled, and epoch-compacted GPU tracing
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - viewport drawing for the current field-line preview
   - chooses the current trace backend and worker count from scene settings
@@ -189,7 +189,7 @@ As of the current prototype:
 - the preview builder now submits one complete trace request to a dedicated trace backend, with per-trace direction and sink selection
 - field-line tracing can use multiple worker processes, with the worker count exposed in the Blender UI as `Worker Threads`
 - the preview now has an `Acceleration` mode that can stay on CPU, choose automatically, or prefer the optional GPU provider for uncached trace work
-- the current CUDA path can auto-select between trace-parallel, tiled, and epoch-compacted GPU providers without changing the higher-level trace backend seam, and the UI can now force the direct or epoch strategy for debugging
+- the current CUDA path can auto-select between trace-parallel, tiled, and epoch-compacted GPU providers without changing the higher-level trace backend seam, and the UI can now also force a hybrid GPU-prefix/CPU-tail backend for debugging
 - north-side seeds trace toward south-side sinks, and south-side seeds trace in reverse toward north-side sinks when those poles are enabled
 - north and south seed rings each have their own angle control, with south-side seeds automatically staggered off-angle from the north-side rings
 - the `Max Seeds` control can now be interpreted either as one scene-wide budget or as a per-magnet budget
@@ -212,8 +212,8 @@ This means the current preview is useful for proving interaction, update flow, a
 - seed placement is still a heuristic ring-based distribution
 - sink placement is heuristic and will still need tuning
 - performance scales poorly with high object counts because every sample sums every source
-- the current optional GPU path still traces direct dipole fields, but it now has trace-parallel, tiled, and epoch-compacted variants; the latest outside-sandbox uncached benchmark report shows the new epoch path beating the 20-worker CPU baseline at 32 magnets with 20 seeds per magnet and above, reaching about 1.72x at 32 magnets and 32 seeds per magnet
-- the latest outside-sandbox multicore trace benchmark rerun still shows strong host-side scaling after the epoch-backend update: 20 workers are currently best at 1 magnet at about 1.15x vs 1 worker, 16 workers are best at 4 magnets at about 2.62x, 20 workers are best at 8 magnets at about 5.79x, and 20 workers are best at 32 magnets at about 7.07x
+- the current optional GPU path still traces direct dipole fields, but it now has trace-parallel, tiled, epoch-compacted, and hybrid GPU-prefix/CPU-tail variants; the latest outside-sandbox uncached benchmark report still favors pure `GPU Epoch` in the heaviest measured cases, while the first hybrid backend improves markedly over the pure GPU paths in lighter scenes but does not yet beat the CPU baseline there
+- the latest outside-sandbox multicore trace benchmark rerun still shows strong host-side scaling after the hybrid-backend update: 8 workers are currently best at 1 magnet at about 1.74x vs 1 worker, 16 workers are best at 4 magnets at about 2.90x and 8 magnets at about 4.93x, and 16 workers are effectively tied with 20 workers at 32 magnets at about 7.01x
 - the field-line debug box now also reports the GPU dispatch reason, which makes it much easier to tell apart cache reuse, AUTO staying on CPU, and genuine GPU fallback after an error
 - the uncached GPU comparison report now lives in [magsim_gpu_trace_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_gpu_trace_perf_tests.md)
 - the latest incremental preview cache benchmark still reflects isolated rebuild cost rather than warmup cost: identical rebuilds are about 3.1 ms, max-step reductions are about 4.9 ms, a one-seed increase in the 192-seed benchmark is about 6.1 ms and traces only that one new seed, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
@@ -229,7 +229,7 @@ Based on current testing, the most likely next improvements are:
 - use the new batched field-evaluation seam for regular non-tracing sampled-field workloads
 - tune the unified all-traces request path so it recovers more of the old small-scene performance while preserving the restored large-scene multicore scaling seen in the unsandboxed rerun
 - compare the uncached GPU benchmark report against real cached incremental Blender workloads before moving the auto-dispatch thresholds much
-- if more GPU work is justified, move next toward lower-level shared-memory field summation, GPU-prefix/CPU-tail handoff, or both rather than more minor threshold tuning
+- if more GPU work is justified, move next toward lower-level shared-memory field summation, true concurrent CPU/GPU split execution, or both rather than more minor threshold tuning
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
 - keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 

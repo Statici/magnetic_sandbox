@@ -19,6 +19,7 @@ The repository now contains:
 - a configurable worker-count control for multicore field-line tracing
 - a configurable GPU-strategy control plus a last-build debug readout in the Blender UI
 - an adaptive complete-trace backend that can keep small or high-magnet uncached jobs on the CPU while routing larger trace-heavy uncached jobs to an optional GPU provider
+- a first hybrid backend that runs a short GPU prefix and hands only the surviving traces to the CPU tail
 - optional CUDA/CuPy trace providers behind that adaptive backend, including trace-parallel, tiled, and epoch-compacted GPU strategies
 - a GPU polyline viewport drawing path for field lines
 - unit-test and Blender-smoke-test scaffolding
@@ -46,6 +47,7 @@ The repository now contains:
 - The second GPU step can stay inside the same provider seam by adding alternative field-summation strategies before attempting more invasive survivor-management work
 - Debug visibility matters for GPU tuning because cache hits and CPU fallbacks can otherwise look like "the GPU path is active" from the UI even when no uncached GPU work actually ran
 - The next GPU step after direct and tiled sampling is now an epoch-based provider that shrinks the active frontier between short batches of steps instead of rescanning the full request width every step
+- The first hybrid backend should use measured survivor state from a GPU prefix, not guessed ring behavior, before deciding what work the CPU needs to finish
 - The first GPU implementation should stay optional and provider-backed so CUDA can be the first accelerator without hard-coding the architecture to NVIDIA-only paths
 - The preview can now trace from north poles, south poles, or both, with north seeds following the field toward south sinks and south seeds tracing in reverse toward north sinks when enabled
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
@@ -81,7 +83,7 @@ The repository now contains:
 - Seed rings need their own source-local orientation signature so rotations that move seeds can invalidate geometry without falsely invalidating the underlying field cache
 - The biggest post-cache regression turned out to be a redundant full-scene sink reclip on cold builds, not the worker trace backend itself
 - The refreshed incremental preview cache benchmark still shows the cache layer doing the intended work after the rotation-aware seed update: identical rebuilds take about 3.1 ms, max-step reductions about 4.9 ms, a one-seed increase in the 192-seed case about 6.1 ms, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
-- The most recent outside-sandbox multicore trace rerun still shows strong scaling after the epoch-backend update: 20 workers are best at 1 magnet at about 1.15x vs 1 worker, 16 workers are best at 4 magnets at about 2.62x, 20 workers are best at 8 magnets at about 5.79x, and 20 workers are best at 32 magnets at about 7.07x
+- The most recent outside-sandbox multicore trace rerun still shows strong scaling after the hybrid-backend update: 8 workers are best at 1 magnet at about 1.74x vs 1 worker, 16 workers are best at 4 magnets at about 2.90x and 8 magnets at about 4.93x, and 16 workers are effectively tied with 20 workers at 32 magnets at about 7.01x
 - For GPU planning, the real hot path is the uncached incremental trace work requested on a rebuild, not the full visible trace set already covered by the raw-trace cache
 - The actual extra steps a trace will need cannot be known before tracing, so dispatch planning should use max-possible extension bounds plus ring/layout heuristics rather than pretending those true lengths are available up front
 - A single GPU mapping is unlikely to fit every scene shape: high-trace / modest-magnet jobs suit trace-parallel kernels, while lower-trace / high-magnet jobs may need cooperative-per-trace or tiled trace-by-magnet kernels instead
@@ -89,6 +91,7 @@ The repository now contains:
 - The first outside-sandbox uncached GPU benchmark report shows the current CuPy path is still conservative: trace-parallel first beat the 20-worker CPU baseline only at 32 magnets and 32 seeds per magnet in the measured matrix, while the new tiled provider produced mixed crossover results rather than a clean universal win
 - The old 256-magnet AUTO GPU cutoff turned out to be stale once the tiled provider landed, so AUTO no longer rejects large magnet counts on that heuristic alone and the debug readout now records the actual dispatch reason instead
 - The epoch-compaction GPU provider now moves the crossover earlier than the non-compacting GPU paths in the current benchmark matrix: it first beats the 20-worker CPU baseline at 32 magnets and 20 seeds per magnet, and it reaches about 1.72x at 32 magnets and 32 seeds per magnet
+- The first hybrid GPU-prefix/CPU-tail backend is a useful architecture check, but in the current benchmark matrix it still loses to pure `GPU Epoch` in the heaviest measured cases even though it is much better than the pure GPU strategies in the lighter scenes
 
 ## Risks Identified
 
@@ -133,7 +136,7 @@ The repository now contains:
 
 Lower-level GPU trace refinement:
 
-- profile the current CuPy trace-parallel, tiled, and epoch providers against larger uncached workloads before deciding whether a lower-level shared-memory kernel or a GPU-prefix/CPU-tail handoff is the better next step
+- profile the current CuPy trace-parallel, tiled, epoch, and hybrid providers against larger uncached workloads before deciding whether a lower-level shared-memory kernel or true concurrent CPU/GPU split execution is the better next step
 - keep unrestricted GPU smoke and regression coverage in place so provider changes are validated on real hardware rather than only in sandbox-skipped tests
-- decide whether the next GPU gain should come from better magnet reuse inside one field-summation kernel, a GPU-prefix/CPU-tail hybrid, or both
+- decide whether the next GPU gain should come from better magnet reuse inside one field-summation kernel, true concurrent CPU/GPU split execution, or both
 - keep the provider seam ready for future non-CUDA GPU backends without forcing the current CUDA path to be the last word in the architecture

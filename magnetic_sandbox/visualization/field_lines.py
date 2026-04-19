@@ -26,7 +26,9 @@ from ..solver.preview_lines import (
 from ..solver.trace_backend import (
     AdaptiveFieldLineTraceBackend,
     CuPyFieldLineTraceProvider,
+    EpochCompactionCuPyFieldLineTraceProvider,
     FieldLineTraceBackend,
+    HybridPrefixFieldLineTraceBackend,
     ParallelFieldLineTraceBackend,
 )
 
@@ -229,6 +231,13 @@ def build_field_line_trace_backend(scene_settings) -> FieldLineTraceBackend:
     ):
         return backend
     if (
+        isinstance(backend, HybridPrefixFieldLineTraceBackend)
+        and backend.max_workers == desired_worker_count
+        and backend.acceleration_mode == acceleration_mode
+        and gpu_strategy == "HYBRID"
+    ):
+        return backend
+    if (
         acceleration_mode == "CPU_ONLY"
         and isinstance(backend, ParallelFieldLineTraceBackend)
         and backend.max_workers == desired_worker_count
@@ -243,6 +252,12 @@ def build_field_line_trace_backend(scene_settings) -> FieldLineTraceBackend:
     cpu_backend = ParallelFieldLineTraceBackend(max_workers=desired_worker_count)
     if acceleration_mode == "CPU_ONLY":
         backend = cpu_backend
+    elif gpu_strategy == "HYBRID":
+        backend = HybridPrefixFieldLineTraceBackend(
+            cpu_backend=cpu_backend,
+            gpu_prefix_provider=EpochCompactionCuPyFieldLineTraceProvider(),
+            acceleration_mode=acceleration_mode,
+        )
     else:
         backend = AdaptiveFieldLineTraceBackend(
             cpu_backend=cpu_backend,

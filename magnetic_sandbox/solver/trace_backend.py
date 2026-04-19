@@ -163,6 +163,16 @@ class _PackedSinkSet:
     radius: object
 
 
+@dataclass(frozen=True)
+class _PartialFieldLineTraceRecord:
+    """Internal partial trace record used by the hybrid GPU-prefix backend."""
+
+    raw_points: tuple[Vec3, ...]
+    visible_points: tuple[Vec3, ...]
+    stop_reason: FieldLineTraceStopReason
+    finished: bool
+
+
 _TRACE_STOP_REASON_MAX_STEPS = 0
 _TRACE_STOP_REASON_WEAK_FIELD = 1
 _TRACE_STOP_REASON_SINK = 2
@@ -509,6 +519,136 @@ class AdaptiveFieldLineTraceBackend:
         return point_buffer_bytes <= self.max_gpu_point_buffer_bytes
 
 
+class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
+    """Run a short GPU prefix first, then continue only surviving traces on CPU."""
+
+    def __init__(
+        self,
+        cpu_backend: FieldLineTraceBackend,
+        gpu_prefix_provider,
+        acceleration_mode: str = "AUTO",
+        min_gpu_traces: int = 128,
+        min_gpu_step_samples: int = 8_192,
+        max_gpu_point_buffer_bytes: int = 768 * 1024 * 1024,
+        prefix_step_count: int = 16,
+    ) -> None:
+        super().__init__(
+            cpu_backend=cpu_backend,
+            gpu_provider=gpu_prefix_provider,
+            acceleration_mode=acceleration_mode,
+            min_gpu_traces=min_gpu_traces,
+            min_gpu_step_samples=min_gpu_step_samples,
+            max_gpu_point_buffer_bytes=max_gpu_point_buffer_bytes,
+        )
+        self.gpu_prefix_provider = gpu_prefix_provider
+        self.prefix_step_count = max(1, int(prefix_step_count))
+
+    def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        seed_count = len(request.traces)
+        self._request_count += 1
+        self._seed_count += seed_count
+
+        if seed_count == 0:
+            return FieldLineTraceResult(traces=())
+
+        should_use_gpu, dispatch_reason = self._should_use_gpu(request)
+        self._gpu_dispatch_reason = dispatch_reason
+        if should_use_gpu:
+            try:
+                prefix_records = self.gpu_prefix_provider.trace_field_lines_prefix(
+                    request,
+                    prefix_step_count=min(self.prefix_step_count, max(0, request.settings.max_steps)),
+                )
+                self._gpu_request_count += 1
+                completed_records: list[FieldLineTraceRecord | None] = [None] * len(request.traces)
+                survivor_groups: dict[int, list[tuple[int, _PartialFieldLineTraceRecord, FieldLineTraceSeed]]] = {}
+                gpu_completed_count = 0
+
+                for trace_index, (trace, prefix_record) in enumerate(zip(request.traces, prefix_records, strict=True)):
+                    if prefix_record.finished:
+                        completed_records[trace_index] = FieldLineTraceRecord(
+                            raw_points=prefix_record.raw_points,
+                            visible_points=prefix_record.visible_points,
+                            stop_reason=prefix_record.stop_reason,
+                        )
+                        gpu_completed_count += 1
+                        continue
+
+                    remaining_steps = max(0, request.settings.max_steps - max(0, len(prefix_record.raw_points) - 1))
+                    if remaining_steps <= 0:
+                        completed_records[trace_index] = FieldLineTraceRecord(
+                            raw_points=prefix_record.raw_points,
+                            visible_points=prefix_record.visible_points,
+                            stop_reason=FieldLineTraceStopReason.MAX_STEPS,
+                        )
+                        gpu_completed_count += 1
+                        continue
+
+                    continuation_trace = FieldLineTraceSeed(
+                        seed=prefix_record.raw_points[-1],
+                        direction=trace.direction,
+                        sink_indices=trace.sink_indices,
+                    )
+                    survivor_groups.setdefault(remaining_steps, []).append(
+                        (trace_index, prefix_record, continuation_trace)
+                    )
+
+                cpu_survivor_count = sum(len(group) for group in survivor_groups.values())
+
+                for remaining_steps, group in survivor_groups.items():
+                    self._cpu_request_count += 1
+                    tail_settings = FieldLineSettings(
+                        step_size=request.settings.step_size,
+                        max_steps=remaining_steps,
+                        min_field_strength=request.settings.min_field_strength,
+                        integrator=request.settings.integrator,
+                    )
+                    tail_request = FieldLineTraceRequest(
+                        traces=tuple(item[2] for item in group),
+                        sources=request.sources,
+                        settings=tail_settings,
+                        options=request.options,
+                        sinks=request.sinks,
+                    )
+                    tail_result = self.cpu_backend.trace_field_lines(tail_request)
+                    for (trace_index, prefix_record, _continuation_trace), tail_record in zip(
+                        group,
+                        tail_result.traces,
+                        strict=True,
+                    ):
+                        completed_records[trace_index] = _merge_prefix_and_tail_trace_records(
+                            prefix_record,
+                            tail_record,
+                        )
+
+                if any(record is None for record in completed_records):
+                    raise RuntimeError("Hybrid trace backend failed to populate every trace result")
+
+                self._completed_trace_count += len(completed_records)
+                if cpu_survivor_count > 0:
+                    self._gpu_dispatch_reason = (
+                        "Hybrid used GPU prefix "
+                        f"({min(self.prefix_step_count, max(0, request.settings.max_steps))} steps) to finish "
+                        f"{gpu_completed_count} traces and handed {cpu_survivor_count} survivors to the CPU tail."
+                    )
+                else:
+                    self._gpu_dispatch_reason = (
+                        "Hybrid used GPU prefix "
+                        f"({min(self.prefix_step_count, max(0, request.settings.max_steps))} steps) and finished every trace on GPU."
+                    )
+                return FieldLineTraceResult(traces=tuple(completed_records))  # type: ignore[arg-type]
+            except Exception:
+                self._gpu_failed = True
+                self._gpu_failure_reason = _format_exception_message()
+                self._gpu_dispatch_reason = f"GPU error; fell back to CPU. {self._gpu_failure_reason}"
+                self._fallback_request_count += 1
+
+        self._cpu_request_count += 1
+        result = self.cpu_backend.trace_field_lines(request)
+        self._completed_trace_count += len(result.traces)
+        return result
+
+
 class _BaseCuPyFieldLineTraceProvider:
     """Shared CuPy trace provider logic for different field-summation strategies.
 
@@ -849,6 +989,42 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
     def provider_name(self) -> str:
         return f"CuPyCUDA.Epoch[{self._last_summation_provider_name}]"
 
+    def trace_field_lines_prefix(
+        self,
+        request: FieldLineTraceRequest,
+        prefix_step_count: int,
+    ) -> tuple[_PartialFieldLineTraceRecord, ...]:
+        cupy = self._import_cupy()
+        dtype = getattr(cupy, self.dtype_name)
+        packed_sources = self._pack_sources(cupy, request.sources, dtype=dtype)
+        records_by_index: list[_PartialFieldLineTraceRecord | None] = [None] * len(request.traces)
+
+        grouped_indices: dict[tuple[int, ...], list[int]] = {}
+        for trace_index, trace in enumerate(request.traces):
+            sink_key = tuple(range(len(request.sinks))) if trace.sink_indices is None else tuple(trace.sink_indices)
+            grouped_indices.setdefault(sink_key, []).append(trace_index)
+
+        for sink_key, trace_indices in grouped_indices.items():
+            active_sinks = tuple(request.sinks[index] for index in sink_key)
+            packed_sinks = self._pack_sinks(cupy, active_sinks, dtype=dtype)
+            traces = tuple(request.traces[index] for index in trace_indices)
+            group_records = self._trace_trace_group_prefix(
+                cupy=cupy,
+                traces=traces,
+                packed_sources=packed_sources,
+                packed_sinks=packed_sinks,
+                settings=request.settings,
+                soften_radius=request.options.soften_radius,
+                dtype=dtype,
+                prefix_step_count=prefix_step_count,
+            )
+            for trace_index, record in zip(trace_indices, group_records, strict=True):
+                records_by_index[trace_index] = record
+
+        if any(record is None for record in records_by_index):
+            raise RuntimeError("CuPy epoch provider failed to populate every partial trace result")
+        return tuple(records_by_index)  # type: ignore[arg-type]
+
     def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
         source_count = int(packed_sources.position_x.size)
         if self.summation_strategy == "TILED":
@@ -1018,6 +1194,168 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
             for trace_index, (step_count, stop_reason_code, sink_hit, sink_hit_point) in enumerate(
                 zip(step_counts_host, stop_reason_codes, sink_hit_mask_host, sink_hit_points_host, strict=True)
             )
+        )
+
+    def _trace_trace_group_prefix(
+        self,
+        cupy,
+        traces: tuple[FieldLineTraceSeed, ...],
+        packed_sources: _PackedDipoleSources,
+        packed_sinks: _PackedSinkSet | None,
+        settings: FieldLineSettings,
+        soften_radius: float,
+        dtype,
+        prefix_step_count: int,
+    ) -> tuple[_PartialFieldLineTraceRecord, ...]:
+        trace_count = len(traces)
+        if trace_count == 0:
+            return ()
+
+        max_steps = max(0, settings.max_steps)
+        step_limit = min(max_steps, max(0, int(prefix_step_count)))
+        positions = cupy.zeros((trace_count, step_limit + 1, 3), dtype=dtype)
+        seed_points = cupy.asarray([trace.seed for trace in traces], dtype=dtype)
+        positions[:, 0, :] = seed_points
+        step_counts = cupy.zeros(trace_count, dtype=cupy.int32)
+        stop_reasons = cupy.full(trace_count, _TRACE_STOP_REASON_MAX_STEPS, dtype=cupy.int8)
+        sink_hit_points = cupy.zeros((trace_count, 3), dtype=dtype)
+        sink_hit_mask = cupy.zeros(trace_count, dtype=cupy.bool_)
+        min_strength = float(settings.min_field_strength)
+
+        active_trace_indices = cupy.arange(trace_count, dtype=cupy.int32)
+        active_points = seed_points
+        active_directions = cupy.asarray(
+            [1.0 if trace.direction >= 0 else -1.0 for trace in traces],
+            dtype=dtype,
+        )
+        current_step = 0
+
+        while int(active_trace_indices.size) > 0 and current_step < step_limit:
+            epoch_limit = min(step_limit, current_step + self.epoch_step_count)
+            while int(active_trace_indices.size) > 0 and current_step < epoch_limit:
+                field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
+                field_strength = self._vector_length(cupy, field)
+                weak_mask = (
+                    field_strength < min_strength
+                    if min_strength > 0.0
+                    else cupy.zeros_like(field_strength, dtype=cupy.bool_)
+                )
+                if int(cupy.count_nonzero(weak_mask).item()) > 0:
+                    dead_indices = active_trace_indices[weak_mask]
+                    stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
+                    survivors_mask = ~weak_mask
+                    active_trace_indices = active_trace_indices[survivors_mask]
+                    active_points = active_points[survivors_mask]
+                    active_directions = active_directions[survivors_mask]
+                    field = field[survivors_mask]
+
+                if int(active_trace_indices.size) == 0:
+                    break
+
+                direction_vectors = self._normalize_vectors(cupy, field, dtype=dtype)
+                if settings.integrator == IntegratorMode.RK2:
+                    midpoint = active_points + direction_vectors * (
+                        0.5 * settings.step_size * active_directions[:, None]
+                    )
+                    midpoint_field = self._sample_field(
+                        cupy,
+                        midpoint,
+                        packed_sources,
+                        soften_radius,
+                        dtype=dtype,
+                    )
+                    midpoint_strength = self._vector_length(cupy, midpoint_field)
+                    weak_midpoint_mask = (
+                        midpoint_strength < min_strength
+                        if min_strength > 0.0
+                        else cupy.zeros_like(midpoint_strength, dtype=cupy.bool_)
+                    )
+                    if int(cupy.count_nonzero(weak_midpoint_mask).item()) > 0:
+                        dead_indices = active_trace_indices[weak_midpoint_mask]
+                        stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
+                        survivors_mask = ~weak_midpoint_mask
+                        active_trace_indices = active_trace_indices[survivors_mask]
+                        active_points = active_points[survivors_mask]
+                        active_directions = active_directions[survivors_mask]
+                        midpoint_field = midpoint_field[survivors_mask]
+
+                    if int(active_trace_indices.size) == 0:
+                        break
+
+                    direction_vectors = self._normalize_vectors(cupy, midpoint_field, dtype=dtype)
+
+                next_points = active_points + direction_vectors * (
+                    settings.step_size * active_directions[:, None]
+                )
+                positions[active_trace_indices, current_step + 1, :] = next_points
+                step_counts[active_trace_indices] = current_step + 1
+
+                hit_mask, hit_points = self._segment_sink_hits(
+                    cupy,
+                    start_points=active_points,
+                    end_points=next_points,
+                    packed_sinks=packed_sinks,
+                    dtype=dtype,
+                )
+                if int(cupy.count_nonzero(hit_mask).item()) > 0:
+                    hit_indices = active_trace_indices[hit_mask]
+                    stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
+                    sink_hit_mask[hit_indices] = True
+                    sink_hit_points[hit_indices] = hit_points[hit_mask]
+
+                survivors_mask = ~hit_mask
+                active_trace_indices = active_trace_indices[survivors_mask]
+                active_points = next_points[survivors_mask]
+                active_directions = active_directions[survivors_mask]
+                current_step += 1
+
+        unfinished_indices = set()
+        if step_limit < max_steps:
+            unfinished_indices = set(int(index) for index in active_trace_indices.get().tolist())
+
+        positions_host = positions.get()
+        step_counts_host = step_counts.get().tolist()
+        stop_reason_codes = stop_reasons.get().tolist()
+        sink_hit_mask_host = sink_hit_mask.get().tolist()
+        sink_hit_points_host = sink_hit_points.get().tolist()
+        return tuple(
+            self._partial_record_from_host_arrays(
+                positions_host=positions_host,
+                trace_index=trace_index,
+                step_count=step_count,
+                stop_reason_code=stop_reason_code,
+                sink_hit=sink_hit,
+                sink_hit_point=sink_hit_point,
+                finished=(trace_index not in unfinished_indices),
+            )
+            for trace_index, (step_count, stop_reason_code, sink_hit, sink_hit_point) in enumerate(
+                zip(step_counts_host, stop_reason_codes, sink_hit_mask_host, sink_hit_points_host, strict=True)
+            )
+        )
+
+    def _partial_record_from_host_arrays(
+        self,
+        positions_host,
+        trace_index: int,
+        step_count: int,
+        stop_reason_code: int,
+        sink_hit: bool,
+        sink_hit_point: list[float],
+        finished: bool,
+    ) -> _PartialFieldLineTraceRecord:
+        full_record = self._record_from_host_arrays(
+            positions_host=positions_host,
+            trace_index=trace_index,
+            step_count=step_count,
+            stop_reason_code=stop_reason_code,
+            sink_hit=sink_hit,
+            sink_hit_point=sink_hit_point,
+        )
+        return _PartialFieldLineTraceRecord(
+            raw_points=full_record.raw_points,
+            visible_points=full_record.visible_points,
+            stop_reason=full_record.stop_reason,
+            finished=finished,
         )
 
 
@@ -1196,6 +1534,19 @@ def _sample_field_tiled_impl(
             dtype=dtype,
         )
     return total
+
+
+def _merge_prefix_and_tail_trace_records(
+    prefix_record: _PartialFieldLineTraceRecord,
+    tail_record: FieldLineTraceRecord,
+) -> FieldLineTraceRecord:
+    merged_raw_points = prefix_record.raw_points + tail_record.raw_points[1:]
+    merged_visible_points = prefix_record.visible_points + tail_record.visible_points[1:]
+    return FieldLineTraceRecord(
+        raw_points=merged_raw_points,
+        visible_points=merged_visible_points,
+        stop_reason=tail_record.stop_reason,
+    )
 
 
 def _stop_reason_from_code(stop_reason_code: int) -> FieldLineTraceStopReason:

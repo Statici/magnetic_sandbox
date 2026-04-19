@@ -20,6 +20,7 @@ from magnetic_sandbox.solver.trace_backend import (
     CuPyFieldLineTraceProvider,
     EpochCompactionCuPyFieldLineTraceProvider,
     FieldLineTraceRequest,
+    HybridPrefixFieldLineTraceBackend,
     ParallelFieldLineTraceBackend,
     TiledCuPyFieldLineTraceProvider,
     TraceParallelCuPyFieldLineTraceProvider,
@@ -35,11 +36,13 @@ TRACE_STRATEGY_CPU = "CPU multicore"
 TRACE_STRATEGY_GPU_TRACE_PARALLEL = "GPU trace-parallel"
 TRACE_STRATEGY_GPU_TILED = "GPU tiled"
 TRACE_STRATEGY_GPU_EPOCH = "GPU epoch"
+TRACE_STRATEGY_GPU_HYBRID = "GPU hybrid"
 TRACE_STRATEGY_ORDER = (
     TRACE_STRATEGY_CPU,
     TRACE_STRATEGY_GPU_TRACE_PARALLEL,
     TRACE_STRATEGY_GPU_TILED,
     TRACE_STRATEGY_GPU_EPOCH,
+    TRACE_STRATEGY_GPU_HYBRID,
 )
 DEFAULT_SETTINGS = FieldLineSettings(step_size=0.25, max_steps=96, min_field_strength=0.0)
 DEFAULT_PREVIEW_PARAMETERS = FieldLinePreviewParameters(
@@ -80,11 +83,19 @@ def run_gpu_trace_benchmarks(
     trace_parallel_provider = TraceParallelCuPyFieldLineTraceProvider()
     tiled_provider = TiledCuPyFieldLineTraceProvider()
     epoch_provider = EpochCompactionCuPyFieldLineTraceProvider()
+    hybrid_backend = HybridPrefixFieldLineTraceBackend(
+        cpu_backend=ParallelFieldLineTraceBackend(max_workers=CPU_WORKER_COUNT),
+        gpu_prefix_provider=EpochCompactionCuPyFieldLineTraceProvider(),
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+    )
     strategy_runners = (
         (TRACE_STRATEGY_CPU, cpu_backend),
         (TRACE_STRATEGY_GPU_TRACE_PARALLEL, trace_parallel_provider),
         (TRACE_STRATEGY_GPU_TILED, tiled_provider),
         (TRACE_STRATEGY_GPU_EPOCH, epoch_provider),
+        (TRACE_STRATEGY_GPU_HYBRID, hybrid_backend),
     )
     results: list[GPUTraceBenchmarkResult] = []
 
@@ -131,6 +142,7 @@ def run_gpu_trace_benchmarks(
 
                 results.extend(_annotate_gpu_trace_scenario(scenario_results))
     finally:
+        hybrid_backend.shutdown()
         cpu_backend.shutdown()
 
     if report_path is not None:
@@ -177,8 +189,8 @@ def write_gpu_trace_report(
             [
                 f"## {magnet_count} Magnets",
                 "",
-                "| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | GPU Epoch (s) | Fastest | Best Speedup vs CPU | Notes |",
-                "| ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
+                "| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | GPU Epoch (s) | GPU Hybrid (s) | Fastest | Best Speedup vs CPU | Notes |",
+                "| ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
             ]
         )
         for seeds_per_magnet in SEEDS_PER_MAGNET_COUNTS:
@@ -191,6 +203,7 @@ def write_gpu_trace_report(
             trace_parallel_result = scenario[TRACE_STRATEGY_GPU_TRACE_PARALLEL]
             tiled_result = scenario[TRACE_STRATEGY_GPU_TILED]
             epoch_result = scenario[TRACE_STRATEGY_GPU_EPOCH]
+            hybrid_result = scenario[TRACE_STRATEGY_GPU_HYBRID]
             fastest_result = min(scenario.values(), key=lambda result: result.runtime_seconds)
             lines.append(
                 "| "
@@ -199,6 +212,7 @@ def write_gpu_trace_report(
                 f"{trace_parallel_result.runtime_seconds:.6f} | "
                 f"{tiled_result.runtime_seconds:.6f} | "
                 f"{epoch_result.runtime_seconds:.6f} | "
+                f"{hybrid_result.runtime_seconds:.6f} | "
                 f"{fastest_result.strategy} | "
                 f"{fastest_result.speedup_vs_cpu:.3f}x | "
                 f"{fastest_result.notes} |"
@@ -213,6 +227,13 @@ def gpu_trace_benchmarks_available() -> str | None:
     trace_parallel_provider = TraceParallelCuPyFieldLineTraceProvider()
     tiled_provider = TiledCuPyFieldLineTraceProvider()
     epoch_provider = EpochCompactionCuPyFieldLineTraceProvider()
+    hybrid_backend = HybridPrefixFieldLineTraceBackend(
+        cpu_backend=ParallelFieldLineTraceBackend(max_workers=CPU_WORKER_COUNT),
+        gpu_prefix_provider=EpochCompactionCuPyFieldLineTraceProvider(),
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+    )
     if not trace_parallel_provider.is_available():
         return "CuPy GPU trace provider is unavailable on this host."
     try:
@@ -225,8 +246,11 @@ def gpu_trace_benchmarks_available() -> str | None:
         trace_parallel_provider.trace_field_lines(request)
         tiled_provider.trace_field_lines(request)
         epoch_provider.trace_field_lines(request)
+        hybrid_backend.trace_field_lines(request)
     except Exception as exc:
         return f"CuPy GPU trace benchmark smoke test failed: {exc}"
+    finally:
+        hybrid_backend.shutdown()
     return None
 
 
@@ -238,6 +262,7 @@ def _annotate_gpu_trace_scenario(
     trace_parallel_result = scenario[TRACE_STRATEGY_GPU_TRACE_PARALLEL]
     tiled_result = scenario[TRACE_STRATEGY_GPU_TILED]
     epoch_result = scenario[TRACE_STRATEGY_GPU_EPOCH]
+    hybrid_result = scenario[TRACE_STRATEGY_GPU_HYBRID]
     fastest_strategy = min(results, key=lambda result: result.runtime_seconds).strategy
     annotated_results: list[GPUTraceBenchmarkResult] = []
 
@@ -270,6 +295,15 @@ def _annotate_gpu_trace_scenario(
             best_non_epoch_gpu = min(trace_parallel_result.runtime_seconds, tiled_result.runtime_seconds)
             if result.runtime_seconds < best_non_epoch_gpu * 0.95:
                 notes.append("Epoch compaction improved on the non-compacting GPU strategies for this workload.")
+            if hybrid_result.runtime_seconds < result.runtime_seconds * 0.95:
+                notes.append("The hybrid CPU tail still won here once the survivor set got sparse enough.")
+        elif result.strategy == TRACE_STRATEGY_GPU_HYBRID:
+            if result.runtime_seconds < cpu_result.runtime_seconds:
+                notes.append("Hybrid tracing beat the CPU once the GPU prefix shrank the survivor set before the CPU tail finished it.")
+            else:
+                notes.append("Hybrid tracing did not yet amortize the GPU prefix overhead on this scenario.")
+            if result.runtime_seconds < epoch_result.runtime_seconds * 0.95:
+                notes.append("The CPU tail paid off here by finishing the sparse long tail faster than pure GPU epoch tracing.")
 
         annotated_results.append(
             replace(
@@ -307,6 +341,12 @@ def _breakpoint_summary_lines(results: list[GPUTraceBenchmarkResult]) -> list[st
             magnet_count=magnet_count,
             baseline_strategy=TRACE_STRATEGY_CPU,
         )
+        hybrid_breakpoint = _first_breakpoint(
+            results=results,
+            strategy=TRACE_STRATEGY_GPU_HYBRID,
+            magnet_count=magnet_count,
+            baseline_strategy=TRACE_STRATEGY_CPU,
+        )
         gpu_summary = (
             f"GPU trace-parallel first beat CPU multicore at {gpu_breakpoint} seeds/magnet."
             if gpu_breakpoint is not None
@@ -322,7 +362,12 @@ def _breakpoint_summary_lines(results: list[GPUTraceBenchmarkResult]) -> list[st
             if epoch_breakpoint is not None
             else "GPU epoch never beat CPU multicore in the measured seed-count range."
         )
-        lines.append(f"- {magnet_count} magnets: {gpu_summary} {tiled_summary} {epoch_summary}")
+        hybrid_summary = (
+            f"GPU hybrid first beat CPU multicore at {hybrid_breakpoint} seeds/magnet."
+            if hybrid_breakpoint is not None
+            else "GPU hybrid never beat CPU multicore in the measured seed-count range."
+        )
+        lines.append(f"- {magnet_count} magnets: {gpu_summary} {tiled_summary} {epoch_summary} {hybrid_summary}")
     return lines
 
 

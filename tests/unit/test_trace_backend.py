@@ -7,11 +7,13 @@ from magnetic_sandbox.solver.trace_backend import (
     AdaptiveFieldLineTraceBackend,
     CuPyFieldLineTraceProvider,
     DirectFieldLineTraceBackend,
+    EpochCompactionCuPyFieldLineTraceProvider,
     FieldLineSink,
     FieldLineTraceRecord,
     FieldLineTraceRequest,
     FieldLineTraceResult,
     FieldLineTraceSeed,
+    HybridPrefixFieldLineTraceBackend,
     ParallelFieldLineTraceBackend,
 )
 
@@ -181,6 +183,73 @@ class FakeUnavailableGpuProvider:
         raise AssertionError("trace_field_lines should not be called when the provider is unavailable")
 
 
+class FakeHybridCpuTailBackend(FakeCpuTraceBackend):
+    def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        self.requests.append(request)
+        return FieldLineTraceResult(
+            traces=tuple(
+                FieldLineTraceRecord(
+                    raw_points=(
+                        trace.seed,
+                        (trace.seed[0] + 1.0, trace.seed[1], trace.seed[2]),
+                    ),
+                    visible_points=(
+                        trace.seed,
+                        (trace.seed[0] + 1.0, trace.seed[1], trace.seed[2]),
+                    ),
+                    stop_reason=FieldLineTraceStopReason.MAX_STEPS,
+                )
+                for trace in request.traces
+            )
+        )
+
+
+class FakeHybridPrefixProvider:
+    provider_name = "FakeHybridPrefix"
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.requests: list[tuple[FieldLineTraceRequest, int]] = []
+
+    def is_available(self) -> bool:
+        return True
+
+    def trace_field_lines_prefix(self, request: FieldLineTraceRequest, prefix_step_count: int):
+        self.requests.append((request, prefix_step_count))
+        if self.fail:
+            raise RuntimeError("hybrid-boom")
+
+        prefix_records = []
+        for trace_index, trace in enumerate(request.traces):
+            if trace_index == 0:
+                prefix_records.append(
+                    _FakePartialRecord(
+                        raw_points=(trace.seed, (trace.seed[0] + 0.5, trace.seed[1], trace.seed[2])),
+                        visible_points=(trace.seed, (trace.seed[0] + 0.5, trace.seed[1], trace.seed[2])),
+                        stop_reason=FieldLineTraceStopReason.SINK,
+                        finished=True,
+                    )
+                )
+            else:
+                prefix_records.append(
+                    _FakePartialRecord(
+                        raw_points=(trace.seed, (trace.seed[0] + 0.25, trace.seed[1], trace.seed[2])),
+                        visible_points=(trace.seed, (trace.seed[0] + 0.25, trace.seed[1], trace.seed[2])),
+                        stop_reason=FieldLineTraceStopReason.MAX_STEPS,
+                        finished=False,
+                    )
+                )
+        return tuple(prefix_records)
+
+
+class _FakePartialRecord:
+    def __init__(self, raw_points, visible_points, stop_reason, finished) -> None:
+        self.raw_points = raw_points
+        self.visible_points = visible_points
+        self.stop_reason = stop_reason
+        self.finished = finished
+
+
 def test_preview_geometry_routes_tracing_through_trace_backend() -> None:
     backend = RecordingTraceBackend()
     geometry = build_field_line_preview_geometry(
@@ -344,6 +413,79 @@ def test_adaptive_trace_backend_reports_gpu_unavailable_reason() -> None:
     assert stats.gpu_available is False
     assert stats.gpu_unavailable_reason == "No module named 'cupy'"
     assert stats.gpu_dispatch_reason == "GPU provider unavailable. No module named 'cupy'"
+
+
+def test_hybrid_trace_backend_merges_gpu_prefix_and_cpu_tail() -> None:
+    cpu_backend = FakeHybridCpuTailBackend()
+    gpu_prefix_provider = FakeHybridPrefixProvider()
+    backend = HybridPrefixFieldLineTraceBackend(
+        cpu_backend=cpu_backend,
+        gpu_prefix_provider=gpu_prefix_provider,
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+        prefix_step_count=2,
+    )
+    request = FieldLineTraceRequest(
+        traces=(
+            FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1),
+            FieldLineTraceSeed(seed=(1.0, 0.0, 0.0), direction=1),
+        ),
+        sources=(make_source(),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    result = backend.trace_field_lines(request)
+    stats = backend.get_debug_stats()
+
+    assert len(gpu_prefix_provider.requests) == 1
+    assert len(cpu_backend.requests) == 1
+    assert result.traces[0].raw_points == (
+        (0.0, 0.0, 0.0),
+        (0.5, 0.0, 0.0),
+    )
+    assert result.traces[1].raw_points == (
+        (1.0, 0.0, 0.0),
+        (1.25, 0.0, 0.0),
+        (2.25, 0.0, 0.0),
+    )
+    assert stats.gpu_request_count == 1
+    assert stats.cpu_request_count == 1
+    assert "handed 1 survivors to the CPU tail" in (stats.gpu_dispatch_reason or "")
+
+
+def test_hybrid_trace_backend_falls_back_to_cpu_after_prefix_error() -> None:
+    cpu_backend = FakeHybridCpuTailBackend()
+    gpu_prefix_provider = FakeHybridPrefixProvider(fail=True)
+    backend = HybridPrefixFieldLineTraceBackend(
+        cpu_backend=cpu_backend,
+        gpu_prefix_provider=gpu_prefix_provider,
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+        prefix_step_count=2,
+    )
+    request = FieldLineTraceRequest(
+        traces=(FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1),),
+        sources=(make_source(),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    result = backend.trace_field_lines(request)
+    stats = backend.get_debug_stats()
+
+    assert len(cpu_backend.requests) == 1
+    assert result.traces[0].raw_points == (
+        (0.0, 0.0, 0.0),
+        (1.0, 0.0, 0.0),
+    )
+    assert stats.fallback_request_count == 1
+    assert stats.cpu_request_count == 1
+    assert "hybrid-boom" in (stats.gpu_dispatch_reason or "")
 
 
 def test_cupy_provider_selector_prefers_trace_parallel_for_modest_magnet_counts() -> None:
