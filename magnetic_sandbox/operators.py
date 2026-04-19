@@ -8,10 +8,71 @@ and delegate the expensive work to the visualization layer.
 from __future__ import annotations
 
 import bpy
+from bpy.props import StringProperty
 from bpy.types import Operator
 
 from .runtime import runtime_state
 from .visualization import rebuild_field_line_preview, request_field_line_redraw
+
+
+METRIC_TOOLTIPS = {
+    "timestamp_utc": "UTC timestamp recorded when this preview build finished.",
+    "revision": "Runtime revision counter at the time this build record was captured. It increments when preview-affecting changes mark the field dirty.",
+    "trace_path": "Which backend path actually did the uncached tracing work for this build: cache reuse only, CPU, GPU, or a mixed CPU/GPU path.",
+    "trace_backend": "The high-level trace backend class that handled this build request.",
+    "gpu_provider": "The concrete GPU provider or provider family selected for this build, when GPU work was used.",
+    "gpu_available": "Whether the currently configured GPU provider reported that it could execute trace work on this machine.",
+    "gpu_reason": "Why the GPU provider was unavailable for this build, if it reported a failure or missing dependency.",
+    "dispatch_reason": "The backend's explanation for why it stayed on CPU, chose GPU, or fell back after an error.",
+    "quality_mode": "Viewport tracing quality preset. Fast uses Euler integration; the other modes currently use RK2 integration.",
+    "worker_count": "Number of CPU worker processes configured for complete trace jobs.",
+    "acceleration_mode": "Top-level CPU/GPU policy for uncached trace work.",
+    "gpu_strategy": "Selected GPU backend family or GPU selection mode.",
+    "backend_request_count": "How many complete trace requests the preview builder sent to the trace backend during this rebuild.",
+    "traced_seed_count": "How many traces actually required backend work during this rebuild instead of being reused from cache.",
+    "gpu_request_count": "How many complete trace requests were executed through a GPU provider during this build.",
+    "cpu_request_count": "How many complete trace requests were executed on CPU during this build.",
+    "fallback_request_count": "How many requests fell back from a preferred path to CPU after a runtime failure.",
+    "new_trace_count": "How many active traces were brand-new and had to be traced from their original seeds.",
+    "extended_trace_count": "How many cached traces had to be continued because the requested max-step budget increased.",
+    "reused_trace_count": "How many active traces were fully reused from cache without new backend tracing.",
+    "total_rebuild_ms": "End-to-end wall-clock time for rebuilding the current preview snapshot.",
+    "scene_extraction_ms": "Time spent reading the current Blender scene and converting tagged objects into solver-facing sources.",
+    "settings_translation_ms": "Time spent translating Blender UI settings into solver preview parameters and field-line settings.",
+    "backend_selection_ms": "Time spent configuring or reusing the cached trace backend from the current scene settings.",
+    "preview_total_ms": "Time spent inside the incremental preview builder itself, excluding the outer scene extraction and backend-selection steps.",
+    "seed_sink_generation_ms": "Time spent generating seeds, sinks, and sink signatures for the current preview request.",
+    "pending_trace_construction_ms": "Time spent constructing the requested active trace set before sending uncached work to the backend.",
+    "preview_trace_backend_ms": "Time the preview builder spent waiting on direct trace backend calls for new or extended traces.",
+    "visibility_refresh_ms": "Time spent reclipping cached raw traces to the current sink/max-step visibility rules.",
+    "geometry_build_ms": "Time spent flattening visible polylines into draw-ready line geometry.",
+    "draw_group_build_ms": "Time spent regrouping flattened trace segments into color-specific draw groups.",
+    "trace_backend_total_ms": "Total wall-clock time reported by the trace backend across all CPU and GPU execution used for this build.",
+    "trace_backend_cpu_ms": "Portion of trace backend time spent on CPU execution.",
+    "trace_backend_gpu_ms": "Portion of trace backend time spent on GPU execution.",
+    "trace_backend_gpu_prefix_ms": "Time spent in the GPU prefix pass of the hybrid backend.",
+    "trace_backend_cpu_tail_ms": "Time spent in the CPU tail of the hybrid backend after a GPU prefix pass.",
+    "source_count": "Number of magnetic sources included in this preview build.",
+    "line_count": "Number of visible field-line polylines emitted into the final preview geometry.",
+    "seed_count": "Number of active trace seeds represented by the final preview geometry.",
+    "total_raw_step_count": "Total number of full integration steps stored across the active traces represented by this build.",
+    "mean_raw_step_count": "Average raw integration-step count across the active traces in this build.",
+    "p50_raw_step_count": "Median raw step count. Half of the active traces have this many raw steps or fewer.",
+    "p95_raw_step_count": "95th-percentile raw step count. About 95% of the active traces have this many raw steps or fewer.",
+    "sink_hit_trace_count": "How many active cached traces currently terminate at a sink after visibility clipping.",
+    "gpu_sink_trace_count": "How many traces executed on the GPU ended because they reached a sink.",
+    "cpu_sink_trace_count": "How many traces executed on the CPU ended because they reached a sink.",
+    "gpu_finished_trace_count": "How many traces were fully finished by GPU work, including sink hits, weak-field stops, and max-step completion.",
+    "cpu_finished_trace_count": "How many traces were fully finished by CPU work, including sink hits, weak-field stops, and max-step completion.",
+    "stop_max_steps_count": "How many active traces currently stop because they exhausted their allowed step budget.",
+    "stop_weak_field_count": "How many active traces currently stop because the sampled field fell below the minimum-strength threshold.",
+    "stop_sink_count": "How many active traces currently stop because they entered a sink.",
+    "epoch_count": "How many GPU epochs were recorded for this build's epoch-based tracing work.",
+    "summation_provider_name": "Which GPU field-summation strategy was used inside the epoch provider for this build.",
+    "prefix_step_count": "Configured GPU prefix-step budget used by a hybrid build or prefix-only epoch trace.",
+    "epoch_active_trace_counts": "Number of active traces at the start of each recorded GPU epoch.",
+    "epoch_survivor_trace_counts": "Number of traces still alive after each recorded GPU epoch.",
+}
 
 
 def _request_preview_refresh(context: bpy.types.Context, reason: str) -> None:
@@ -87,6 +148,26 @@ class MAGNETIC_SANDBOX_OT_refresh_field(Operator):
         return {"FINISHED"}
 
 
+class MAGNETIC_SANDBOX_OT_metric_help(Operator):
+    """No-op operator used to attach hover help to metric rows."""
+
+    bl_idname = "magnetic_sandbox.metric_help"
+    bl_label = "Metric Help"
+    bl_options = {"INTERNAL"}
+
+    metric_key: StringProperty(options={"HIDDEN"})
+
+    @classmethod
+    def description(cls, _context: bpy.types.Context, properties) -> str:
+        return METRIC_TOOLTIPS.get(
+            getattr(properties, "metric_key", ""),
+            "Metric description not yet documented.",
+        )
+
+    def execute(self, _context: bpy.types.Context) -> set[str]:
+        return {"FINISHED"}
+
+
 class MAGNETIC_SANDBOX_OT_select_previous_build(Operator):
     """Select the previous field-line build record in runtime history."""
 
@@ -117,6 +198,7 @@ CLASSES = (
     MAGNETIC_SANDBOX_OT_mark_active_as_magnet,
     MAGNETIC_SANDBOX_OT_unmark_active_as_magnet,
     MAGNETIC_SANDBOX_OT_refresh_field,
+    MAGNETIC_SANDBOX_OT_metric_help,
     MAGNETIC_SANDBOX_OT_select_previous_build,
     MAGNETIC_SANDBOX_OT_select_next_build,
 )

@@ -308,6 +308,10 @@ def test_adaptive_trace_backend_uses_gpu_for_large_uncached_requests() -> None:
     assert stats.gpu_dispatch_reason == "GPU selected: FakeGPU."
     assert stats.gpu_trace_time_ms >= 0.0
     assert stats.provider_metrics["provider_name"] == "FakeGPU"
+    assert stats.gpu_finished_trace_count == 4
+    assert stats.cpu_finished_trace_count == 0
+    assert stats.gpu_sink_trace_count == 0
+    assert stats.cpu_sink_trace_count == 0
 
 
 def test_adaptive_trace_backend_uses_cpu_when_request_is_too_small() -> None:
@@ -463,6 +467,10 @@ def test_hybrid_trace_backend_merges_gpu_prefix_and_cpu_tail() -> None:
     assert stats.gpu_request_count == 1
     assert stats.cpu_request_count == 1
     assert "handed 1 survivors to the CPU tail" in (stats.gpu_dispatch_reason or "")
+    assert stats.gpu_finished_trace_count == 1
+    assert stats.cpu_finished_trace_count == 1
+    assert stats.gpu_sink_trace_count == 1
+    assert stats.cpu_sink_trace_count == 0
     assert stats.gpu_completed_trace_count == 1
     assert stats.cpu_survivor_trace_count == 1
     assert stats.gpu_prefix_time_ms >= 0.0

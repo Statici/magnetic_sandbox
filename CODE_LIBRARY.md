@@ -68,6 +68,7 @@ retired.
   - `MAGNETIC_SANDBOX_OT_mark_active_as_magnet`: tags the active object as a source
   - `MAGNETIC_SANDBOX_OT_unmark_active_as_magnet`: removes source tagging
   - `MAGNETIC_SANDBOX_OT_refresh_field`: manual cold-rebuild operator that clears the preview trace cache before rebuilding
+  - `MAGNETIC_SANDBOX_OT_metric_help`: tooltip-backed no-op operator used to attach hover explanations to performance metrics rows
   - `MAGNETIC_SANDBOX_OT_select_previous_build` / `MAGNETIC_SANDBOX_OT_select_next_build`: navigate the in-memory performance-history selection without rebuilding the field
 - [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
   - `VIEW3D_PT_magnetic_sandbox`: top-level shell panel in the `Magnetics` sidebar
@@ -77,7 +78,7 @@ retired.
   - `VIEW3D_PT_magnetic_sandbox_visualization_ring_styles`: ring styles subsection
   - `VIEW3D_PT_magnetic_sandbox_active_object`: magnet controls section for the active object
   - `VIEW3D_PT_magnetic_sandbox_performance`: performance settings parent panel, with nested dispatch/GPU Auto/GPU Epoch/Hybrid subsections
-  - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with nested diagnostics/timings/trace/epoch subsections and build-history navigation
+  - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with nested diagnostics/timings/trace/epoch subsections, build-history navigation, and hoverable metric explanations
 - [magnetic_sandbox/handlers.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/handlers.py)
   - `magnetic_sandbox_load_post()`: clears transient preview state on file load
   - `magnetic_sandbox_depsgraph_update_post()`: marks preview dirty only for relevant source-object transform and geometry changes

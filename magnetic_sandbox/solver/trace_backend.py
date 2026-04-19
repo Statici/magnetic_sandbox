@@ -125,6 +125,10 @@ class FieldLineTraceStats:
     gpu_trace_time_ms: float = 0.0
     gpu_prefix_time_ms: float = 0.0
     cpu_tail_time_ms: float = 0.0
+    gpu_finished_trace_count: int = 0
+    cpu_finished_trace_count: int = 0
+    gpu_sink_trace_count: int = 0
+    cpu_sink_trace_count: int = 0
     gpu_completed_trace_count: int = 0
     cpu_survivor_trace_count: int = 0
     provider_metrics: dict[str, Any] = field(default_factory=dict)
@@ -209,6 +213,8 @@ class DirectFieldLineTraceBackend:
             parallel=False,
             trace_time_ms=elapsed_ms,
             cpu_time_ms=elapsed_ms,
+            cpu_finished_trace_count=len(trace_records),
+            cpu_sink_trace_count=_count_sink_traces(trace_records),
         )
         return FieldLineTraceResult(
             traces=trace_records
@@ -227,6 +233,8 @@ class DirectFieldLineTraceBackend:
         parallel: bool,
         trace_time_ms: float,
         cpu_time_ms: float,
+        cpu_finished_trace_count: int,
+        cpu_sink_trace_count: int,
     ) -> None:
         self._stats = FieldLineTraceStats(
             request_count=self._stats.request_count + 1,
@@ -240,6 +248,8 @@ class DirectFieldLineTraceBackend:
             cpu_request_count=self._stats.cpu_request_count + 1,
             total_trace_time_ms=self._stats.total_trace_time_ms + trace_time_ms,
             cpu_trace_time_ms=self._stats.cpu_trace_time_ms + cpu_time_ms,
+            cpu_finished_trace_count=self._stats.cpu_finished_trace_count + cpu_finished_trace_count,
+            cpu_sink_trace_count=self._stats.cpu_sink_trace_count + cpu_sink_trace_count,
             backend_name=type(self).__name__,
         )
 
@@ -272,6 +282,8 @@ class ParallelFieldLineTraceBackend:
                 parallel=False,
                 trace_time_ms=0.0,
                 cpu_time_ms=0.0,
+                cpu_finished_trace_count=0,
+                cpu_sink_trace_count=0,
             )
             return FieldLineTraceResult(traces=())
 
@@ -291,6 +303,8 @@ class ParallelFieldLineTraceBackend:
                 parallel=False,
                 trace_time_ms=elapsed_ms,
                 cpu_time_ms=elapsed_ms,
+                cpu_finished_trace_count=len(trace_records),
+                cpu_sink_trace_count=_count_sink_traces(trace_records),
             )
             if self._parallel_unavailable:
                 self._record_fallback()
@@ -315,6 +329,8 @@ class ParallelFieldLineTraceBackend:
                 parallel=False,
                 trace_time_ms=elapsed_ms,
                 cpu_time_ms=elapsed_ms,
+                cpu_finished_trace_count=len(trace_records),
+                cpu_sink_trace_count=_count_sink_traces(trace_records),
             )
             self._record_fallback()
             return FieldLineTraceResult(traces=trace_records)
@@ -356,6 +372,8 @@ class ParallelFieldLineTraceBackend:
                 parallel=False,
                 trace_time_ms=elapsed_ms,
                 cpu_time_ms=elapsed_ms,
+                cpu_finished_trace_count=len(fallback_records),
+                cpu_sink_trace_count=_count_sink_traces(fallback_records),
             )
             self._record_fallback()
             return FieldLineTraceResult(traces=fallback_records)
@@ -367,6 +385,8 @@ class ParallelFieldLineTraceBackend:
             parallel=True,
             trace_time_ms=elapsed_ms,
             cpu_time_ms=elapsed_ms,
+            cpu_finished_trace_count=len(trace_records),
+            cpu_sink_trace_count=_count_sink_traces(trace_records),
         )
 
         return FieldLineTraceResult(traces=tuple(trace_records))
@@ -399,6 +419,8 @@ class ParallelFieldLineTraceBackend:
         parallel: bool,
         trace_time_ms: float,
         cpu_time_ms: float,
+        cpu_finished_trace_count: int,
+        cpu_sink_trace_count: int,
     ) -> None:
         self._stats = FieldLineTraceStats(
             request_count=self._stats.request_count + 1,
@@ -412,6 +434,8 @@ class ParallelFieldLineTraceBackend:
             cpu_request_count=self._stats.cpu_request_count + 1,
             total_trace_time_ms=self._stats.total_trace_time_ms + trace_time_ms,
             cpu_trace_time_ms=self._stats.cpu_trace_time_ms + cpu_time_ms,
+            cpu_finished_trace_count=self._stats.cpu_finished_trace_count + cpu_finished_trace_count,
+            cpu_sink_trace_count=self._stats.cpu_sink_trace_count + cpu_sink_trace_count,
             backend_name=type(self).__name__,
         )
 
@@ -428,6 +452,8 @@ class ParallelFieldLineTraceBackend:
             cpu_request_count=self._stats.cpu_request_count,
             total_trace_time_ms=self._stats.total_trace_time_ms,
             cpu_trace_time_ms=self._stats.cpu_trace_time_ms,
+            cpu_finished_trace_count=self._stats.cpu_finished_trace_count,
+            cpu_sink_trace_count=self._stats.cpu_sink_trace_count,
             backend_name=type(self).__name__,
         )
 
@@ -471,6 +497,10 @@ class AdaptiveFieldLineTraceBackend:
         self._gpu_trace_time_ms = 0.0
         self._gpu_prefix_time_ms = 0.0
         self._cpu_tail_time_ms = 0.0
+        self._gpu_finished_trace_count = 0
+        self._cpu_finished_trace_count = 0
+        self._gpu_sink_trace_count = 0
+        self._cpu_sink_trace_count = 0
         self._gpu_completed_trace_count = 0
         self._cpu_survivor_trace_count = 0
         self._provider_metrics: dict[str, Any] = {}
@@ -501,6 +531,8 @@ class AdaptiveFieldLineTraceBackend:
                 self._completed_trace_count += len(result.traces)
                 self._gpu_trace_time_ms += gpu_elapsed_ms
                 self._total_trace_time_ms += (perf_counter() - request_start) * 1000.0
+                self._gpu_finished_trace_count += len(result.traces)
+                self._gpu_sink_trace_count += _count_sink_traces(result.traces)
                 self._gpu_completed_trace_count += len(result.traces)
                 get_provider_metrics = getattr(self.gpu_provider, "get_last_trace_metrics", None)
                 if callable(get_provider_metrics):
@@ -524,6 +556,8 @@ class AdaptiveFieldLineTraceBackend:
         cpu_elapsed_ms = (perf_counter() - cpu_start) * 1000.0
         self._completed_trace_count += len(result.traces)
         self._cpu_trace_time_ms += cpu_elapsed_ms
+        self._cpu_finished_trace_count += len(result.traces)
+        self._cpu_sink_trace_count += _count_sink_traces(result.traces)
         self._total_trace_time_ms += (perf_counter() - request_start) * 1000.0
         return result
 
@@ -544,6 +578,10 @@ class AdaptiveFieldLineTraceBackend:
         self._gpu_trace_time_ms = 0.0
         self._gpu_prefix_time_ms = 0.0
         self._cpu_tail_time_ms = 0.0
+        self._gpu_finished_trace_count = 0
+        self._cpu_finished_trace_count = 0
+        self._gpu_sink_trace_count = 0
+        self._cpu_sink_trace_count = 0
         self._gpu_completed_trace_count = 0
         self._cpu_survivor_trace_count = 0
         self._provider_metrics = {}
@@ -593,6 +631,10 @@ class AdaptiveFieldLineTraceBackend:
             gpu_trace_time_ms=self._gpu_trace_time_ms,
             gpu_prefix_time_ms=self._gpu_prefix_time_ms,
             cpu_tail_time_ms=self._cpu_tail_time_ms,
+            gpu_finished_trace_count=self._gpu_finished_trace_count,
+            cpu_finished_trace_count=self._cpu_finished_trace_count,
+            gpu_sink_trace_count=self._gpu_sink_trace_count,
+            cpu_sink_trace_count=self._cpu_sink_trace_count,
             gpu_completed_trace_count=self._gpu_completed_trace_count,
             cpu_survivor_trace_count=self._cpu_survivor_trace_count,
             provider_metrics=dict(self._provider_metrics),
@@ -720,7 +762,14 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
                     )
 
                 cpu_survivor_count = sum(len(group) for group in survivor_groups.values())
+                gpu_sink_count = sum(
+                    1
+                    for prefix_record in prefix_records
+                    if prefix_record.finished and prefix_record.stop_reason == FieldLineTraceStopReason.SINK
+                )
                 self._gpu_completed_trace_count += gpu_completed_count
+                self._gpu_finished_trace_count += gpu_completed_count
+                self._gpu_sink_trace_count += gpu_sink_count
                 self._cpu_survivor_trace_count += cpu_survivor_count
 
                 for remaining_steps, group in survivor_groups.items():
@@ -743,6 +792,8 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
                     cpu_tail_elapsed_ms = (perf_counter() - cpu_tail_start) * 1000.0
                     self._cpu_tail_time_ms += cpu_tail_elapsed_ms
                     self._cpu_trace_time_ms += cpu_tail_elapsed_ms
+                    self._cpu_finished_trace_count += len(tail_result.traces)
+                    self._cpu_sink_trace_count += _count_sink_traces(tail_result.traces)
                     for (trace_index, prefix_record, _continuation_trace), tail_record in zip(
                         group,
                         tail_result.traces,
@@ -782,6 +833,8 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
         cpu_elapsed_ms = (perf_counter() - cpu_start) * 1000.0
         self._completed_trace_count += len(result.traces)
         self._cpu_trace_time_ms += cpu_elapsed_ms
+        self._cpu_finished_trace_count += len(result.traces)
+        self._cpu_sink_trace_count += _count_sink_traces(result.traces)
         self._total_trace_time_ms += (perf_counter() - request_start) * 1000.0
         return result
 
@@ -1796,6 +1849,11 @@ def _merge_prefix_and_tail_trace_records(
         visible_points=merged_visible_points,
         stop_reason=tail_record.stop_reason,
     )
+
+
+def _count_sink_traces(records: tuple[FieldLineTraceRecord, ...] | list[FieldLineTraceRecord]) -> int:
+    """Return how many completed trace records stopped because they hit a sink."""
+    return sum(1 for record in records if record.stop_reason == FieldLineTraceStopReason.SINK)
 
 
 def _stop_reason_from_code(stop_reason_code: int) -> FieldLineTraceStopReason:

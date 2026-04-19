@@ -43,6 +43,18 @@ def _format_ms(value: float | int | None) -> str:
     return f"{float(value or 0.0):.2f} ms"
 
 
+def _draw_metric_row(layout, label: str, value, metric_key: str) -> None:
+    """Draw one hoverable metric row with a tooltip-backed no-op operator."""
+    row = layout.row(align=True)
+    operator = row.operator(
+        "magnetic_sandbox.metric_help",
+        text=f"{label}: {value}",
+        icon="INFO",
+        emboss=False,
+    )
+    operator.metric_key = metric_key
+
+
 def _draw_ring_styles(layout, scene_settings) -> None:
     """Draw the explicit ring-count color/cap controls."""
     style_box = layout.box()
@@ -430,49 +442,94 @@ class VIEW3D_PT_magnetic_sandbox_metrics_diagnostics(_MetricsSubpanel):
         settings_summary = record.settings_summary
 
         layout.use_property_split = True
-        layout.label(text=f"Timestamp: {record.timestamp_utc}")
-        layout.label(text=f"Revision: {record.revision}")
-        layout.label(text=f"Trace Path: {diagnostics.get('trace_path', 'Unknown')}")
-        layout.label(text=f"Backend: {diagnostics.get('trace_backend', 'Unknown')}")
+        _draw_metric_row(layout, "Timestamp", record.timestamp_utc, "timestamp_utc")
+        _draw_metric_row(layout, "Revision", record.revision, "revision")
+        _draw_metric_row(layout, "Trace Path", diagnostics.get("trace_path", "Unknown"), "trace_path")
+        _draw_metric_row(layout, "Backend", diagnostics.get("trace_backend", "Unknown"), "trace_backend")
         if diagnostics.get("provider_name"):
-            layout.label(text=f"GPU Provider: {diagnostics.get('provider_name')}")
+            _draw_metric_row(layout, "GPU Provider", diagnostics.get("provider_name"), "gpu_provider")
         if diagnostics.get("gpu_available") is not None:
-            layout.label(text=f"GPU Available: {'Yes' if diagnostics.get('gpu_available') else 'No'}")
+            _draw_metric_row(
+                layout,
+                "GPU Available",
+                "Yes" if diagnostics.get("gpu_available") else "No",
+                "gpu_available",
+            )
         if diagnostics.get("gpu_unavailable_reason"):
-            layout.label(text=f"GPU Reason: {diagnostics.get('gpu_unavailable_reason')}")
+            _draw_metric_row(layout, "GPU Reason", diagnostics.get("gpu_unavailable_reason"), "gpu_reason")
         if diagnostics.get("gpu_dispatch_reason"):
-            layout.label(text=f"Dispatch: {diagnostics.get('gpu_dispatch_reason')}")
-        layout.label(
-            text=(
-                f"Quality: {settings_summary.get('quality_mode', 'BALANCED')} | "
-                f"Workers: {settings_summary.get('worker_count', 1)}"
-            )
+            _draw_metric_row(layout, "Dispatch", diagnostics.get("gpu_dispatch_reason"), "dispatch_reason")
+        _draw_metric_row(
+            layout,
+            "Quality",
+            settings_summary.get("quality_mode", "BALANCED"),
+            "quality_mode",
         )
-        layout.label(
-            text=(
-                f"Acceleration: {settings_summary.get('acceleration_mode', 'AUTO')} | "
-                f"GPU Strategy: {settings_summary.get('gpu_strategy', 'AUTO')}"
-            )
+        _draw_metric_row(
+            layout,
+            "Worker Count",
+            settings_summary.get("worker_count", 1),
+            "worker_count",
         )
-        layout.label(
-            text=(
-                f"Backend Requests: {preview_build_stats.get('backend_request_count', 0)} | "
-                f"Traced Seeds: {preview_build_stats.get('traced_seed_count', 0)}"
-            )
+        _draw_metric_row(
+            layout,
+            "Acceleration Mode",
+            settings_summary.get("acceleration_mode", "AUTO"),
+            "acceleration_mode",
         )
-        layout.label(
-            text=(
-                f"GPU Requests: {trace_backend_stats.get('gpu_request_count', 0)} | "
-                f"CPU Requests: {trace_backend_stats.get('cpu_request_count', 0)} | "
-                f"Fallbacks: {diagnostics.get('fallback_request_count', 0)}"
-            )
+        _draw_metric_row(
+            layout,
+            "GPU Strategy",
+            settings_summary.get("gpu_strategy", "AUTO"),
+            "gpu_strategy",
         )
-        layout.label(
-            text=(
-                f"New: {preview_build_stats.get('new_trace_count', 0)} | "
-                f"Extended: {preview_build_stats.get('extended_trace_count', 0)} | "
-                f"Reused: {preview_build_stats.get('reused_trace_count', 0)}"
-            )
+        _draw_metric_row(
+            layout,
+            "Backend Requests",
+            preview_build_stats.get("backend_request_count", 0),
+            "backend_request_count",
+        )
+        _draw_metric_row(
+            layout,
+            "Traced Seeds",
+            preview_build_stats.get("traced_seed_count", 0),
+            "traced_seed_count",
+        )
+        _draw_metric_row(
+            layout,
+            "GPU Requests",
+            trace_backend_stats.get("gpu_request_count", 0),
+            "gpu_request_count",
+        )
+        _draw_metric_row(
+            layout,
+            "CPU Requests",
+            trace_backend_stats.get("cpu_request_count", 0),
+            "cpu_request_count",
+        )
+        _draw_metric_row(
+            layout,
+            "Fallbacks",
+            diagnostics.get("fallback_request_count", 0),
+            "fallback_request_count",
+        )
+        _draw_metric_row(
+            layout,
+            "New Traces",
+            preview_build_stats.get("new_trace_count", 0),
+            "new_trace_count",
+        )
+        _draw_metric_row(
+            layout,
+            "Extended Traces",
+            preview_build_stats.get("extended_trace_count", 0),
+            "extended_trace_count",
+        )
+        _draw_metric_row(
+            layout,
+            "Reused Traces",
+            preview_build_stats.get("reused_trace_count", 0),
+            "reused_trace_count",
         )
 
 
@@ -493,22 +550,22 @@ class VIEW3D_PT_magnetic_sandbox_metrics_timings(_MetricsSubpanel):
 
         timings = record.timings_ms
         layout.use_property_split = True
-        layout.label(text=f"Total Rebuild: {_format_ms(timings.get('total_rebuild_ms'))}")
-        layout.label(text=f"Scene Extraction: {_format_ms(timings.get('scene_extraction_ms'))}")
-        layout.label(text=f"Settings Translation: {_format_ms(timings.get('settings_translation_ms'))}")
-        layout.label(text=f"Backend Selection: {_format_ms(timings.get('backend_selection_ms'))}")
-        layout.label(text=f"Preview Total: {_format_ms(timings.get('preview_total_ms'))}")
-        layout.label(text=f"Seed/Sink Generation: {_format_ms(timings.get('seed_sink_generation_ms'))}")
-        layout.label(text=f"Pending Trace Construction: {_format_ms(timings.get('pending_trace_construction_ms'))}")
-        layout.label(text=f"Preview Trace Backend: {_format_ms(timings.get('preview_trace_backend_ms'))}")
-        layout.label(text=f"Visibility Refresh: {_format_ms(timings.get('visibility_refresh_ms'))}")
-        layout.label(text=f"Geometry Build: {_format_ms(timings.get('geometry_build_ms'))}")
-        layout.label(text=f"Draw Groups: {_format_ms(timings.get('draw_group_build_ms'))}")
-        layout.label(text=f"Trace Backend Total: {_format_ms(timings.get('trace_backend_total_ms'))}")
-        layout.label(text=f"Trace Backend CPU: {_format_ms(timings.get('trace_backend_cpu_ms'))}")
-        layout.label(text=f"Trace Backend GPU: {_format_ms(timings.get('trace_backend_gpu_ms'))}")
-        layout.label(text=f"GPU Prefix: {_format_ms(timings.get('trace_backend_gpu_prefix_ms'))}")
-        layout.label(text=f"CPU Tail: {_format_ms(timings.get('trace_backend_cpu_tail_ms'))}")
+        _draw_metric_row(layout, "Total Rebuild", _format_ms(timings.get("total_rebuild_ms")), "total_rebuild_ms")
+        _draw_metric_row(layout, "Scene Extraction", _format_ms(timings.get("scene_extraction_ms")), "scene_extraction_ms")
+        _draw_metric_row(layout, "Settings Translation", _format_ms(timings.get("settings_translation_ms")), "settings_translation_ms")
+        _draw_metric_row(layout, "Backend Selection", _format_ms(timings.get("backend_selection_ms")), "backend_selection_ms")
+        _draw_metric_row(layout, "Preview Total", _format_ms(timings.get("preview_total_ms")), "preview_total_ms")
+        _draw_metric_row(layout, "Seed/Sink Generation", _format_ms(timings.get("seed_sink_generation_ms")), "seed_sink_generation_ms")
+        _draw_metric_row(layout, "Pending Trace Construction", _format_ms(timings.get("pending_trace_construction_ms")), "pending_trace_construction_ms")
+        _draw_metric_row(layout, "Preview Trace Backend", _format_ms(timings.get("preview_trace_backend_ms")), "preview_trace_backend_ms")
+        _draw_metric_row(layout, "Visibility Refresh", _format_ms(timings.get("visibility_refresh_ms")), "visibility_refresh_ms")
+        _draw_metric_row(layout, "Geometry Build", _format_ms(timings.get("geometry_build_ms")), "geometry_build_ms")
+        _draw_metric_row(layout, "Draw Groups", _format_ms(timings.get("draw_group_build_ms")), "draw_group_build_ms")
+        _draw_metric_row(layout, "Trace Backend Total", _format_ms(timings.get("trace_backend_total_ms")), "trace_backend_total_ms")
+        _draw_metric_row(layout, "Trace Backend CPU", _format_ms(timings.get("trace_backend_cpu_ms")), "trace_backend_cpu_ms")
+        _draw_metric_row(layout, "Trace Backend GPU", _format_ms(timings.get("trace_backend_gpu_ms")), "trace_backend_gpu_ms")
+        _draw_metric_row(layout, "GPU Prefix", _format_ms(timings.get("trace_backend_gpu_prefix_ms")), "trace_backend_gpu_prefix_ms")
+        _draw_metric_row(layout, "CPU Tail", _format_ms(timings.get("trace_backend_cpu_tail_ms")), "trace_backend_cpu_tail_ms")
 
 
 class VIEW3D_PT_magnetic_sandbox_metrics_trace_stats(_MetricsSubpanel):
@@ -532,32 +589,21 @@ class VIEW3D_PT_magnetic_sandbox_metrics_trace_stats(_MetricsSubpanel):
         scene_summary = record.scene_summary
 
         layout.use_property_split = True
-        layout.label(
-            text=(
-                f"Sources: {scene_summary.get('source_count', 0)} | "
-                f"Lines: {scene_summary.get('line_count', 0)} | "
-                f"Seeds: {scene_summary.get('seed_count', 0)}"
-            )
-        )
-        layout.label(text=f"Total Raw Steps: {trace_stats.get('total_raw_step_count', 0)}")
-        layout.label(text=f"Mean Raw Steps: {float(trace_stats.get('mean_raw_step_count', 0.0)):.2f}")
-        layout.label(text=f"P50 Raw Steps: {trace_stats.get('p50_raw_step_count', 0)}")
-        layout.label(text=f"P95 Raw Steps: {trace_stats.get('p95_raw_step_count', 0)}")
-        layout.label(text=f"Sink Hits: {trace_stats.get('sink_hit_trace_count', 0)}")
-        layout.label(
-            text=(
-                f"GPU Completed: {trace_backend_stats.get('gpu_completed_trace_count', 0)} | "
-                f"CPU Survivors: {trace_backend_stats.get('cpu_survivor_trace_count', 0)}"
-            )
-        )
-        layout.label(
-            text=(
-                f"Stop Reasons: "
-                f"Max {stop_reason_counts.get('max_steps', 0)}, "
-                f"Weak {stop_reason_counts.get('weak_field', 0)}, "
-                f"Sink {stop_reason_counts.get('sink', 0)}"
-            )
-        )
+        _draw_metric_row(layout, "Sources", scene_summary.get("source_count", 0), "source_count")
+        _draw_metric_row(layout, "Lines", scene_summary.get("line_count", 0), "line_count")
+        _draw_metric_row(layout, "Seeds", scene_summary.get("seed_count", 0), "seed_count")
+        _draw_metric_row(layout, "Total Raw Steps", trace_stats.get("total_raw_step_count", 0), "total_raw_step_count")
+        _draw_metric_row(layout, "Mean Raw Steps", f"{float(trace_stats.get('mean_raw_step_count', 0.0)):.2f}", "mean_raw_step_count")
+        _draw_metric_row(layout, "P50 Raw Steps", trace_stats.get("p50_raw_step_count", 0), "p50_raw_step_count")
+        _draw_metric_row(layout, "P95 Raw Steps", trace_stats.get("p95_raw_step_count", 0), "p95_raw_step_count")
+        _draw_metric_row(layout, "Sink Hits", trace_stats.get("sink_hit_trace_count", 0), "sink_hit_trace_count")
+        _draw_metric_row(layout, "GPU Sink Hits", trace_backend_stats.get("gpu_sink_trace_count", 0), "gpu_sink_trace_count")
+        _draw_metric_row(layout, "CPU Sink Hits", trace_backend_stats.get("cpu_sink_trace_count", 0), "cpu_sink_trace_count")
+        _draw_metric_row(layout, "GPU Finished", trace_backend_stats.get("gpu_finished_trace_count", 0), "gpu_finished_trace_count")
+        _draw_metric_row(layout, "CPU Finished", trace_backend_stats.get("cpu_finished_trace_count", 0), "cpu_finished_trace_count")
+        _draw_metric_row(layout, "Stop Max Steps", stop_reason_counts.get("max_steps", 0), "stop_max_steps_count")
+        _draw_metric_row(layout, "Stop Weak Field", stop_reason_counts.get("weak_field", 0), "stop_weak_field_count")
+        _draw_metric_row(layout, "Stop Sink", stop_reason_counts.get("sink", 0), "stop_sink_count")
 
 
 class VIEW3D_PT_magnetic_sandbox_metrics_epoch_stats(_MetricsSubpanel):
@@ -581,17 +627,17 @@ class VIEW3D_PT_magnetic_sandbox_metrics_epoch_stats(_MetricsSubpanel):
             return
 
         layout.use_property_split = True
-        layout.label(text=f"Epoch Count: {epoch_stats.get('epoch_count', 0)}")
+        _draw_metric_row(layout, "Epoch Count", epoch_stats.get("epoch_count", 0), "epoch_count")
         if epoch_stats.get("summation_provider_name"):
-            layout.label(text=f"Summation: {epoch_stats.get('summation_provider_name')}")
+            _draw_metric_row(layout, "Summation", epoch_stats.get("summation_provider_name"), "summation_provider_name")
         if epoch_stats.get("prefix_step_count") is not None:
-            layout.label(text=f"Prefix Step Count: {epoch_stats.get('prefix_step_count')}")
+            _draw_metric_row(layout, "Prefix Step Count", epoch_stats.get("prefix_step_count"), "prefix_step_count")
         active_counts = ", ".join(str(value) for value in epoch_stats.get("epoch_active_trace_counts", ()) or ())
         survivor_counts = ", ".join(str(value) for value in epoch_stats.get("epoch_survivor_trace_counts", ()) or ())
         if active_counts:
-            layout.label(text=f"Epoch Active: {active_counts}")
+            _draw_metric_row(layout, "Epoch Active", active_counts, "epoch_active_trace_counts")
         if survivor_counts:
-            layout.label(text=f"Epoch Survivors: {survivor_counts}")
+            _draw_metric_row(layout, "Epoch Survivors", survivor_counts, "epoch_survivor_trace_counts")
 
 
 CLASSES = (
