@@ -36,10 +36,12 @@
 - the Blender UI now exposes an `Acceleration` control so the adaptive backend can stay on CPU, choose automatically, or prefer the optional GPU path
 - the first adaptive CPU/GPU complete-trace backend is now integrated, with CuPy/CUDA as the first optional provider and CPU fallback preserved behind the same trace API
 - the CuPy path now has both trace-parallel and tiled field-summation providers behind the same adaptive backend seam
+- the CuPy path now also has an epoch-compaction provider that keeps a dense active frontier between short batches of GPU steps
 - the first unrestricted CuPy smoke test now matches the CPU trace reference to floating-point noise on this machine
 - the first multicore trace performance report now exists in [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
-- the regenerated outside-sandbox multicore trace report now shows the latest adaptive-backend build still scaling well, with 16 workers currently best at 4 and 8 magnets and effectively tied with 20 workers at 32 magnets on this machine
+- the regenerated outside-sandbox multicore trace report now shows the latest adaptive-backend build still scaling well, with 16 workers currently best at 4 magnets and 20 workers currently best at 8 and 32 magnets on this machine
 - the stale 256-magnet AUTO GPU cutoff has been removed, and the Blender debug readout now reports the last GPU dispatch reason directly
+- the epoch-compaction GPU report now shows the new provider beating the 20-worker CPU baseline earlier than the non-compacting GPU paths in the heaviest measured cases
 - the first outside-sandbox GPU trace comparison report now exists in [magsim_gpu_trace_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_gpu_trace_perf_tests.md), comparing CPU multicore, GPU trace-parallel, and GPU tiled uncached trace requests
 - compatible field-line previews now cache raw trace steps by stable logical trace id so max-step, seed-count, and sink changes can reuse or extend existing traces instead of retracing whole lines
 - source-affecting scene properties now explicitly invalidate the preview, and the depsgraph handler is filtered down to source-object transform and geometry changes
@@ -60,7 +62,7 @@
 - Specify scene settings: resolution, quality, preview fidelity, update mode, cache behavior
 - Decide which first regular non-tracing sampled-field hot path should be moved behind the batch field-evaluation seam
 - Decide which cache-aware dispatch inputs matter most for GPU selection after the current benchmark pass: trace count, max-step upper bounds, magnet count, ring-layout heuristics, or measured survivor prefixes
-- Decide whether the next GPU investment should be lower-level field-summation work, epoch-based survivor compaction, or both
+- Decide whether the next GPU investment should be lower-level field-summation work, a GPU-prefix/CPU-tail handoff after the epoch pass, or both
 - Decide how provider selection should work once there is more than one GPU backend family available
 - Decide how live updates should work during object transforms
 - Decide what is baked geometry versus temporary viewport overlay

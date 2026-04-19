@@ -18,6 +18,7 @@ from magnetic_sandbox.solver.preview_lines import (
 )
 from magnetic_sandbox.solver.trace_backend import (
     CuPyFieldLineTraceProvider,
+    EpochCompactionCuPyFieldLineTraceProvider,
     FieldLineTraceRequest,
     ParallelFieldLineTraceBackend,
     TiledCuPyFieldLineTraceProvider,
@@ -33,10 +34,12 @@ WARMUP_RUNS = 1
 TRACE_STRATEGY_CPU = "CPU multicore"
 TRACE_STRATEGY_GPU_TRACE_PARALLEL = "GPU trace-parallel"
 TRACE_STRATEGY_GPU_TILED = "GPU tiled"
+TRACE_STRATEGY_GPU_EPOCH = "GPU epoch"
 TRACE_STRATEGY_ORDER = (
     TRACE_STRATEGY_CPU,
     TRACE_STRATEGY_GPU_TRACE_PARALLEL,
     TRACE_STRATEGY_GPU_TILED,
+    TRACE_STRATEGY_GPU_EPOCH,
 )
 DEFAULT_SETTINGS = FieldLineSettings(step_size=0.25, max_steps=96, min_field_strength=0.0)
 DEFAULT_PREVIEW_PARAMETERS = FieldLinePreviewParameters(
@@ -76,10 +79,12 @@ def run_gpu_trace_benchmarks(
     cpu_backend = ParallelFieldLineTraceBackend(max_workers=CPU_WORKER_COUNT)
     trace_parallel_provider = TraceParallelCuPyFieldLineTraceProvider()
     tiled_provider = TiledCuPyFieldLineTraceProvider()
+    epoch_provider = EpochCompactionCuPyFieldLineTraceProvider()
     strategy_runners = (
         (TRACE_STRATEGY_CPU, cpu_backend),
         (TRACE_STRATEGY_GPU_TRACE_PARALLEL, trace_parallel_provider),
         (TRACE_STRATEGY_GPU_TILED, tiled_provider),
+        (TRACE_STRATEGY_GPU_EPOCH, epoch_provider),
     )
     results: list[GPUTraceBenchmarkResult] = []
 
@@ -172,8 +177,8 @@ def write_gpu_trace_report(
             [
                 f"## {magnet_count} Magnets",
                 "",
-                "| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | Fastest | Best Speedup vs CPU | Notes |",
-                "| ---: | ---: | ---: | ---: | --- | ---: | --- |",
+                "| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | GPU Epoch (s) | Fastest | Best Speedup vs CPU | Notes |",
+                "| ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
             ]
         )
         for seeds_per_magnet in SEEDS_PER_MAGNET_COUNTS:
@@ -185,6 +190,7 @@ def write_gpu_trace_report(
             cpu_result = scenario[TRACE_STRATEGY_CPU]
             trace_parallel_result = scenario[TRACE_STRATEGY_GPU_TRACE_PARALLEL]
             tiled_result = scenario[TRACE_STRATEGY_GPU_TILED]
+            epoch_result = scenario[TRACE_STRATEGY_GPU_EPOCH]
             fastest_result = min(scenario.values(), key=lambda result: result.runtime_seconds)
             lines.append(
                 "| "
@@ -192,6 +198,7 @@ def write_gpu_trace_report(
                 f"{cpu_result.runtime_seconds:.6f} | "
                 f"{trace_parallel_result.runtime_seconds:.6f} | "
                 f"{tiled_result.runtime_seconds:.6f} | "
+                f"{epoch_result.runtime_seconds:.6f} | "
                 f"{fastest_result.strategy} | "
                 f"{fastest_result.speedup_vs_cpu:.3f}x | "
                 f"{fastest_result.notes} |"
@@ -205,6 +212,7 @@ def gpu_trace_benchmarks_available() -> str | None:
     """Return ``None`` when GPU trace benchmarks can run, else a skip reason."""
     trace_parallel_provider = TraceParallelCuPyFieldLineTraceProvider()
     tiled_provider = TiledCuPyFieldLineTraceProvider()
+    epoch_provider = EpochCompactionCuPyFieldLineTraceProvider()
     if not trace_parallel_provider.is_available():
         return "CuPy GPU trace provider is unavailable on this host."
     try:
@@ -216,6 +224,7 @@ def gpu_trace_benchmarks_available() -> str | None:
         )
         trace_parallel_provider.trace_field_lines(request)
         tiled_provider.trace_field_lines(request)
+        epoch_provider.trace_field_lines(request)
     except Exception as exc:
         return f"CuPy GPU trace benchmark smoke test failed: {exc}"
     return None
@@ -228,6 +237,7 @@ def _annotate_gpu_trace_scenario(
     cpu_result = scenario[TRACE_STRATEGY_CPU]
     trace_parallel_result = scenario[TRACE_STRATEGY_GPU_TRACE_PARALLEL]
     tiled_result = scenario[TRACE_STRATEGY_GPU_TILED]
+    epoch_result = scenario[TRACE_STRATEGY_GPU_EPOCH]
     fastest_strategy = min(results, key=lambda result: result.runtime_seconds).strategy
     annotated_results: list[GPUTraceBenchmarkResult] = []
 
@@ -250,6 +260,16 @@ def _annotate_gpu_trace_scenario(
                 notes.append("Tiled GPU overhead still outweighed reuse on this scenario.")
             if trace_parallel_result.runtime_seconds < result.runtime_seconds * 0.95:
                 notes.append("Trace-parallel stayed faster here; the extra tiling work did not pay for itself yet.")
+            if epoch_result.runtime_seconds < result.runtime_seconds * 0.95:
+                notes.append("Epoch compaction pulled ahead once early terminations were common enough to reward survivor shrinking.")
+        elif result.strategy == TRACE_STRATEGY_GPU_EPOCH:
+            if result.runtime_seconds < cpu_result.runtime_seconds:
+                notes.append("GPU epoch tracing beat the CPU once survivor compaction outweighed launch overhead.")
+            else:
+                notes.append("GPU epoch tracing did not yet amortize launch overhead on this scenario.")
+            best_non_epoch_gpu = min(trace_parallel_result.runtime_seconds, tiled_result.runtime_seconds)
+            if result.runtime_seconds < best_non_epoch_gpu * 0.95:
+                notes.append("Epoch compaction improved on the non-compacting GPU strategies for this workload.")
 
         annotated_results.append(
             replace(
@@ -281,6 +301,12 @@ def _breakpoint_summary_lines(results: list[GPUTraceBenchmarkResult]) -> list[st
             magnet_count=magnet_count,
             baseline_strategy=TRACE_STRATEGY_GPU_TRACE_PARALLEL,
         )
+        epoch_breakpoint = _first_breakpoint(
+            results=results,
+            strategy=TRACE_STRATEGY_GPU_EPOCH,
+            magnet_count=magnet_count,
+            baseline_strategy=TRACE_STRATEGY_CPU,
+        )
         gpu_summary = (
             f"GPU trace-parallel first beat CPU multicore at {gpu_breakpoint} seeds/magnet."
             if gpu_breakpoint is not None
@@ -291,7 +317,12 @@ def _breakpoint_summary_lines(results: list[GPUTraceBenchmarkResult]) -> list[st
             if tiled_breakpoint is not None
             else "GPU tiled never beat GPU trace-parallel in the measured seed-count range."
         )
-        lines.append(f"- {magnet_count} magnets: {gpu_summary} {tiled_summary}")
+        epoch_summary = (
+            f"GPU epoch first beat CPU multicore at {epoch_breakpoint} seeds/magnet."
+            if epoch_breakpoint is not None
+            else "GPU epoch never beat CPU multicore in the measured seed-count range."
+        )
+        lines.append(f"- {magnet_count} magnets: {gpu_summary} {tiled_summary} {epoch_summary}")
     return lines
 
 

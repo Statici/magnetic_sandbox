@@ -13,43 +13,43 @@
 
 ## Breakpoint Summary
 
-- 4 magnets: GPU trace-parallel never beat CPU multicore in the measured seed-count range. GPU tiled first beat GPU trace-parallel at 20 seeds/magnet.
-- 8 magnets: GPU trace-parallel never beat CPU multicore in the measured seed-count range. GPU tiled first beat GPU trace-parallel at 32 seeds/magnet.
-- 20 magnets: GPU trace-parallel never beat CPU multicore in the measured seed-count range. GPU tiled first beat GPU trace-parallel at 1 seeds/magnet.
-- 32 magnets: GPU trace-parallel first beat CPU multicore at 32 seeds/magnet. GPU tiled never beat GPU trace-parallel in the measured seed-count range.
+- 4 magnets: GPU trace-parallel never beat CPU multicore in the measured seed-count range. GPU tiled first beat GPU trace-parallel at 1 seeds/magnet. GPU epoch never beat CPU multicore in the measured seed-count range.
+- 8 magnets: GPU trace-parallel never beat CPU multicore in the measured seed-count range. GPU tiled first beat GPU trace-parallel at 4 seeds/magnet. GPU epoch never beat CPU multicore in the measured seed-count range.
+- 20 magnets: GPU trace-parallel never beat CPU multicore in the measured seed-count range. GPU tiled first beat GPU trace-parallel at 32 seeds/magnet. GPU epoch never beat CPU multicore in the measured seed-count range.
+- 32 magnets: GPU trace-parallel first beat CPU multicore at 32 seeds/magnet. GPU tiled first beat GPU trace-parallel at 20 seeds/magnet. GPU epoch first beat CPU multicore at 20 seeds/magnet.
 
 ## 4 Magnets
 
-| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | Fastest | Best Speedup vs CPU | Notes |
-| ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 1 | 0.013762 | 1.238913 | 1.347099 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 4 | 0.013173 | 1.125338 | 1.368300 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 20 | 0.036404 | 1.175394 | 1.106162 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 32 | 0.035633 | 1.089135 | 1.066738 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | GPU Epoch (s) | Fastest | Best Speedup vs CPU | Notes |
+| ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 0.004969 | 1.110979 | 0.982118 | 0.982263 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 4 | 0.017252 | 0.987394 | 0.966960 | 0.806046 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 20 | 0.027812 | 0.979533 | 0.980986 | 0.830966 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 32 | 0.031674 | 0.973024 | 1.101963 | 0.961049 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
 
 ## 8 Magnets
 
-| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | Fastest | Best Speedup vs CPU | Notes |
-| ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 1 | 0.008835 | 1.024952 | 1.053788 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 4 | 0.018523 | 1.062502 | 1.273809 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 20 | 0.098119 | 1.299922 | 1.611525 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 32 | 0.180907 | 1.926977 | 1.500544 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | GPU Epoch (s) | Fastest | Best Speedup vs CPU | Notes |
+| ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 0.008005 | 1.080844 | 1.254612 | 1.473120 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 4 | 0.040003 | 1.686437 | 0.824674 | 0.654353 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 20 | 0.067976 | 0.944840 | 0.871877 | 0.795111 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 32 | 0.100718 | 0.949059 | 0.934117 | 0.743934 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
 
 ## 20 Magnets
 
-| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | Fastest | Best Speedup vs CPU | Notes |
-| ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 1 | 0.026307 | 0.986410 | 0.958272 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 4 | 0.082854 | 1.068962 | 1.032522 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 20 | 0.370434 | 1.015069 | 0.927006 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 32 | 0.580813 | 0.947548 | 0.968327 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | GPU Epoch (s) | Fastest | Best Speedup vs CPU | Notes |
+| ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 0.022914 | 0.800162 | 0.821203 | 0.696595 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 4 | 0.076616 | 0.819311 | 0.819364 | 0.702912 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 20 | 0.343777 | 0.833479 | 0.890512 | 0.742185 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 32 | 0.550689 | 1.369904 | 1.017026 | 0.918191 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
 
 ## 32 Magnets
 
-| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | Fastest | Best Speedup vs CPU | Notes |
-| ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 1 | 0.057121 | 0.843331 | 0.881199 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 4 | 0.196984 | 0.872074 | 0.913845 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 20 | 0.891387 | 0.952375 | 0.956899 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
-| 32 | 1.425591 | 0.962983 | 0.963698 | GPU trace-parallel | 1.480x | GPU beat the CPU once uncached trace parallelism outweighed dispatch overhead. |
+| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | GPU Epoch (s) | Fastest | Best Speedup vs CPU | Notes |
+| ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 0.054788 | 0.853958 | 1.019219 | 0.758681 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 4 | 0.185682 | 0.950072 | 0.982880 | 0.819020 | CPU multicore | 1.000x | CPU remained best; GPU launch and transfer overhead still outweighed uncached trace work. |
+| 20 | 0.907804 | 1.028950 | 0.955780 | 0.775522 | GPU epoch | 1.171x | GPU epoch tracing beat the CPU once survivor compaction outweighed launch overhead. Epoch compaction improved on the non-compacting GPU strategies for this workload. |
+| 32 | 1.397049 | 0.896006 | 0.927447 | 0.811768 | GPU epoch | 1.721x | GPU epoch tracing beat the CPU once survivor compaction outweighed launch overhead. Epoch compaction improved on the non-compacting GPU strategies for this workload. |

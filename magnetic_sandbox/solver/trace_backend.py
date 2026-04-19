@@ -14,6 +14,7 @@ The current implementation provides:
   processes so it can use multiple CPU cores in CPython
 - an optional adaptive backend that can route large uncached trace requests to
   a GPU provider while keeping CPU fallback and future provider portability
+  across direct, tiled, and epoch-compacted CuPy strategies
 """
 
 from __future__ import annotations
@@ -350,8 +351,8 @@ class AdaptiveFieldLineTraceBackend:
     """Route complete-trace jobs between CPU and an optional GPU provider.
 
     This backend is intentionally conservative. The current GPU provider is a
-    direct dipole sampler family with both trace-parallel and tiled
-    field-summation strategies. It still works best when there are many
+    direct dipole sampler family with trace-parallel, tiled, and
+    epoch-compacted strategies. It still works best when there are many
     uncached traces to advance; smaller jobs or requests that do not fit the
     current provider heuristics stay on the CPU backend.
     """
@@ -797,17 +798,9 @@ class TraceParallelCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider):
     provider_name = "CuPyCUDA.TraceParallel"
 
     def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
-        if int(points.shape[0]) == 0 or int(packed_sources.position_x.size) == 0:
-            return cupy.zeros((int(points.shape[0]), 3), dtype=dtype)
-
-        dx = points[:, 0:1] - packed_sources.position_x[None, :]
-        dy = points[:, 1:2] - packed_sources.position_y[None, :]
-        dz = points[:, 2:3] - packed_sources.position_z[None, :]
-        return _dipole_field_from_components(
+        return _sample_field_trace_parallel_impl(
             cupy,
-            dx=dx,
-            dy=dy,
-            dz=dz,
+            points=points,
             packed_sources=packed_sources,
             soften_radius=soften_radius,
             dtype=dtype,
@@ -824,48 +817,225 @@ class TiledCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider):
         self.tile_size = max(1, int(tile_size))
 
     def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
-        point_count = int(points.shape[0])
-        source_count = int(packed_sources.position_x.size)
-        if point_count == 0 or source_count == 0:
-            return cupy.zeros((point_count, 3), dtype=dtype)
+        return _sample_field_tiled_impl(
+            cupy,
+            points=points,
+            packed_sources=packed_sources,
+            soften_radius=soften_radius,
+            dtype=dtype,
+            tile_size=self.tile_size,
+        )
 
-        total = cupy.zeros((point_count, 3), dtype=dtype)
-        for start in range(0, source_count, self.tile_size):
-            stop = min(source_count, start + self.tile_size)
-            dx = points[:, 0:1] - packed_sources.position_x[None, start:stop]
-            dy = points[:, 1:2] - packed_sources.position_y[None, start:stop]
-            dz = points[:, 2:3] - packed_sources.position_z[None, start:stop]
-            tile_sources = _PackedDipoleSources(
-                position_x=packed_sources.position_x[start:stop],
-                position_y=packed_sources.position_y[start:stop],
-                position_z=packed_sources.position_z[start:stop],
-                moment_x=packed_sources.moment_x[start:stop],
-                moment_y=packed_sources.moment_y[start:stop],
-                moment_z=packed_sources.moment_z[start:stop],
-            )
-            total += _dipole_field_from_components(
+
+class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider):
+    """CuPy provider that compacts surviving traces between short GPU epochs."""
+
+    def __init__(
+        self,
+        dtype_name: str = "float64",
+        epoch_step_count: int = 8,
+        summation_strategy: str = "AUTO",
+        tiled_magnet_threshold: int = 32,
+        tile_size: int = 64,
+    ) -> None:
+        super().__init__(dtype_name=dtype_name)
+        self.epoch_step_count = max(1, int(epoch_step_count))
+        self.summation_strategy = summation_strategy
+        self.tiled_magnet_threshold = max(1, int(tiled_magnet_threshold))
+        self.tile_size = max(1, int(tile_size))
+        self._last_summation_provider_name = "CuPyCUDA.TraceParallel"
+
+    @property
+    def provider_name(self) -> str:
+        return f"CuPyCUDA.Epoch[{self._last_summation_provider_name}]"
+
+    def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
+        source_count = int(packed_sources.position_x.size)
+        if self.summation_strategy == "TILED":
+            self._last_summation_provider_name = "CuPyCUDA.Tiled"
+            return _sample_field_tiled_impl(
                 cupy,
-                dx=dx,
-                dy=dy,
-                dz=dz,
-                packed_sources=tile_sources,
+                points=points,
+                packed_sources=packed_sources,
+                soften_radius=soften_radius,
+                dtype=dtype,
+                tile_size=self.tile_size,
+            )
+        if self.summation_strategy == "TRACE_PARALLEL":
+            self._last_summation_provider_name = "CuPyCUDA.TraceParallel"
+            return _sample_field_trace_parallel_impl(
+                cupy,
+                points=points,
+                packed_sources=packed_sources,
                 soften_radius=soften_radius,
                 dtype=dtype,
             )
-        return total
+        if source_count >= self.tiled_magnet_threshold:
+            self._last_summation_provider_name = "CuPyCUDA.Tiled"
+            return _sample_field_tiled_impl(
+                cupy,
+                points=points,
+                packed_sources=packed_sources,
+                soften_radius=soften_radius,
+                dtype=dtype,
+                tile_size=self.tile_size,
+            )
+
+        self._last_summation_provider_name = "CuPyCUDA.TraceParallel"
+        return _sample_field_trace_parallel_impl(
+            cupy,
+            points=points,
+            packed_sources=packed_sources,
+            soften_radius=soften_radius,
+            dtype=dtype,
+        )
+
+    def _trace_trace_group(
+        self,
+        cupy,
+        traces: tuple[FieldLineTraceSeed, ...],
+        packed_sources: _PackedDipoleSources,
+        packed_sinks: _PackedSinkSet | None,
+        settings: FieldLineSettings,
+        soften_radius: float,
+        dtype,
+    ) -> tuple[FieldLineTraceRecord, ...]:
+        trace_count = len(traces)
+        if trace_count == 0:
+            return ()
+
+        max_steps = max(0, settings.max_steps)
+        positions = cupy.zeros((trace_count, max_steps + 1, 3), dtype=dtype)
+        seed_points = cupy.asarray([trace.seed for trace in traces], dtype=dtype)
+        positions[:, 0, :] = seed_points
+        step_counts = cupy.zeros(trace_count, dtype=cupy.int32)
+        stop_reasons = cupy.full(trace_count, _TRACE_STOP_REASON_MAX_STEPS, dtype=cupy.int8)
+        sink_hit_points = cupy.zeros((trace_count, 3), dtype=dtype)
+        sink_hit_mask = cupy.zeros(trace_count, dtype=cupy.bool_)
+        min_strength = float(settings.min_field_strength)
+
+        active_trace_indices = cupy.arange(trace_count, dtype=cupy.int32)
+        active_points = seed_points
+        active_directions = cupy.asarray(
+            [1.0 if trace.direction >= 0 else -1.0 for trace in traces],
+            dtype=dtype,
+        )
+        current_step = 0
+
+        while int(active_trace_indices.size) > 0 and current_step < max_steps:
+            epoch_limit = min(max_steps, current_step + self.epoch_step_count)
+            while int(active_trace_indices.size) > 0 and current_step < epoch_limit:
+                field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
+                field_strength = self._vector_length(cupy, field)
+                weak_mask = (
+                    field_strength < min_strength
+                    if min_strength > 0.0
+                    else cupy.zeros_like(field_strength, dtype=cupy.bool_)
+                )
+                if int(cupy.count_nonzero(weak_mask).item()) > 0:
+                    dead_indices = active_trace_indices[weak_mask]
+                    stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
+                    survivors_mask = ~weak_mask
+                    active_trace_indices = active_trace_indices[survivors_mask]
+                    active_points = active_points[survivors_mask]
+                    active_directions = active_directions[survivors_mask]
+                    field = field[survivors_mask]
+
+                if int(active_trace_indices.size) == 0:
+                    break
+
+                direction_vectors = self._normalize_vectors(cupy, field, dtype=dtype)
+                if settings.integrator == IntegratorMode.RK2:
+                    midpoint = active_points + direction_vectors * (
+                        0.5 * settings.step_size * active_directions[:, None]
+                    )
+                    midpoint_field = self._sample_field(
+                        cupy,
+                        midpoint,
+                        packed_sources,
+                        soften_radius,
+                        dtype=dtype,
+                    )
+                    midpoint_strength = self._vector_length(cupy, midpoint_field)
+                    weak_midpoint_mask = (
+                        midpoint_strength < min_strength
+                        if min_strength > 0.0
+                        else cupy.zeros_like(midpoint_strength, dtype=cupy.bool_)
+                    )
+                    if int(cupy.count_nonzero(weak_midpoint_mask).item()) > 0:
+                        dead_indices = active_trace_indices[weak_midpoint_mask]
+                        stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
+                        survivors_mask = ~weak_midpoint_mask
+                        active_trace_indices = active_trace_indices[survivors_mask]
+                        active_points = active_points[survivors_mask]
+                        active_directions = active_directions[survivors_mask]
+                        midpoint_field = midpoint_field[survivors_mask]
+
+                    if int(active_trace_indices.size) == 0:
+                        break
+
+                    direction_vectors = self._normalize_vectors(cupy, midpoint_field, dtype=dtype)
+
+                next_points = active_points + direction_vectors * (
+                    settings.step_size * active_directions[:, None]
+                )
+                positions[active_trace_indices, current_step + 1, :] = next_points
+                step_counts[active_trace_indices] = current_step + 1
+
+                hit_mask, hit_points = self._segment_sink_hits(
+                    cupy,
+                    start_points=active_points,
+                    end_points=next_points,
+                    packed_sinks=packed_sinks,
+                    dtype=dtype,
+                )
+                if int(cupy.count_nonzero(hit_mask).item()) > 0:
+                    hit_indices = active_trace_indices[hit_mask]
+                    stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
+                    sink_hit_mask[hit_indices] = True
+                    sink_hit_points[hit_indices] = hit_points[hit_mask]
+
+                survivors_mask = ~hit_mask
+                active_trace_indices = active_trace_indices[survivors_mask]
+                active_points = next_points[survivors_mask]
+                active_directions = active_directions[survivors_mask]
+                current_step += 1
+
+        positions_host = positions.get()
+        step_counts_host = step_counts.get().tolist()
+        stop_reason_codes = stop_reasons.get().tolist()
+        sink_hit_mask_host = sink_hit_mask.get().tolist()
+        sink_hit_points_host = sink_hit_points.get().tolist()
+        return tuple(
+            self._record_from_host_arrays(
+                positions_host=positions_host,
+                trace_index=trace_index,
+                step_count=step_count,
+                stop_reason_code=stop_reason_code,
+                sink_hit=sink_hit,
+                sink_hit_point=sink_hit_point,
+            )
+            for trace_index, (step_count, stop_reason_code, sink_hit, sink_hit_point) in enumerate(
+                zip(step_counts_host, stop_reason_codes, sink_hit_mask_host, sink_hit_points_host, strict=True)
+            )
+        )
 
 
 class CuPyFieldLineTraceProvider:
-    """Auto-select between the available CuPy field-summation strategies."""
+    """Auto-select between the available CuPy GPU trace strategies."""
 
     def __init__(
         self,
         dtype_name: str = "float64",
         strategy_mode: str = "AUTO",
         tiled_magnet_threshold: int = 32,
+        epoch_trace_threshold: int = 512,
+        epoch_step_budget_threshold: int = 32_768,
+        epoch_step_count: int = 8,
         tile_size: int = 64,
         trace_parallel_provider: FieldLineTraceProvider | None = None,
         tiled_provider: FieldLineTraceProvider | None = None,
+        epoch_provider: FieldLineTraceProvider | None = None,
     ) -> None:
         self.trace_parallel_provider = trace_parallel_provider or TraceParallelCuPyFieldLineTraceProvider(
             dtype_name=dtype_name
@@ -874,8 +1044,17 @@ class CuPyFieldLineTraceProvider:
             dtype_name=dtype_name,
             tile_size=tile_size,
         )
+        self.epoch_provider = epoch_provider or EpochCompactionCuPyFieldLineTraceProvider(
+            dtype_name=dtype_name,
+            epoch_step_count=epoch_step_count,
+            summation_strategy="AUTO",
+            tiled_magnet_threshold=tiled_magnet_threshold,
+            tile_size=tile_size,
+        )
         self.strategy_mode = strategy_mode
         self.tiled_magnet_threshold = max(1, int(tiled_magnet_threshold))
+        self.epoch_trace_threshold = max(1, int(epoch_trace_threshold))
+        self.epoch_step_budget_threshold = max(1, int(epoch_step_budget_threshold))
         self._last_provider_name = getattr(self.trace_parallel_provider, "provider_name", "CuPyCUDA.TraceParallel")
 
     @property
@@ -884,6 +1063,8 @@ class CuPyFieldLineTraceProvider:
             return getattr(self.trace_parallel_provider, "provider_name", "CuPyCUDA.TraceParallel")
         if self.strategy_mode == "TILED":
             return getattr(self.tiled_provider, "provider_name", "CuPyCUDA.Tiled")
+        if self.strategy_mode == "EPOCH":
+            return getattr(self.epoch_provider, "provider_name", "CuPyCUDA.Epoch[CuPyCUDA.TraceParallel]")
         return f"CuPyCUDA.Auto[{self._last_provider_name}]"
 
     def is_available(self) -> bool:
@@ -903,6 +1084,15 @@ class CuPyFieldLineTraceProvider:
             return self.trace_parallel_provider
         if self.strategy_mode == "TILED":
             return self.tiled_provider
+        if self.strategy_mode == "EPOCH":
+            return self.epoch_provider
+        integrator_multiplier = 2 if request.settings.integrator == IntegratorMode.RK2 else 1
+        estimated_step_samples = len(request.traces) * max(1, request.settings.max_steps) * integrator_multiplier
+        if (
+            len(request.traces) >= self.epoch_trace_threshold
+            and estimated_step_samples >= self.epoch_step_budget_threshold
+        ):
+            return self.epoch_provider
         if len(request.sources) >= self.tiled_magnet_threshold:
             return self.tiled_provider
         return self.trace_parallel_provider
@@ -910,6 +1100,8 @@ class CuPyFieldLineTraceProvider:
     def _availability_provider(self) -> FieldLineTraceProvider:
         if self.strategy_mode == "TILED":
             return self.tiled_provider
+        if self.strategy_mode == "EPOCH":
+            return self.epoch_provider
         return self.trace_parallel_provider
 
 
@@ -939,6 +1131,71 @@ def _dipole_field_from_components(
     field_y = cupy.sum((radius_hat_y * leading_scale - packed_sources.moment_y[None, :]) * field_scale, axis=1)
     field_z = cupy.sum((radius_hat_z * leading_scale - packed_sources.moment_z[None, :]) * field_scale, axis=1)
     return cupy.stack((field_x, field_y, field_z), axis=1)
+
+
+def _sample_field_trace_parallel_impl(
+    cupy,
+    points,
+    packed_sources: _PackedDipoleSources,
+    soften_radius: float,
+    dtype,
+):
+    point_count = int(points.shape[0])
+    source_count = int(packed_sources.position_x.size)
+    if point_count == 0 or source_count == 0:
+        return cupy.zeros((point_count, 3), dtype=dtype)
+
+    dx = points[:, 0:1] - packed_sources.position_x[None, :]
+    dy = points[:, 1:2] - packed_sources.position_y[None, :]
+    dz = points[:, 2:3] - packed_sources.position_z[None, :]
+    return _dipole_field_from_components(
+        cupy,
+        dx=dx,
+        dy=dy,
+        dz=dz,
+        packed_sources=packed_sources,
+        soften_radius=soften_radius,
+        dtype=dtype,
+    )
+
+
+def _sample_field_tiled_impl(
+    cupy,
+    points,
+    packed_sources: _PackedDipoleSources,
+    soften_radius: float,
+    dtype,
+    tile_size: int,
+):
+    point_count = int(points.shape[0])
+    source_count = int(packed_sources.position_x.size)
+    if point_count == 0 or source_count == 0:
+        return cupy.zeros((point_count, 3), dtype=dtype)
+
+    total = cupy.zeros((point_count, 3), dtype=dtype)
+    for start in range(0, source_count, max(1, int(tile_size))):
+        stop = min(source_count, start + max(1, int(tile_size)))
+        dx = points[:, 0:1] - packed_sources.position_x[None, start:stop]
+        dy = points[:, 1:2] - packed_sources.position_y[None, start:stop]
+        dz = points[:, 2:3] - packed_sources.position_z[None, start:stop]
+        tile_sources = _PackedDipoleSources(
+            position_x=packed_sources.position_x[start:stop],
+            position_y=packed_sources.position_y[start:stop],
+            position_z=packed_sources.position_z[start:stop],
+            moment_x=packed_sources.moment_x[start:stop],
+            moment_y=packed_sources.moment_y[start:stop],
+            moment_z=packed_sources.moment_z[start:stop],
+        )
+        total += _dipole_field_from_components(
+            cupy,
+            dx=dx,
+            dy=dy,
+            dz=dz,
+            packed_sources=tile_sources,
+            soften_radius=soften_radius,
+            dtype=dtype,
+        )
+    return total
 
 
 def _stop_reason_from_code(stop_reason_code: int) -> FieldLineTraceStopReason:

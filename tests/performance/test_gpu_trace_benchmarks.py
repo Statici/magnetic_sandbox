@@ -27,3 +27,4 @@ def test_gpu_trace_benchmarks_generate_report() -> None:
     report_text = report_path.read_text(encoding="utf-8")
     assert "## Breakpoint Summary" in report_text
     assert "GPU tiled" in report_text
+    assert "GPU epoch" in report_text

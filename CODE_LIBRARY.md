@@ -120,6 +120,7 @@ retired.
   - `AdaptiveFieldLineTraceBackend`: cache-aware dispatch backend that keeps complete trace requests on CPU or routes them to an optional GPU provider based on acceleration mode and conservative request heuristics
   - `TraceParallelCuPyFieldLineTraceProvider`: CuPy strategy that sums every magnet against every active trace directly
   - `TiledCuPyFieldLineTraceProvider`: CuPy strategy that accumulates magnet contributions in source tiles for higher-magnet-count requests
+  - `EpochCompactionCuPyFieldLineTraceProvider`: CuPy strategy that traces in short epochs and compacts surviving traces between epochs while still choosing direct or tiled summation internally
   - `CuPyFieldLineTraceProvider`: auto-selecting CuPy strategy wrapper used by the adaptive backend
   - `trace_field_lines()`: one-shot complete-trace helper
   - `build_sink_terminator()`: sink-intersection terminator builder shared by preview tracing

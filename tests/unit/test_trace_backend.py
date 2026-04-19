@@ -464,3 +464,64 @@ def test_cupy_provider_selector_can_force_tiled_strategy() -> None:
     assert len(tiled.requests) == 1
     assert provider.provider_name == "Tiled"
     assert result.polylines[0][1][0] == 10.0
+
+
+def test_cupy_provider_selector_can_force_epoch_strategy() -> None:
+    trace_parallel = FakeGpuStrategyProvider("TraceParallel")
+    tiled = FakeGpuStrategyProvider("Tiled")
+    epoch = FakeGpuStrategyProvider("Epoch")
+    provider = CuPyFieldLineTraceProvider(
+        strategy_mode="EPOCH",
+        trace_parallel_provider=trace_parallel,
+        tiled_provider=tiled,
+        epoch_provider=epoch,
+    )
+    request = FieldLineTraceRequest(
+        traces=tuple(
+            FieldLineTraceSeed(seed=(float(index), 0.0, 0.0), direction=1)
+            for index in range(4)
+        ),
+        sources=(make_source(name="A"),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    result = provider.trace_field_lines(request)
+
+    assert not trace_parallel.requests
+    assert not tiled.requests
+    assert len(epoch.requests) == 1
+    assert provider.provider_name == "Epoch"
+    assert result.polylines[0][1][0] == 10.0
+
+
+def test_cupy_provider_selector_auto_can_choose_epoch_for_large_requests() -> None:
+    trace_parallel = FakeGpuStrategyProvider("TraceParallel")
+    tiled = FakeGpuStrategyProvider("Tiled")
+    epoch = FakeGpuStrategyProvider("Epoch")
+    provider = CuPyFieldLineTraceProvider(
+        epoch_trace_threshold=4,
+        epoch_step_budget_threshold=16,
+        trace_parallel_provider=trace_parallel,
+        tiled_provider=tiled,
+        epoch_provider=epoch,
+    )
+    request = FieldLineTraceRequest(
+        traces=tuple(
+            FieldLineTraceSeed(seed=(float(index), 0.0, 0.0), direction=1)
+            for index in range(4)
+        ),
+        sources=(make_source(name="A"),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    result = provider.trace_field_lines(request)
+
+    assert not trace_parallel.requests
+    assert not tiled.requests
+    assert len(epoch.requests) == 1
+    assert provider.provider_name == "CuPyCUDA.Auto[Epoch]"
+    assert result.polylines[0][1][0] == 10.0
