@@ -25,6 +25,12 @@ retired.
   - near-term engineering and design priorities
 - [TODO_LONG_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_LONG_TERM.md)
   - longer-term goals and deferred ideas
+- [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
+  - temporary four-phase plan for runtime metrics, panel restructuring,
+    performance export, and analysis support
+  - update this file during the active milestone and remove it once the four
+    phases are complete and its durable content has been folded back into the
+    permanent docs
 - [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md)
   - accepted architecture decision for solver acceleration
   - chooses native multicore acceleration first and optional GPU acceleration second

@@ -2,6 +2,11 @@
 
 ## Immediate Goals
 
+- follow the active four-phase UI/performance-instrumentation milestone in
+  [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
+  and keep that temporary plan updated until the milestone is complete
+- start with phase 1: structured runtime metrics, build-history storage, and
+  timing hooks for preview rebuilds
 - Decide the first benchmark scene generation workflow
 - Validate the field-line preview path inside Blender and tune defaults
 - Validate that the current property model still feels right now that the first render path exists
@@ -48,6 +53,9 @@
 - compatible field-line previews now cache raw trace steps by stable logical trace id so max-step, seed-count, and sink changes can reuse or extend existing traces instead of retracing whole lines
 - source-affecting scene properties now explicitly invalidate the preview, and the depsgraph handler is filtered down to source-object transform and geometry changes
 - the incremental preview cache benchmark report now shows isolated rebuild timings, with cache hits around 3.1 ms, max-step reductions around 4.9 ms, and a one-seed increase in the 192-seed case around 6.1 ms
+- the next short-term documentation and implementation sequence is now tracked
+  in
+  [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
 
 ## Recommended V1 Scope
 
@@ -60,6 +68,12 @@
 
 ## Near-Term Design Tasks
 
+- Define the runtime build-record schema and in-memory history model for the
+  active UI/performance-instrumentation milestone
+- Decide how much of the current advanced performance tuning surface should be
+  exposed directly in Blender versus kept as internal-only defaults
+- Define the JSON export shape for selected-build and full-history performance
+  data
 - Specify magnet properties: dimensions, magnetization axis, strength, display controls
 - Specify scene settings: resolution, quality, preview fidelity, update mode, cache behavior
 - Decide which first regular non-tracing sampled-field hot path should be moved behind the batch field-evaluation seam
@@ -75,6 +89,12 @@
 
 ## Near-Term Engineering Tasks
 
+- Add structured preview-build metrics and history storage in
+  `magnetic_sandbox/runtime.py`
+- Split the current `Magnetics` panel into visualization, magnet, performance,
+  and metrics sub-panels
+- Add navigation across recent build records plus export operators for
+  performance history
 - Decide whether v1 preview uses dipole-only field evaluation or a finite-shape approximation
 - Tune field-line seeding around poles and add safeguards against redundant lines
 - Add viewport controls for line appearance once the defaults are validated
@@ -87,6 +107,8 @@
 
 ## Near-Term Testing Tasks
 
+- Add tests for the runtime metrics/history model and any export schema that
+  lands during the active UI/performance milestone
 - Extend the current unit tests to cover source aggregation and seed tracing
 - Add a test for object property creation and persistence
 - Add more benchmark scene families beyond the current circular stress arrangement

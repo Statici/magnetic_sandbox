@@ -2,7 +2,7 @@
 
 ## Current State
 
-Status: adaptive CPU/GPU trace dispatch integrated, benchmarked, and ready for the next GPU-kernel iteration
+Status: adaptive CPU/GPU trace dispatch integrated; next active milestone is UI/performance instrumentation, history, and export support
 
 The repository now contains:
 
@@ -22,6 +22,9 @@ The repository now contains:
 - a first hybrid backend that runs a short GPU prefix and hands only the surviving traces to the CPU tail
 - optional CUDA/CuPy trace providers behind that adaptive backend, including trace-parallel, tiled, and epoch-compacted GPU strategies
 - a GPU polyline viewport drawing path for field lines
+- a temporary four-phase milestone plan for UI restructuring, runtime metrics,
+  and performance-data export in
+  [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
 - unit-test and Blender-smoke-test scaffolding
 - benchmark scene descriptions plus multicore, GPU trace, and incremental-cache benchmark reports
 
@@ -134,7 +137,21 @@ The repository now contains:
 
 ## Next Milestone
 
-Lower-level GPU trace refinement:
+UI/performance instrumentation and tuning workflow:
+
+- follow the active four-phase milestone plan in
+  [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
+  before pushing deeper into true concurrent CPU/GPU split execution
+- start with phase 1: structured runtime build metrics, timing hooks, and
+  in-memory build history
+- split the Blender panel into dedicated visualization, magnet, performance,
+  and metrics sections once the data model exists
+- add JSON export for selected-build and full-history performance data
+- use the collected metrics to decide whether the next backend step after this
+  milestone should be true overlap, smarter up-front partitioning, lower-level
+  field summation, or some mix of them
+
+Later GPU trace refinement:
 
 - profile the current CuPy trace-parallel, tiled, epoch, and hybrid providers against larger uncached workloads before deciding whether a lower-level shared-memory kernel or true concurrent CPU/GPU split execution is the better next step
 - keep unrestricted GPU smoke and regression coverage in place so provider changes are validated on real hardware rather than only in sandbox-skipped tests

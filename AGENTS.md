@@ -77,11 +77,19 @@ Note: "equipotentials" should be treated carefully in magnetostatics. For user-f
 ## Working Rules For Future Agents
 
 - Read [README.md](/c:/Users/htregill/Downloads/Blender_magsim/README.md), [PROGRESS.md](/c:/Users/htregill/Downloads/Blender_magsim/PROGRESS.md), [TODO_SHORT_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_SHORT_TERM.md), [TODO_LONG_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_LONG_TERM.md), and [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md) before making large decisions
+- While the current UI/performance-instrumentation milestone is active, also
+  read
+  [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
+  before making larger changes to panels, runtime metrics, export, or analysis
+  workflow
 - Read any accepted architecture decision records under [docs](/c:/Users/htregill/Downloads/Blender_magsim/docs) before changing systems that they cover
 - Read [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md) before changing solver boundaries, caches, or acceleration backends
 - Read [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md) before changing the batch field-evaluation seam or adding accelerated backends
 - Update the progress and todo files when scope or status changes materially
 - Update [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md) whenever meaningful reusable code is added, renamed, moved, or removed
+- Keep the temporary UI/performance-instrumentation milestone plan updated
+  while it exists, and remove its project-wide references once all four phases
+  are complete and the file is deleted
 - When planning GPU line-tracing work, do not assume one-thread-per-trace is the only useful GPU mapping; consider at least trace-parallel, cooperative-per-trace, and tiled trace-by-magnet kernels, and choose between them based on uncached incremental work and magnet count
 - When estimating GPU dispatch cost, do not pretend the true extension length of a cached trace is known ahead of time; use cache-aware upper bounds such as max-possible extension steps plus seed/ring/layout heuristics, then refine with measured runtime behavior
 - When changing trace backends, worker scheduling, seed generation, caching, or other performance-sensitive code paths, rerun [tests/performance/test_multicore_trace_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_multicore_trace_benchmarks.py) so [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md) is refreshed from the current code

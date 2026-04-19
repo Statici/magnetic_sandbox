@@ -46,6 +46,8 @@
 
 ## Future Testing And Tooling
 
+- keep the short-term UI/performance-instrumentation milestone aligned with the
+  eventual goal of historical performance dashboards and exportable tuning logs
 - automated UI simulation tests
 - regression image tests for viewport output where feasible
 - benchmark suites for small, medium, and large scenes

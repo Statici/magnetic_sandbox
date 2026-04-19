@@ -88,6 +88,11 @@ Longer-range system plans that current work must remain compatible with are trac
 
 The smallest current non-tracing sampled-field seam for upcoming acceleration work is tracked in [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md).
 
+The current temporary UI/performance-instrumentation milestone plan is tracked
+in [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md).
+That file should be updated during the four active phases of this milestone and
+removed once its work has been folded back into the normal project docs.
+
 - [magnetic_sandbox/__init__.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/__init__.py)
   - Blender add-on entry point and `bl_info`
 - [magnetic_sandbox/registration.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/registration.py)
@@ -224,6 +229,9 @@ This means the current preview is useful for proving interaction, update flow, a
 
 Based on current testing, the most likely next improvements are:
 
+- complete the temporary four-phase UI/performance-instrumentation milestone in
+  [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
+  before pushing deeper into true concurrent CPU/GPU split execution
 - improve seeding so lines are more likely to connect between distant magnets
 - add clutter-reduction rules before simply increasing seed count
 - use the new batched field-evaluation seam for regular non-tracing sampled-field workloads
