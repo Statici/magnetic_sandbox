@@ -67,19 +67,49 @@ class MAGNETIC_SANDBOX_OT_unmark_active_as_magnet(Operator):
 
 
 class MAGNETIC_SANDBOX_OT_refresh_field(Operator):
-    """Manually rebuild the current field-line preview snapshot.
+    """Manually rebuild the current field-line preview snapshot from scratch.
 
     This is useful when the scene is in manual update mode or when the user
-    simply wants an explicit "refresh now" button while debugging.
+    simply wants an explicit cold rebuild while debugging or comparing
+    performance settings.
     """
 
     bl_idname = "magnetic_sandbox.refresh_field"
-    bl_label = "Refresh Field"
+    bl_label = "Refresh Build"
 
     def execute(self, context: bpy.types.Context) -> set[str]:
+        state = runtime_state()
+        state.invalidate_field_line_preview_cache()
+        state.mark_dirty("manual:refresh_build")
         rebuild_field_line_preview(context.scene)
         request_field_line_redraw(context)
-        self.report({"INFO"}, "Magnetic preview refreshed.")
+        self.report({"INFO"}, "Magnetic preview rebuilt from a cold trace cache.")
+        return {"FINISHED"}
+
+
+class MAGNETIC_SANDBOX_OT_select_previous_build(Operator):
+    """Select the previous field-line build record in runtime history."""
+
+    bl_idname = "magnetic_sandbox.select_previous_build"
+    bl_label = "Previous Build"
+    bl_options = {"INTERNAL"}
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        runtime_state().select_previous_field_line_build()
+        request_field_line_redraw(context)
+        return {"FINISHED"}
+
+
+class MAGNETIC_SANDBOX_OT_select_next_build(Operator):
+    """Select the next field-line build record in runtime history."""
+
+    bl_idname = "magnetic_sandbox.select_next_build"
+    bl_label = "Next Build"
+    bl_options = {"INTERNAL"}
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        runtime_state().select_next_field_line_build()
+        request_field_line_redraw(context)
         return {"FINISHED"}
 
 
@@ -87,4 +117,6 @@ CLASSES = (
     MAGNETIC_SANDBOX_OT_mark_active_as_magnet,
     MAGNETIC_SANDBOX_OT_unmark_active_as_magnet,
     MAGNETIC_SANDBOX_OT_refresh_field,
+    MAGNETIC_SANDBOX_OT_select_previous_build,
+    MAGNETIC_SANDBOX_OT_select_next_build,
 )

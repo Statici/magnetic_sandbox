@@ -1,12 +1,14 @@
 """UI panels for the Magnetic Sandbox add-on.
 
-The current UI is intentionally compact:
+The phase-2 UI layout breaks the growing control surface into logical,
+collapsible sections so tuning work can happen inside Blender without one long
+scrolling block:
 
-- one scene-level panel for preview settings
-- one active-object panel for magnet tagging and source parameters
-
-This keeps the first prototype easy to scan while we learn which controls are
-actually needed.
+- a light top-level panel with the global enable/refresh controls
+- visualization controls
+- magnet controls
+- performance settings
+- performance metrics
 """
 
 from __future__ import annotations
@@ -16,195 +18,221 @@ from bpy.types import Panel
 
 from .constants import VIEW3D_CATEGORY
 from .properties import field_line_ring_style
-from .runtime import runtime_state
+from .runtime import FieldLinePreviewBuildRecord, runtime_state
+
+
+def _selected_build_position() -> tuple[int, int]:
+    """Return the selected build index and total history size as one-based values."""
+    state = runtime_state()
+    history_count = len(state.field_line_build_history)
+    if history_count <= 0:
+        return 0, 0
+    selected_index = state.field_line_selected_build_index
+    if selected_index < 0:
+        selected_index = history_count - 1
+    return selected_index + 1, history_count
+
+
+def _selected_build_record() -> FieldLinePreviewBuildRecord | None:
+    """Return the currently selected field-line build record."""
+    return runtime_state().selected_field_line_build
+
+
+def _format_ms(value: float | int | None) -> str:
+    """Return a short millisecond label for the metrics panels."""
+    return f"{float(value or 0.0):.2f} ms"
+
+
+def _draw_ring_styles(layout, scene_settings) -> None:
+    """Draw the explicit ring-count color/cap controls."""
+    style_box = layout.box()
+    style_box.label(text="Ring Styles")
+    if scene_settings.field_line_seed_ring_mode == "RING_COUNT":
+        style_box.use_property_split = False
+        if scene_settings.field_line_trace_poles == "NORTH":
+            active_poles = ("north",)
+        elif scene_settings.field_line_trace_poles == "SOUTH":
+            active_poles = ("south",)
+        else:
+            active_poles = ("north", "south")
+
+        style_box.label(text="Ring cap 0 = Unlimited")
+        drew_any_styles = False
+        for pole in active_poles:
+            for ring_index in range(scene_settings.field_line_seed_ring_count):
+                style = field_line_ring_style(scene_settings, pole, ring_index)
+                if style is None:
+                    continue
+
+                drew_any_styles = True
+                style_column = style_box.column(align=True)
+                style_column.label(text=f"{pole.title()} Ring {ring_index + 1}")
+                style_row = style_column.row(align=True)
+                style_row.prop(style, "color", text="")
+                style_row.prop(style, "max_seed_count", text="Cap")
+        if not drew_any_styles:
+            style_box.label(text="Ring styles will appear after increasing ring count beyond 1.")
+    else:
+        style_box.label(text="Per-ring colors and caps are edited in Number of Rings mode.")
+
+
+def _draw_metrics_history_header(layout) -> FieldLinePreviewBuildRecord | None:
+    """Draw the build-history navigation header and return the selected record."""
+    state = runtime_state()
+    record = state.selected_field_line_build
+    header = layout.row(align=True)
+    previous_enabled = len(state.field_line_build_history) > 1 and (
+        state.field_line_selected_build_index > 0
+        or state.field_line_selected_build_index < 0
+    )
+    next_enabled = len(state.field_line_build_history) > 1 and (
+        state.field_line_selected_build_index >= 0
+        and state.field_line_selected_build_index < len(state.field_line_build_history) - 1
+    )
+    left = header.row(align=True)
+    left.enabled = previous_enabled
+    left.operator("magnetic_sandbox.select_previous_build", text="", icon="TRIA_LEFT")
+    selected_index, history_count = _selected_build_position()
+    header.label(text=f"Build {selected_index}/{history_count}" if history_count else "No builds yet")
+    right = header.row(align=True)
+    right.enabled = next_enabled
+    right.operator("magnetic_sandbox.select_next_build", text="", icon="TRIA_RIGHT")
+    return record
+
+
+def _draw_no_build_message(layout) -> None:
+    """Draw the standard empty-state message for metrics panels."""
+    layout.label(text="No preview has been built yet.")
 
 
 class VIEW3D_PT_magnetic_sandbox(Panel):
-    """Scene-level Magnetic Sandbox controls."""
+    """Top-level Magnetic Sandbox shell panel."""
 
     bl_label = "Magnetic Sandbox"
     bl_idname = "VIEW3D_PT_magnetic_sandbox"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = VIEW3D_CATEGORY
+    bl_order = 0
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
         scene_settings = context.scene.magnetic_sandbox
 
-        # Global preview controls live at the top because they affect every
-        # magnet in the scene.
+        layout.use_property_split = True
         layout.prop(scene_settings, "enable_visualization")
+        row = layout.row(align=True)
+        row.operator("magnetic_sandbox.refresh_field", icon="FILE_REFRESH", text="Refresh Build")
+
+
+class VIEW3D_PT_magnetic_sandbox_visualization(Panel):
+    """Visualization controls for the current scene preview."""
+
+    bl_label = "Visualization Controls"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_visualization"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox"
+    bl_order = 10
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.use_property_split = True
         layout.prop(scene_settings, "visualization_mode")
         layout.prop(scene_settings, "update_policy")
-        layout.prop(scene_settings, "quality_mode")
 
-        line_box = layout.box()
-        line_box.label(text="Field Lines")
-        seed_row = line_box.row(align=True)
+
+class VIEW3D_PT_magnetic_sandbox_visualization_trace_settings(Panel):
+    """Trace settings subsection for visualization controls."""
+
+    bl_label = "Trace Settings"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_visualization_trace_settings"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_visualization"
+    bl_order = 11
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.use_property_split = True
+        seed_row = layout.row(align=True)
         seed_row.prop(scene_settings, "field_line_seed_count")
         seed_row.prop(scene_settings, "field_line_seed_count_mode", text="")
-        line_box.prop(scene_settings, "field_line_step_size")
-        line_box.prop(scene_settings, "field_line_max_steps")
-        line_box.prop(scene_settings, "field_line_min_strength")
-        line_box.prop(scene_settings, "field_line_worker_count")
-        line_box.prop(scene_settings, "field_line_acceleration_mode")
-        if scene_settings.field_line_acceleration_mode != "CPU_ONLY":
-            line_box.prop(scene_settings, "field_line_gpu_strategy")
-        line_box.prop(scene_settings, "field_line_seed_offset_scale")
-        line_box.prop(scene_settings, "field_line_seed_radius_start_scale")
-        line_box.prop(scene_settings, "field_line_seed_radius_end_scale")
-        line_box.prop(scene_settings, "field_line_north_seed_angle")
-        line_box.prop(scene_settings, "field_line_south_seed_angle")
-        line_box.prop(scene_settings, "field_line_trace_poles")
-        line_box.prop(scene_settings, "field_line_seed_ring_mode")
-        if scene_settings.field_line_seed_ring_mode == "RING_COUNT":
-            line_box.prop(scene_settings, "field_line_seed_ring_count")
-        else:
-            line_box.prop(scene_settings, "field_line_max_seeds_per_ring")
-        style_box = line_box.box()
-        style_box.label(text="Ring Styles")
-        if scene_settings.field_line_seed_ring_mode == "RING_COUNT":
-            style_box.use_property_split = False
-            if scene_settings.field_line_trace_poles == "NORTH":
-                active_poles = ("north",)
-            elif scene_settings.field_line_trace_poles == "SOUTH":
-                active_poles = ("south",)
-            else:
-                active_poles = ("north", "south")
+        layout.prop(scene_settings, "field_line_step_size")
+        layout.prop(scene_settings, "field_line_max_steps")
+        layout.prop(scene_settings, "field_line_min_strength")
 
-            style_box.label(text="Ring cap 0 = Unlimited")
-            drew_any_styles = False
-            for pole in active_poles:
-                for ring_index in range(scene_settings.field_line_seed_ring_count):
-                    style = field_line_ring_style(scene_settings, pole, ring_index)
-                    if style is None:
-                        continue
 
-                    drew_any_styles = True
-                    style_column = style_box.column(align=True)
-                    style_column.label(text=f"{pole.title()} Ring {ring_index + 1}")
-                    style_row = style_column.row(align=True)
-                    style_row.prop(style, "color", text="")
-                    style_row.prop(style, "max_seed_count", text="Cap")
-            if not drew_any_styles:
-                style_box.label(text="Ring styles will appear after increasing ring count beyond 1.")
-        else:
-            style_box.label(text="Per-ring colors and caps are edited in Number of Rings mode.")
-        line_box.prop(scene_settings, "field_line_sink_offset_scale")
-        line_box.prop(scene_settings, "field_line_sink_radius_scale")
-        self._draw_trace_debug_box(layout)
+class VIEW3D_PT_magnetic_sandbox_visualization_seed_sink_settings(Panel):
+    """Seed and sink settings subsection for visualization controls."""
 
-        layout.operator("magnetic_sandbox.refresh_field", icon="FILE_REFRESH")
+    bl_label = "Seed and Sink Settings"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_visualization_seed_sink_settings"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_visualization"
+    bl_order = 12
+    bl_options = {"DEFAULT_CLOSED"}
 
-    def _draw_trace_debug_box(self, layout) -> None:
-        """Show the last preview-build backend and cache state."""
-        snapshot = runtime_state().field_line_preview_snapshot
-        debug_box = layout.box()
-        debug_box.label(text="Last Build")
-        if snapshot is None:
-            debug_box.label(text="No preview has been built yet.")
-            return
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
 
-        trace_backend = snapshot.get("trace_backend", "Unknown")
-        trace_backend_stats = snapshot.get("trace_backend_stats") or {}
-        preview_build_stats = snapshot.get("preview_build_stats") or {}
-        trace_stats = snapshot.get("trace_stats") or {}
-        epoch_stats = snapshot.get("epoch_stats") or {}
-        timings_ms = snapshot.get("timings_ms") or {}
-        backend_request_count = int(preview_build_stats.get("backend_request_count", 0))
-        traced_seed_count = int(preview_build_stats.get("traced_seed_count", 0))
-        provider_name = trace_backend_stats.get("provider_name")
-        gpu_request_count = int(trace_backend_stats.get("gpu_request_count", 0) or 0)
-        cpu_request_count = int(trace_backend_stats.get("cpu_request_count", 0) or 0)
-        gpu_available = trace_backend_stats.get("gpu_available")
-        gpu_unavailable_reason = trace_backend_stats.get("gpu_unavailable_reason")
-        gpu_dispatch_reason = trace_backend_stats.get("gpu_dispatch_reason")
-        fallback_request_count = int(trace_backend_stats.get("fallback_request_count", 0) or 0)
+        layout.use_property_split = True
+        layout.prop(scene_settings, "field_line_trace_poles")
+        layout.prop(scene_settings, "field_line_seed_offset_scale")
+        layout.prop(scene_settings, "field_line_seed_radius_start_scale")
+        layout.prop(scene_settings, "field_line_seed_radius_end_scale")
+        layout.prop(scene_settings, "field_line_north_seed_angle")
+        layout.prop(scene_settings, "field_line_south_seed_angle")
+        layout.prop(scene_settings, "field_line_seed_ring_mode")
+        ring_count_row = layout.row()
+        ring_count_row.enabled = scene_settings.field_line_seed_ring_mode == "RING_COUNT"
+        ring_count_row.prop(scene_settings, "field_line_seed_ring_count")
+        max_per_ring_row = layout.row()
+        max_per_ring_row.enabled = scene_settings.field_line_seed_ring_mode != "RING_COUNT"
+        max_per_ring_row.prop(scene_settings, "field_line_max_seeds_per_ring")
+        layout.prop(scene_settings, "field_line_sink_offset_scale")
+        layout.prop(scene_settings, "field_line_sink_radius_scale")
 
-        last_path = snapshot.get("trace_path")
-        if not last_path:
-            if backend_request_count <= 0:
-                last_path = "Cache reuse only"
-            elif gpu_request_count > 0:
-                last_path = provider_name or "GPU"
-            else:
-                last_path = "CPU"
 
-        build_record = snapshot.get("build_record") or {}
-        build_id = build_record.get("build_id")
-        if build_id is not None:
-            debug_box.label(text=f"Build ID: {build_id}")
-        debug_box.label(text=f"Trace Path: {last_path}")
-        debug_box.label(text=f"Backend: {trace_backend}")
-        if provider_name:
-            debug_box.label(text=f"GPU Provider: {provider_name}")
-        if gpu_available is not None:
-            debug_box.label(text=f"GPU Available: {'Yes' if gpu_available else 'No'}")
-        if gpu_unavailable_reason:
-            debug_box.label(text=f"GPU Reason: {gpu_unavailable_reason}")
-        if gpu_dispatch_reason:
-            debug_box.label(text=f"Dispatch: {gpu_dispatch_reason}")
+class VIEW3D_PT_magnetic_sandbox_visualization_ring_styles(Panel):
+    """Ring style subsection for visualization controls."""
 
-        debug_box.label(
-            text=(
-                f"Backend Requests: {backend_request_count} | "
-                f"Traced Seeds: {traced_seed_count}"
-            )
-        )
-        debug_box.label(
-            text=(
-                f"GPU Requests: {gpu_request_count} | "
-                f"CPU Requests: {cpu_request_count} | "
-                f"Fallbacks: {fallback_request_count}"
-            )
-        )
-        debug_box.label(
-            text=(
-                f"New: {preview_build_stats.get('new_trace_count', 0)} | "
-                f"Extended: {preview_build_stats.get('extended_trace_count', 0)} | "
-                f"Reused: {preview_build_stats.get('reused_trace_count', 0)}"
-            )
-        )
-        debug_box.label(
-            text=(
-                f"Total: {timings_ms.get('total_rebuild_ms', 0.0):.2f} ms | "
-                f"Trace: {timings_ms.get('trace_backend_total_ms', 0.0):.2f} ms | "
-                f"Geometry: {timings_ms.get('geometry_build_ms', 0.0):.2f} ms"
-            )
-        )
-        debug_box.label(
-            text=(
-                f"Raw Steps: {trace_stats.get('total_raw_step_count', 0)} | "
-                f"P50: {trace_stats.get('p50_raw_step_count', 0)} | "
-                f"P95: {trace_stats.get('p95_raw_step_count', 0)}"
-            )
-        )
-        epoch_count = int(epoch_stats.get("epoch_count", 0) or 0)
-        if epoch_count > 0:
-            debug_box.label(text=f"Epochs: {epoch_count}")
-        debug_box.label(
-            text=(
-                f"Lines: {snapshot.get('line_count', 0)} | "
-                f"Seeds: {snapshot.get('seed_count', 0)}"
-            )
-        )
+    bl_label = "Ring Styles"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_visualization_ring_styles"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_visualization"
+    bl_order = 13
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        _draw_ring_styles(layout, scene_settings)
 
 
 class VIEW3D_PT_magnetic_sandbox_active_object(Panel):
-    """Active-object magnet controls.
+    """Active-object magnet controls."""
 
-    This panel uses the selected Blender object as the editing target rather
-    than creating a custom object type. That keeps scene authoring familiar and
-    lowers the amount of Blender integration required in the early prototype.
-    """
-
-    bl_label = "Active Magnet"
+    bl_label = "Magnet Controls"
     bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = VIEW3D_CATEGORY
     bl_parent_id = "VIEW3D_PT_magnetic_sandbox"
+    bl_order = 20
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
@@ -215,6 +243,7 @@ class VIEW3D_PT_magnetic_sandbox_active_object(Panel):
         obj = context.active_object
         magnet = obj.magnetic_sandbox
 
+        layout.use_property_split = True
         layout.label(text=obj.name)
         layout.prop(magnet, "is_source")
 
@@ -230,7 +259,356 @@ class VIEW3D_PT_magnetic_sandbox_active_object(Panel):
         layout.label(text="Dipole preview LOD is code-configured for now.")
 
 
+class VIEW3D_PT_magnetic_sandbox_performance(Panel):
+    """Performance controls that affect trace-backend selection and behavior."""
+
+    bl_label = "Performance Settings"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_performance"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox"
+    bl_order = 30
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.use_property_split = True
+        layout.prop(scene_settings, "quality_mode")
+        layout.prop(scene_settings, "field_line_worker_count")
+        layout.prop(scene_settings, "field_line_acceleration_mode")
+        if scene_settings.field_line_acceleration_mode != "CPU_ONLY":
+            layout.prop(scene_settings, "field_line_gpu_strategy")
+
+
+class VIEW3D_PT_magnetic_sandbox_performance_dispatch(Panel):
+    """Dispatch heuristics for CPU-vs-GPU trace backend selection."""
+
+    bl_label = "Dispatch"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_performance_dispatch"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_performance"
+    bl_order = 31
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.use_property_split = True
+        gpu_controls = layout.column()
+        gpu_controls.enabled = scene_settings.field_line_acceleration_mode != "CPU_ONLY"
+        gpu_controls.prop(scene_settings, "field_line_gpu_min_traces")
+        gpu_controls.prop(scene_settings, "field_line_gpu_min_step_samples")
+        gpu_controls.prop(scene_settings, "field_line_gpu_max_point_buffer_mb")
+
+
+class VIEW3D_PT_magnetic_sandbox_performance_gpu_auto(Panel):
+    """GPU Auto strategy thresholds."""
+
+    bl_label = "GPU Auto"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_performance_gpu_auto"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_performance"
+    bl_order = 32
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.use_property_split = True
+        gpu_controls = layout.column()
+        gpu_controls.enabled = scene_settings.field_line_acceleration_mode != "CPU_ONLY"
+        gpu_controls.prop(scene_settings, "field_line_gpu_auto_epoch_trace_threshold")
+        gpu_controls.prop(scene_settings, "field_line_gpu_auto_epoch_step_budget_threshold")
+
+
+class VIEW3D_PT_magnetic_sandbox_performance_gpu_epoch(Panel):
+    """Controls for the epoch-compaction GPU provider."""
+
+    bl_label = "GPU Epoch"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_performance_gpu_epoch"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_performance"
+    bl_order = 33
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.use_property_split = True
+        gpu_controls = layout.column()
+        gpu_controls.enabled = scene_settings.field_line_acceleration_mode != "CPU_ONLY"
+        gpu_controls.prop(scene_settings, "field_line_gpu_epoch_step_count")
+        gpu_controls.prop(scene_settings, "field_line_gpu_summation_strategy")
+        gpu_controls.prop(scene_settings, "field_line_gpu_tiled_magnet_threshold")
+        gpu_controls.prop(scene_settings, "field_line_gpu_tile_size")
+
+
+class VIEW3D_PT_magnetic_sandbox_performance_hybrid(Panel):
+    """Controls for the GPU-prefix / CPU-tail hybrid backend."""
+
+    bl_label = "Hybrid"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_performance_hybrid"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_performance"
+    bl_order = 34
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.use_property_split = True
+        gpu_controls = layout.column()
+        gpu_controls.enabled = scene_settings.field_line_acceleration_mode != "CPU_ONLY"
+        gpu_controls.prop(scene_settings, "field_line_gpu_hybrid_prefix_step_count")
+
+
+class VIEW3D_PT_magnetic_sandbox_metrics(Panel):
+    """Summary view of the selected field-line build record."""
+
+    bl_label = "Performance Metrics"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_metrics"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox"
+    bl_order = 40
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        record = _draw_metrics_history_header(layout)
+        if record is None:
+            _draw_no_build_message(layout)
+            return
+
+
+class _MetricsSubpanel(Panel):
+    """Shared polling helpers for metrics child panels."""
+
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_metrics"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, _context: bpy.types.Context) -> bool:
+        return _selected_build_record() is not None
+
+
+class VIEW3D_PT_magnetic_sandbox_metrics_diagnostics(_MetricsSubpanel):
+    """Diagnostic details for the selected build record."""
+
+    bl_label = "Diagnostics"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_metrics_diagnostics"
+    bl_order = 41
+
+    def draw(self, context: bpy.types.Context) -> None:
+        del context
+        layout = self.layout
+        record = _selected_build_record()
+        if record is None:
+            _draw_no_build_message(layout)
+            return
+
+        diagnostics = record.diagnostics
+        preview_build_stats = record.preview_build_stats
+        trace_backend_stats = record.trace_backend_stats
+        settings_summary = record.settings_summary
+
+        layout.use_property_split = True
+        layout.label(text=f"Timestamp: {record.timestamp_utc}")
+        layout.label(text=f"Revision: {record.revision}")
+        layout.label(text=f"Trace Path: {diagnostics.get('trace_path', 'Unknown')}")
+        layout.label(text=f"Backend: {diagnostics.get('trace_backend', 'Unknown')}")
+        if diagnostics.get("provider_name"):
+            layout.label(text=f"GPU Provider: {diagnostics.get('provider_name')}")
+        if diagnostics.get("gpu_available") is not None:
+            layout.label(text=f"GPU Available: {'Yes' if diagnostics.get('gpu_available') else 'No'}")
+        if diagnostics.get("gpu_unavailable_reason"):
+            layout.label(text=f"GPU Reason: {diagnostics.get('gpu_unavailable_reason')}")
+        if diagnostics.get("gpu_dispatch_reason"):
+            layout.label(text=f"Dispatch: {diagnostics.get('gpu_dispatch_reason')}")
+        layout.label(
+            text=(
+                f"Quality: {settings_summary.get('quality_mode', 'BALANCED')} | "
+                f"Workers: {settings_summary.get('worker_count', 1)}"
+            )
+        )
+        layout.label(
+            text=(
+                f"Acceleration: {settings_summary.get('acceleration_mode', 'AUTO')} | "
+                f"GPU Strategy: {settings_summary.get('gpu_strategy', 'AUTO')}"
+            )
+        )
+        layout.label(
+            text=(
+                f"Backend Requests: {preview_build_stats.get('backend_request_count', 0)} | "
+                f"Traced Seeds: {preview_build_stats.get('traced_seed_count', 0)}"
+            )
+        )
+        layout.label(
+            text=(
+                f"GPU Requests: {trace_backend_stats.get('gpu_request_count', 0)} | "
+                f"CPU Requests: {trace_backend_stats.get('cpu_request_count', 0)} | "
+                f"Fallbacks: {diagnostics.get('fallback_request_count', 0)}"
+            )
+        )
+        layout.label(
+            text=(
+                f"New: {preview_build_stats.get('new_trace_count', 0)} | "
+                f"Extended: {preview_build_stats.get('extended_trace_count', 0)} | "
+                f"Reused: {preview_build_stats.get('reused_trace_count', 0)}"
+            )
+        )
+
+
+class VIEW3D_PT_magnetic_sandbox_metrics_timings(_MetricsSubpanel):
+    """Timing breakdown for the selected build record."""
+
+    bl_label = "Timings"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_metrics_timings"
+    bl_order = 42
+
+    def draw(self, context: bpy.types.Context) -> None:
+        del context
+        layout = self.layout
+        record = _selected_build_record()
+        if record is None:
+            _draw_no_build_message(layout)
+            return
+
+        timings = record.timings_ms
+        layout.use_property_split = True
+        layout.label(text=f"Total Rebuild: {_format_ms(timings.get('total_rebuild_ms'))}")
+        layout.label(text=f"Scene Extraction: {_format_ms(timings.get('scene_extraction_ms'))}")
+        layout.label(text=f"Settings Translation: {_format_ms(timings.get('settings_translation_ms'))}")
+        layout.label(text=f"Backend Selection: {_format_ms(timings.get('backend_selection_ms'))}")
+        layout.label(text=f"Preview Total: {_format_ms(timings.get('preview_total_ms'))}")
+        layout.label(text=f"Seed/Sink Generation: {_format_ms(timings.get('seed_sink_generation_ms'))}")
+        layout.label(text=f"Pending Trace Construction: {_format_ms(timings.get('pending_trace_construction_ms'))}")
+        layout.label(text=f"Preview Trace Backend: {_format_ms(timings.get('preview_trace_backend_ms'))}")
+        layout.label(text=f"Visibility Refresh: {_format_ms(timings.get('visibility_refresh_ms'))}")
+        layout.label(text=f"Geometry Build: {_format_ms(timings.get('geometry_build_ms'))}")
+        layout.label(text=f"Draw Groups: {_format_ms(timings.get('draw_group_build_ms'))}")
+        layout.label(text=f"Trace Backend Total: {_format_ms(timings.get('trace_backend_total_ms'))}")
+        layout.label(text=f"Trace Backend CPU: {_format_ms(timings.get('trace_backend_cpu_ms'))}")
+        layout.label(text=f"Trace Backend GPU: {_format_ms(timings.get('trace_backend_gpu_ms'))}")
+        layout.label(text=f"GPU Prefix: {_format_ms(timings.get('trace_backend_gpu_prefix_ms'))}")
+        layout.label(text=f"CPU Tail: {_format_ms(timings.get('trace_backend_cpu_tail_ms'))}")
+
+
+class VIEW3D_PT_magnetic_sandbox_metrics_trace_stats(_MetricsSubpanel):
+    """Trace-shape statistics for the selected build record."""
+
+    bl_label = "Trace Statistics"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_metrics_trace_stats"
+    bl_order = 43
+
+    def draw(self, context: bpy.types.Context) -> None:
+        del context
+        layout = self.layout
+        record = _selected_build_record()
+        if record is None:
+            _draw_no_build_message(layout)
+            return
+
+        trace_stats = record.trace_stats
+        trace_backend_stats = record.trace_backend_stats
+        stop_reason_counts = trace_stats.get("stop_reason_counts", {})
+        scene_summary = record.scene_summary
+
+        layout.use_property_split = True
+        layout.label(
+            text=(
+                f"Sources: {scene_summary.get('source_count', 0)} | "
+                f"Lines: {scene_summary.get('line_count', 0)} | "
+                f"Seeds: {scene_summary.get('seed_count', 0)}"
+            )
+        )
+        layout.label(text=f"Total Raw Steps: {trace_stats.get('total_raw_step_count', 0)}")
+        layout.label(text=f"Mean Raw Steps: {float(trace_stats.get('mean_raw_step_count', 0.0)):.2f}")
+        layout.label(text=f"P50 Raw Steps: {trace_stats.get('p50_raw_step_count', 0)}")
+        layout.label(text=f"P95 Raw Steps: {trace_stats.get('p95_raw_step_count', 0)}")
+        layout.label(text=f"Sink Hits: {trace_stats.get('sink_hit_trace_count', 0)}")
+        layout.label(
+            text=(
+                f"GPU Completed: {trace_backend_stats.get('gpu_completed_trace_count', 0)} | "
+                f"CPU Survivors: {trace_backend_stats.get('cpu_survivor_trace_count', 0)}"
+            )
+        )
+        layout.label(
+            text=(
+                f"Stop Reasons: "
+                f"Max {stop_reason_counts.get('max_steps', 0)}, "
+                f"Weak {stop_reason_counts.get('weak_field', 0)}, "
+                f"Sink {stop_reason_counts.get('sink', 0)}"
+            )
+        )
+
+
+class VIEW3D_PT_magnetic_sandbox_metrics_epoch_stats(_MetricsSubpanel):
+    """Epoch-specific GPU metrics for the selected build record."""
+
+    bl_label = "Epoch Statistics"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_metrics_epoch_stats"
+    bl_order = 44
+
+    def draw(self, context: bpy.types.Context) -> None:
+        del context
+        layout = self.layout
+        record = _selected_build_record()
+        if record is None:
+            _draw_no_build_message(layout)
+            return
+
+        epoch_stats = record.epoch_stats
+        if int(epoch_stats.get("epoch_count", 0) or 0) <= 0:
+            layout.label(text="No epoch metrics were recorded for this build.")
+            return
+
+        layout.use_property_split = True
+        layout.label(text=f"Epoch Count: {epoch_stats.get('epoch_count', 0)}")
+        if epoch_stats.get("summation_provider_name"):
+            layout.label(text=f"Summation: {epoch_stats.get('summation_provider_name')}")
+        if epoch_stats.get("prefix_step_count") is not None:
+            layout.label(text=f"Prefix Step Count: {epoch_stats.get('prefix_step_count')}")
+        active_counts = ", ".join(str(value) for value in epoch_stats.get("epoch_active_trace_counts", ()) or ())
+        survivor_counts = ", ".join(str(value) for value in epoch_stats.get("epoch_survivor_trace_counts", ()) or ())
+        if active_counts:
+            layout.label(text=f"Epoch Active: {active_counts}")
+        if survivor_counts:
+            layout.label(text=f"Epoch Survivors: {survivor_counts}")
+
+
 CLASSES = (
     VIEW3D_PT_magnetic_sandbox,
+    VIEW3D_PT_magnetic_sandbox_visualization,
+    VIEW3D_PT_magnetic_sandbox_visualization_trace_settings,
+    VIEW3D_PT_magnetic_sandbox_visualization_seed_sink_settings,
+    VIEW3D_PT_magnetic_sandbox_visualization_ring_styles,
     VIEW3D_PT_magnetic_sandbox_active_object,
+    VIEW3D_PT_magnetic_sandbox_performance,
+    VIEW3D_PT_magnetic_sandbox_performance_dispatch,
+    VIEW3D_PT_magnetic_sandbox_performance_gpu_auto,
+    VIEW3D_PT_magnetic_sandbox_performance_gpu_epoch,
+    VIEW3D_PT_magnetic_sandbox_performance_hybrid,
+    VIEW3D_PT_magnetic_sandbox_metrics,
+    VIEW3D_PT_magnetic_sandbox_metrics_diagnostics,
+    VIEW3D_PT_magnetic_sandbox_metrics_timings,
+    VIEW3D_PT_magnetic_sandbox_metrics_trace_stats,
+    VIEW3D_PT_magnetic_sandbox_metrics_epoch_stats,
 )

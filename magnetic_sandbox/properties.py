@@ -85,6 +85,12 @@ GPU_STRATEGY_MODE_ITEMS = (
     ("HYBRID", "GPU Hybrid", "Use a GPU prefix pass and continue only the surviving traces on the CPU"),
 )
 
+GPU_SUMMATION_STRATEGY_ITEMS = (
+    ("AUTO", "Auto", "Choose between trace-parallel and tiled field summation inside the epoch GPU provider"),
+    ("TRACE_PARALLEL", "Trace-Parallel", "Always use the direct trace-parallel field-summation strategy inside GPU epochs"),
+    ("TILED", "Tiled", "Always use tiled field summation inside GPU epochs"),
+)
+
 
 def _mark_preview_dirty(context, reason: str) -> None:
     """Mark the field preview dirty and request a redraw when context is valid."""
@@ -371,6 +377,84 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         name="GPU Strategy",
         items=GPU_STRATEGY_MODE_ITEMS,
         default="AUTO",
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_min_traces: IntProperty(
+        name="Min GPU Traces",
+        description="Minimum uncached trace count before AUTO considers routing a request to the GPU",
+        default=128,
+        min=1,
+        soft_max=65536,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_min_step_samples: IntProperty(
+        name="Min GPU Step Samples",
+        description="Minimum estimated uncached step-sample budget before AUTO considers routing a request to the GPU",
+        default=8_192,
+        min=1,
+        soft_max=4_194_304,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_max_point_buffer_mb: IntProperty(
+        name="Max GPU Point Buffer (MB)",
+        description="Maximum estimated point-buffer size allowed for one GPU request before it stays on the CPU",
+        default=768,
+        min=1,
+        soft_max=8192,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_auto_epoch_trace_threshold: IntProperty(
+        name="Auto Epoch Trace Threshold",
+        description="Minimum uncached trace count before GPU Auto prefers the epoch-compaction provider",
+        default=512,
+        min=1,
+        soft_max=65536,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_auto_epoch_step_budget_threshold: IntProperty(
+        name="Auto Epoch Step Budget",
+        description="Minimum estimated uncached step-sample budget before GPU Auto prefers the epoch-compaction provider",
+        default=32_768,
+        min=1,
+        soft_max=16_777_216,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_epoch_step_count: IntProperty(
+        name="Epoch Step Count",
+        description="Maximum number of GPU trace steps per survivor-compaction epoch",
+        default=8,
+        min=1,
+        soft_max=1024,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_summation_strategy: EnumProperty(
+        name="Summation Strategy",
+        items=GPU_SUMMATION_STRATEGY_ITEMS,
+        default="AUTO",
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_tiled_magnet_threshold: IntProperty(
+        name="Tiled Magnet Threshold",
+        description="Minimum magnet count before AUTO switches from trace-parallel to tiled field summation",
+        default=32,
+        min=1,
+        soft_max=4096,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_tile_size: IntProperty(
+        name="Tile Size",
+        description="How many magnets to accumulate in each GPU summation tile",
+        default=64,
+        min=1,
+        soft_max=4096,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_hybrid_prefix_step_count: IntProperty(
+        name="Prefix Step Count",
+        description="Maximum number of GPU prefix steps before Hybrid hands surviving traces to the CPU tail",
+        default=16,
+        min=1,
+        soft_max=4096,
         update=_on_field_setting_changed,
     )
     dipole_transition_screen_fraction: FloatProperty(

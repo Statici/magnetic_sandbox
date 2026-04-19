@@ -5,7 +5,7 @@
 - follow the active four-phase UI/performance-instrumentation milestone in
   [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
   and keep that temporary plan updated until the milestone is complete
-- begin phase 2: split the current `Magnetics` panel around the new
+- begin phase 3: add selected-build and full-history export on top of the new
   runtime-metrics/history model
 - Decide the first benchmark scene generation workflow
 - Validate the field-line preview path inside Blender and tune defaults
@@ -59,6 +59,9 @@
 - phase 1 of that milestone is now complete: runtime build history, preview
   timing buckets, backend/provider timing diagnostics, and active-trace raw
   step summaries now flow through the current preview snapshot and debug box
+- phase 2 of that milestone is now complete: the UI is split into visualization,
+  magnet, performance, and metrics sections, and the advanced GPU tuning knobs
+  are now exposed in Blender
 
 ## Recommended V1 Scope
 
@@ -71,10 +74,6 @@
 
 ## Near-Term Design Tasks
 
-- Define the runtime build-record schema and in-memory history model for the
-  active UI/performance-instrumentation milestone
-- Decide how much of the current advanced performance tuning surface should be
-  exposed directly in Blender versus kept as internal-only defaults
 - Define the JSON export shape for selected-build and full-history performance
   data
 - Specify magnet properties: dimensions, magnetization axis, strength, display controls
@@ -92,10 +91,8 @@
 
 ## Near-Term Engineering Tasks
 
-- Split the current `Magnetics` panel into visualization, magnet, performance,
-  and metrics sub-panels
-- Add navigation across recent build records plus export operators for
-  performance history
+- Finish the performance-history workflow with export operators for the
+  selected build and the full in-memory history
 - Decide whether v1 preview uses dipole-only field evaluation or a finite-shape approximation
 - Tune field-line seeding around poles and add safeguards against redundant lines
 - Add viewport controls for line appearance once the defaults are validated
@@ -110,6 +107,8 @@
 
 - Add tests for the runtime metrics/history model and any export schema that
   lands during the active UI/performance milestone
+- Add Blender-side smoke coverage for the new multi-panel layout if that proves
+  practical without brittle UI coupling
 - Extend the current unit tests to cover source aggregation and seed tracing
 - Add a test for object property creation and persistence
 - Add more benchmark scene families beyond the current circular stress arrangement

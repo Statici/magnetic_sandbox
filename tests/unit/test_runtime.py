@@ -84,3 +84,26 @@ def test_runtime_state_clear_all_resets_build_history() -> None:
 
     assert state.field_line_build_history == []
     assert state.selected_field_line_build is None
+
+
+def test_runtime_state_can_invalidate_preview_cache_without_dropping_history() -> None:
+    state = RuntimeState(
+        field_line_preview_snapshot={"line_count": 2},
+        field_line_preview_trace_cache={"cached": True},
+    )
+    state.append_field_line_build_record(
+        scene_summary={},
+        settings_summary={},
+        diagnostics={},
+        timings_ms={},
+        preview_build_stats={},
+        trace_backend_stats={},
+        trace_stats={},
+        epoch_stats={},
+    )
+
+    state.invalidate_field_line_preview_cache()
+
+    assert state.field_line_preview_snapshot is None
+    assert state.field_line_preview_trace_cache is None
+    assert len(state.field_line_build_history) == 1

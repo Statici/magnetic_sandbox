@@ -89,6 +89,16 @@ class RuntimeState:
     def clear_dirty(self) -> None:
         self.dirty_reasons.clear()
 
+    def invalidate_field_line_preview_cache(self) -> None:
+        """Drop reusable preview data so the next rebuild starts cold.
+
+        This intentionally preserves build history and the selected-history
+        cursor. Its job is only to clear the transient preview/snapshot state
+        that can otherwise cause a manual rebuild to reuse cached trace work.
+        """
+        self.field_line_preview_snapshot = None
+        self.field_line_preview_trace_cache = None
+
     def select_previous_field_line_build(self) -> FieldLinePreviewBuildRecord | None:
         """Move the build-history cursor backward toward older records."""
         if not self.field_line_build_history:

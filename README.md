@@ -207,6 +207,7 @@ As of the current prototype:
 - Blender-side invalidation is now driven by explicit field-affecting properties plus filtered depsgraph transform/geometry updates on source objects instead of blanket scene invalidation
 - the result is drawn directly in the viewport using Blender's GPU polyline shader, with separate draw groups for per-pole and per-ring trace colors
 - the field-line panel now also shows a last-build debug readout so it is easier to tell whether a rebuild reused cache, traced on CPU, or actually dispatched uncached work to a GPU provider
+- the `Magnetics` UI is now split into dedicated visualization, magnet, performance, and metrics sections, with nested performance and metrics subsections so the growing tuning surface does not collapse back into one long panel
 - seed offset, north/south seed angles, sink offset, and sink radius are now exposed as scene-level tuning controls
 - seed rings now support configurable inner/outer radii and a max-seeds-per-ring control
 - seed ring distribution can now be driven either by `Max Seeds/Ring` or by an explicit `Number of Rings`
@@ -232,6 +233,7 @@ Based on current testing, the most likely next improvements are:
 - complete the temporary four-phase UI/performance-instrumentation milestone in
   [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
   before pushing deeper into true concurrent CPU/GPU split execution
+- add selected-build and full-history performance export from the new metrics/history model
 - improve seeding so lines are more likely to connect between distant magnets
 - add clutter-reduction rules before simply increasing seed count
 - use the new batched field-evaluation seam for regular non-tracing sampled-field workloads

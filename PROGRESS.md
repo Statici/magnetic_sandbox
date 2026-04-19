@@ -2,7 +2,7 @@
 
 ## Current State
 
-Status: phase 1 of the UI/performance instrumentation milestone is complete; phase 2 panel restructuring is next
+Status: phases 1 and 2 of the UI/performance instrumentation milestone are complete; phase 3 export support is next
 
 The repository now contains:
 
@@ -27,6 +27,8 @@ The repository now contains:
   [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
 - a structured field-line build-record history in runtime state, with selected-build foundations for later panel navigation and export
 - coarse preview-build timing buckets, active-trace raw-step summaries, and backend/provider timing diagnostics threaded through the current preview snapshot and debug box
+- a split `Magnetics` UI with dedicated visualization, magnet, performance, and metrics panels, plus nested collapsible performance/metrics subsections and build-history navigation
+- advanced dispatch, GPU Auto, GPU Epoch, and Hybrid tuning controls now exposed in Blender and wired through backend construction instead of staying at hardcoded defaults
 - unit-test and Blender-smoke-test scaffolding
 - benchmark scene descriptions plus multicore, GPU trace, and incremental-cache benchmark reports
 
@@ -144,11 +146,9 @@ UI/performance instrumentation and tuning workflow:
 - follow the active four-phase milestone plan in
   [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
   before pushing deeper into true concurrent CPU/GPU split execution
-- phase 1 is now complete: structured runtime build metrics, timing hooks, and
-  in-memory build history are in place
-- next: split the Blender panel into dedicated visualization, magnet,
-  performance, and metrics sections now that the data model exists
-- add JSON export for selected-build and full-history performance data
+- phases 1 and 2 are now complete: structured runtime build metrics/history are
+  in place and the Blender UI has been split around that data model
+- next: add JSON export for selected-build and full-history performance data
 - use the collected metrics to decide whether the next backend step after this
   milestone should be true overlap, smarter up-front partitioning, lower-level
   field summation, or some mix of them

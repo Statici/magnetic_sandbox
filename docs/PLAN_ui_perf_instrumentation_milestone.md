@@ -59,7 +59,7 @@ The current backend state that this plan assumes:
 | Phase | Status | Focus | Primary Files |
 | --- | --- | --- | --- |
 | 1 | completed | Structured build metrics and runtime history | `magnetic_sandbox/runtime.py`, `magnetic_sandbox/visualization/field_lines.py`, `magnetic_sandbox/solver/trace_backend.py` |
-| 2 | pending | Split the UI into collapsible sub-panels | `magnetic_sandbox/panels.py`, `magnetic_sandbox/properties.py` |
+| 2 | completed | Split the UI into collapsible sub-panels | `magnetic_sandbox/panels.py`, `magnetic_sandbox/properties.py` |
 | 3 | pending | Export selected-build and full-history performance data | `magnetic_sandbox/operators.py`, `magnetic_sandbox/runtime.py`, `magnetic_sandbox/panels.py` |
 | 4 | pending | Analysis support and next-step tuning workflow | docs plus any lightweight local summary helper if still justified |
 
@@ -348,5 +348,15 @@ Delete this file after:
 - Wired the current Blender snapshot/debug path to record and display the new
   metrics without waiting for the larger phase-2 panel split.
 - Focused unit coverage and compile checks passed for the phase-1 changes.
-- Immediate next step: begin phase 2 panel restructuring around the new
-  history/metrics model.
+- Phase 2 completed.
+- Split the Blender UI into the planned visualization, magnet, performance,
+  and metrics sections.
+- Added nested collapsible performance subsections for dispatch, GPU Auto, GPU
+  Epoch, and Hybrid settings.
+- Added nested metrics subsections for diagnostics, timings, trace statistics,
+  and epoch statistics, plus build-history back/forward navigation.
+- Exposed the advanced GPU tuning knobs in Blender and wired them through the
+  cached trace-backend construction path.
+- Focused unit coverage and compile checks passed for the phase-2 changes.
+- Immediate next step: begin phase 3 export support for selected-build and
+  full-history performance data.

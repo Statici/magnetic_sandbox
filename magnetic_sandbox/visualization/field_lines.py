@@ -218,6 +218,24 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
             "seed_count": int(scene_settings.field_line_seed_count),
             "seed_count_mode": getattr(scene_settings, "field_line_seed_count_mode", "TOTAL"),
             "trace_poles": getattr(scene_settings, "field_line_trace_poles", "BOTH"),
+            "min_gpu_traces": int(getattr(scene_settings, "field_line_gpu_min_traces", 128)),
+            "min_gpu_step_samples": int(getattr(scene_settings, "field_line_gpu_min_step_samples", 8_192)),
+            "max_gpu_point_buffer_mb": int(getattr(scene_settings, "field_line_gpu_max_point_buffer_mb", 768)),
+            "auto_epoch_trace_threshold": int(
+                getattr(scene_settings, "field_line_gpu_auto_epoch_trace_threshold", 512)
+            ),
+            "auto_epoch_step_budget_threshold": int(
+                getattr(scene_settings, "field_line_gpu_auto_epoch_step_budget_threshold", 32_768)
+            ),
+            "epoch_step_count": int(getattr(scene_settings, "field_line_gpu_epoch_step_count", 8)),
+            "summation_strategy": getattr(scene_settings, "field_line_gpu_summation_strategy", "AUTO"),
+            "tiled_magnet_threshold": int(
+                getattr(scene_settings, "field_line_gpu_tiled_magnet_threshold", 32)
+            ),
+            "tile_size": int(getattr(scene_settings, "field_line_gpu_tile_size", 64)),
+            "hybrid_prefix_step_count": int(
+                getattr(scene_settings, "field_line_gpu_hybrid_prefix_step_count", 16)
+            ),
         },
         diagnostics={
             "trace_path": trace_path,
@@ -343,26 +361,38 @@ def build_field_line_trace_backend(scene_settings) -> FieldLineTraceBackend:
     desired_worker_count = max(1, int(scene_settings.field_line_worker_count))
     acceleration_mode = getattr(scene_settings, "field_line_acceleration_mode", "AUTO")
     gpu_strategy = getattr(scene_settings, "field_line_gpu_strategy", "AUTO")
+    backend_config = {
+        "worker_count": desired_worker_count,
+        "acceleration_mode": acceleration_mode,
+        "gpu_strategy": gpu_strategy,
+        "min_gpu_traces": max(1, int(getattr(scene_settings, "field_line_gpu_min_traces", 128))),
+        "min_gpu_step_samples": max(1, int(getattr(scene_settings, "field_line_gpu_min_step_samples", 8_192))),
+        "max_gpu_point_buffer_bytes": max(
+            1,
+            int(getattr(scene_settings, "field_line_gpu_max_point_buffer_mb", 768)) * 1024 * 1024,
+        ),
+        "auto_epoch_trace_threshold": max(
+            1,
+            int(getattr(scene_settings, "field_line_gpu_auto_epoch_trace_threshold", 512)),
+        ),
+        "auto_epoch_step_budget_threshold": max(
+            1,
+            int(getattr(scene_settings, "field_line_gpu_auto_epoch_step_budget_threshold", 32_768)),
+        ),
+        "epoch_step_count": max(1, int(getattr(scene_settings, "field_line_gpu_epoch_step_count", 8))),
+        "summation_strategy": getattr(scene_settings, "field_line_gpu_summation_strategy", "AUTO"),
+        "tiled_magnet_threshold": max(
+            1,
+            int(getattr(scene_settings, "field_line_gpu_tiled_magnet_threshold", 32)),
+        ),
+        "tile_size": max(1, int(getattr(scene_settings, "field_line_gpu_tile_size", 64))),
+        "hybrid_prefix_step_count": max(
+            1,
+            int(getattr(scene_settings, "field_line_gpu_hybrid_prefix_step_count", 16)),
+        ),
+    }
     backend = state.field_line_trace_backend
-    if (
-        isinstance(backend, AdaptiveFieldLineTraceBackend)
-        and backend.max_workers == desired_worker_count
-        and backend.acceleration_mode == acceleration_mode
-        and getattr(backend.gpu_provider, "strategy_mode", "AUTO") == gpu_strategy
-    ):
-        return backend
-    if (
-        isinstance(backend, HybridPrefixFieldLineTraceBackend)
-        and backend.max_workers == desired_worker_count
-        and backend.acceleration_mode == acceleration_mode
-        and gpu_strategy == "HYBRID"
-    ):
-        return backend
-    if (
-        acceleration_mode == "CPU_ONLY"
-        and isinstance(backend, ParallelFieldLineTraceBackend)
-        and backend.max_workers == desired_worker_count
-    ):
+    if backend is not None and getattr(backend, "_scene_config", None) == backend_config:
         return backend
 
     if backend is not None:
@@ -376,15 +406,36 @@ def build_field_line_trace_backend(scene_settings) -> FieldLineTraceBackend:
     elif gpu_strategy == "HYBRID":
         backend = HybridPrefixFieldLineTraceBackend(
             cpu_backend=cpu_backend,
-            gpu_prefix_provider=EpochCompactionCuPyFieldLineTraceProvider(),
+            gpu_prefix_provider=EpochCompactionCuPyFieldLineTraceProvider(
+                epoch_step_count=backend_config["epoch_step_count"],
+                summation_strategy=backend_config["summation_strategy"],
+                tiled_magnet_threshold=backend_config["tiled_magnet_threshold"],
+                tile_size=backend_config["tile_size"],
+            ),
             acceleration_mode=acceleration_mode,
+            min_gpu_traces=backend_config["min_gpu_traces"],
+            min_gpu_step_samples=backend_config["min_gpu_step_samples"],
+            max_gpu_point_buffer_bytes=backend_config["max_gpu_point_buffer_bytes"],
+            prefix_step_count=backend_config["hybrid_prefix_step_count"],
         )
     else:
         backend = AdaptiveFieldLineTraceBackend(
             cpu_backend=cpu_backend,
-            gpu_provider=CuPyFieldLineTraceProvider(strategy_mode=gpu_strategy),
+            gpu_provider=CuPyFieldLineTraceProvider(
+                strategy_mode=gpu_strategy,
+                summation_strategy=backend_config["summation_strategy"],
+                tiled_magnet_threshold=backend_config["tiled_magnet_threshold"],
+                epoch_trace_threshold=backend_config["auto_epoch_trace_threshold"],
+                epoch_step_budget_threshold=backend_config["auto_epoch_step_budget_threshold"],
+                epoch_step_count=backend_config["epoch_step_count"],
+                tile_size=backend_config["tile_size"],
+            ),
             acceleration_mode=acceleration_mode,
+            min_gpu_traces=backend_config["min_gpu_traces"],
+            min_gpu_step_samples=backend_config["min_gpu_step_samples"],
+            max_gpu_point_buffer_bytes=backend_config["max_gpu_point_buffer_bytes"],
         )
+    setattr(backend, "_scene_config", backend_config)
     state.field_line_trace_backend = backend
     return backend
 

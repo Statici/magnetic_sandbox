@@ -55,7 +55,8 @@ retired.
     - includes field-line tracing controls plus seed/sink placement controls
     - now includes a `field_line_worker_count` control for complete trace jobs
     - now includes a `field_line_acceleration_mode` control so uncached trace work can stay on CPU, choose automatically, or prefer the optional GPU backend
-    - now includes a `field_line_gpu_strategy` control so GPU work can auto-select or force the trace-parallel/tiled strategy
+    - now includes a `field_line_gpu_strategy` control so GPU work can auto-select or force the trace-parallel/tiled/epoch/hybrid path
+    - now includes advanced dispatch, GPU Auto, GPU Epoch, and Hybrid tuning controls so the current backend thresholds no longer stay hardcoded in the UI layer
     - seed controls now include max-seed budget mode, north/south/both pole selection, offset, radius start/end, north/south seed angles, ring distribution mode, max seeds per ring, explicit ring count, and per-ring style data
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings
   - `ensure_field_line_ring_styles()`: lazily creates default north/south ring-style entries for the UI
@@ -66,17 +67,24 @@ retired.
   - `_request_preview_refresh()`: marks preview dirty and optionally rebuilds
   - `MAGNETIC_SANDBOX_OT_mark_active_as_magnet`: tags the active object as a source
   - `MAGNETIC_SANDBOX_OT_unmark_active_as_magnet`: removes source tagging
-  - `MAGNETIC_SANDBOX_OT_refresh_field`: manual preview refresh operator
+  - `MAGNETIC_SANDBOX_OT_refresh_field`: manual cold-rebuild operator that clears the preview trace cache before rebuilding
+  - `MAGNETIC_SANDBOX_OT_select_previous_build` / `MAGNETIC_SANDBOX_OT_select_next_build`: navigate the in-memory performance-history selection without rebuilding the field
 - [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
-  - `VIEW3D_PT_magnetic_sandbox`: scene-level UI in the `Magnetics` sidebar
-    - now includes a last-build debug readout showing cache reuse, CPU/GPU request counts, provider/fallback state, coarse timings, and raw-step summaries
-  - `VIEW3D_PT_magnetic_sandbox_active_object`: active-object magnet controls
+  - `VIEW3D_PT_magnetic_sandbox`: top-level shell panel in the `Magnetics` sidebar
+  - `VIEW3D_PT_magnetic_sandbox_visualization`: visualization controls parent section
+  - `VIEW3D_PT_magnetic_sandbox_visualization_trace_settings`: trace settings subsection
+  - `VIEW3D_PT_magnetic_sandbox_visualization_seed_sink_settings`: seed and sink settings subsection
+  - `VIEW3D_PT_magnetic_sandbox_visualization_ring_styles`: ring styles subsection
+  - `VIEW3D_PT_magnetic_sandbox_active_object`: magnet controls section for the active object
+  - `VIEW3D_PT_magnetic_sandbox_performance`: performance settings parent panel, with nested dispatch/GPU Auto/GPU Epoch/Hybrid subsections
+  - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with nested diagnostics/timings/trace/epoch subsections and build-history navigation
 - [magnetic_sandbox/handlers.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/handlers.py)
   - `magnetic_sandbox_load_post()`: clears transient preview state on file load
   - `magnetic_sandbox_depsgraph_update_post()`: marks preview dirty only for relevant source-object transform and geometry changes
 - [magnetic_sandbox/runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/runtime.py)
   - `FieldLinePreviewBuildRecord`: structured runtime record for one preview rebuild, used as the foundation for later history navigation and export
   - `RuntimeState`: transient dirty flags, preview snapshot cache, trace-cache state, trace-backend instance cache, and recent field-line build history
+  - `invalidate_field_line_preview_cache()`: clears the reusable preview snapshot/trace cache without dropping recorded build-history entries
   - `runtime_state()`: singleton accessor for runtime state
 - [magnetic_sandbox/preview_invalidation.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/preview_invalidation.py)
   - `scene_source_names()`: ordered source-name helper used to detect add/delete/retag changes
@@ -170,7 +178,7 @@ retired.
   - `rebuild_field_line_preview()`: rebuilds the current preview snapshot, records a structured build-history entry, and preserves grouped GPU batches when both the cached geometry object and draw groups are unchanged
   - `build_field_line_settings()`: translates scene settings into solver settings
   - `build_field_line_preview_parameters()`: translates scene settings into seed/sink heuristics, including pole selection, seed-budget mode, and ring-style entries
-  - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings, including the adaptive CPU/GPU path when enabled
+  - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings, now including the advanced dispatch/GPU Auto/GPU Epoch/Hybrid tuning controls
   - `request_field_line_redraw()`: tags all 3D viewports for redraw
 
 ## Tests And Benchmarks

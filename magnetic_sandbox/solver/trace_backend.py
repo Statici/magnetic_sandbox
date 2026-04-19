@@ -1598,6 +1598,7 @@ class CuPyFieldLineTraceProvider:
         self,
         dtype_name: str = "float64",
         strategy_mode: str = "AUTO",
+        summation_strategy: str = "AUTO",
         tiled_magnet_threshold: int = 32,
         epoch_trace_threshold: int = 512,
         epoch_step_budget_threshold: int = 32_768,
@@ -1617,11 +1618,12 @@ class CuPyFieldLineTraceProvider:
         self.epoch_provider = epoch_provider or EpochCompactionCuPyFieldLineTraceProvider(
             dtype_name=dtype_name,
             epoch_step_count=epoch_step_count,
-            summation_strategy="AUTO",
+            summation_strategy=summation_strategy,
             tiled_magnet_threshold=tiled_magnet_threshold,
             tile_size=tile_size,
         )
         self.strategy_mode = strategy_mode
+        self.summation_strategy = summation_strategy
         self.tiled_magnet_threshold = max(1, int(tiled_magnet_threshold))
         self.epoch_trace_threshold = max(1, int(epoch_trace_threshold))
         self.epoch_step_budget_threshold = max(1, int(epoch_step_budget_threshold))
