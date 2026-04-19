@@ -23,7 +23,8 @@ import math
 import warnings
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
-from typing import Protocol
+from time import perf_counter
+from typing import Any, Protocol
 
 from .backend import FieldEvaluationOptions
 from .dipole import MU0_OVER_4PI, aggregate_dipole_field_at_point
@@ -119,6 +120,14 @@ class FieldLineTraceStats:
     gpu_unavailable_reason: str | None = None
     gpu_dispatch_reason: str | None = None
     provider_name: str | None = None
+    total_trace_time_ms: float = 0.0
+    cpu_trace_time_ms: float = 0.0
+    gpu_trace_time_ms: float = 0.0
+    gpu_prefix_time_ms: float = 0.0
+    cpu_tail_time_ms: float = 0.0
+    gpu_completed_trace_count: int = 0
+    cpu_survivor_trace_count: int = 0
+    provider_metrics: dict[str, Any] = field(default_factory=dict)
     backend_name: str = "FieldLineTraceBackend"
 
 
@@ -185,15 +194,24 @@ class DirectFieldLineTraceBackend:
         self._stats = FieldLineTraceStats(backend_name=type(self).__name__)
 
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
-        self._record_request(seed_count=len(request.traces), chunk_count=1, parallel=False)
+        trace_start = perf_counter()
+        trace_records = _trace_seed_batch(
+            request.traces,
+            request.sources,
+            request.settings,
+            request.options,
+            request.sinks,
+        )
+        elapsed_ms = (perf_counter() - trace_start) * 1000.0
+        self._record_request(
+            seed_count=len(request.traces),
+            chunk_count=1,
+            parallel=False,
+            trace_time_ms=elapsed_ms,
+            cpu_time_ms=elapsed_ms,
+        )
         return FieldLineTraceResult(
-            traces=_trace_seed_batch(
-                request.traces,
-                request.sources,
-                request.settings,
-                request.options,
-                request.sinks,
-            )
+            traces=trace_records
         )
 
     def reset_debug_stats(self) -> None:
@@ -202,7 +220,14 @@ class DirectFieldLineTraceBackend:
     def get_debug_stats(self) -> FieldLineTraceStats:
         return self._stats
 
-    def _record_request(self, seed_count: int, chunk_count: int, parallel: bool) -> None:
+    def _record_request(
+        self,
+        seed_count: int,
+        chunk_count: int,
+        parallel: bool,
+        trace_time_ms: float,
+        cpu_time_ms: float,
+    ) -> None:
         self._stats = FieldLineTraceStats(
             request_count=self._stats.request_count + 1,
             seed_count=self._stats.seed_count + seed_count,
@@ -213,6 +238,8 @@ class DirectFieldLineTraceBackend:
             fallback_request_count=self._stats.fallback_request_count,
             parallel_available=True,
             cpu_request_count=self._stats.cpu_request_count + 1,
+            total_trace_time_ms=self._stats.total_trace_time_ms + trace_time_ms,
+            cpu_trace_time_ms=self._stats.cpu_trace_time_ms + cpu_time_ms,
             backend_name=type(self).__name__,
         )
 
@@ -239,42 +266,62 @@ class ParallelFieldLineTraceBackend:
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         seed_count = len(request.traces)
         if seed_count == 0:
-            self._record_request(seed_count=0, chunk_count=0, parallel=False)
+            self._record_request(
+                seed_count=0,
+                chunk_count=0,
+                parallel=False,
+                trace_time_ms=0.0,
+                cpu_time_ms=0.0,
+            )
             return FieldLineTraceResult(traces=())
 
         if self.max_workers <= 1 or self._parallel_unavailable:
-            self._record_request(seed_count=seed_count, chunk_count=1, parallel=False)
+            trace_start = perf_counter()
+            trace_records = _trace_seed_batch(
+                request.traces,
+                request.sources,
+                request.settings,
+                request.options,
+                request.sinks,
+            )
+            elapsed_ms = (perf_counter() - trace_start) * 1000.0
+            self._record_request(
+                seed_count=seed_count,
+                chunk_count=1,
+                parallel=False,
+                trace_time_ms=elapsed_ms,
+                cpu_time_ms=elapsed_ms,
+            )
             if self._parallel_unavailable:
                 self._record_fallback()
-            return FieldLineTraceResult(
-                traces=_trace_seed_batch(
-                    request.traces,
-                    request.sources,
-                    request.settings,
-                    request.options,
-                    request.sinks,
-                )
-            )
+            return FieldLineTraceResult(traces=trace_records)
 
         try:
             executor = self._ensure_executor()
         except (OSError, PermissionError):
             self._parallel_unavailable = True
-            self._record_request(seed_count=seed_count, chunk_count=1, parallel=False)
-            self._record_fallback()
-            return FieldLineTraceResult(
-                traces=_trace_seed_batch(
-                    request.traces,
-                    request.sources,
-                    request.settings,
-                    request.options,
-                    request.sinks,
-                )
+            trace_start = perf_counter()
+            trace_records = _trace_seed_batch(
+                request.traces,
+                request.sources,
+                request.settings,
+                request.options,
+                request.sinks,
             )
+            elapsed_ms = (perf_counter() - trace_start) * 1000.0
+            self._record_request(
+                seed_count=seed_count,
+                chunk_count=1,
+                parallel=False,
+                trace_time_ms=elapsed_ms,
+                cpu_time_ms=elapsed_ms,
+            )
+            self._record_fallback()
+            return FieldLineTraceResult(traces=trace_records)
 
         resolved_chunk_size = self.chunk_size or _default_chunk_size(seed_count, self.max_workers)
         trace_chunks = tuple(_chunked(request.traces, resolved_chunk_size))
-        self._record_request(seed_count=seed_count, chunk_count=len(trace_chunks), parallel=True)
+        trace_start = perf_counter()
 
         futures = [
             executor.submit(
@@ -294,16 +341,33 @@ class ParallelFieldLineTraceBackend:
         except (OSError, PermissionError):
             self._parallel_unavailable = True
             self.shutdown()
-            self._record_fallback()
-            return FieldLineTraceResult(
-                traces=_trace_seed_batch(
-                    request.traces,
-                    request.sources,
-                    request.settings,
-                    request.options,
-                    request.sinks,
-                )
+            trace_start = perf_counter()
+            fallback_records = _trace_seed_batch(
+                request.traces,
+                request.sources,
+                request.settings,
+                request.options,
+                request.sinks,
             )
+            elapsed_ms = (perf_counter() - trace_start) * 1000.0
+            self._record_request(
+                seed_count=seed_count,
+                chunk_count=1,
+                parallel=False,
+                trace_time_ms=elapsed_ms,
+                cpu_time_ms=elapsed_ms,
+            )
+            self._record_fallback()
+            return FieldLineTraceResult(traces=fallback_records)
+
+        elapsed_ms = (perf_counter() - trace_start) * 1000.0
+        self._record_request(
+            seed_count=seed_count,
+            chunk_count=len(trace_chunks),
+            parallel=True,
+            trace_time_ms=elapsed_ms,
+            cpu_time_ms=elapsed_ms,
+        )
 
         return FieldLineTraceResult(traces=tuple(trace_records))
 
@@ -328,7 +392,14 @@ class ParallelFieldLineTraceBackend:
             self._executor = ProcessPoolExecutor(max_workers=self.max_workers)
         return self._executor
 
-    def _record_request(self, seed_count: int, chunk_count: int, parallel: bool) -> None:
+    def _record_request(
+        self,
+        seed_count: int,
+        chunk_count: int,
+        parallel: bool,
+        trace_time_ms: float,
+        cpu_time_ms: float,
+    ) -> None:
         self._stats = FieldLineTraceStats(
             request_count=self._stats.request_count + 1,
             seed_count=self._stats.seed_count + seed_count,
@@ -339,6 +410,8 @@ class ParallelFieldLineTraceBackend:
             fallback_request_count=self._stats.fallback_request_count,
             parallel_available=not self._parallel_unavailable,
             cpu_request_count=self._stats.cpu_request_count + 1,
+            total_trace_time_ms=self._stats.total_trace_time_ms + trace_time_ms,
+            cpu_trace_time_ms=self._stats.cpu_trace_time_ms + cpu_time_ms,
             backend_name=type(self).__name__,
         )
 
@@ -353,6 +426,8 @@ class ParallelFieldLineTraceBackend:
             fallback_request_count=self._stats.fallback_request_count + 1,
             parallel_available=not self._parallel_unavailable,
             cpu_request_count=self._stats.cpu_request_count,
+            total_trace_time_ms=self._stats.total_trace_time_ms,
+            cpu_trace_time_ms=self._stats.cpu_trace_time_ms,
             backend_name=type(self).__name__,
         )
 
@@ -391,6 +466,14 @@ class AdaptiveFieldLineTraceBackend:
         self._gpu_request_count = 0
         self._cpu_request_count = 0
         self._fallback_request_count = 0
+        self._total_trace_time_ms = 0.0
+        self._cpu_trace_time_ms = 0.0
+        self._gpu_trace_time_ms = 0.0
+        self._gpu_prefix_time_ms = 0.0
+        self._cpu_tail_time_ms = 0.0
+        self._gpu_completed_trace_count = 0
+        self._cpu_survivor_trace_count = 0
+        self._provider_metrics: dict[str, Any] = {}
 
     @property
     def max_workers(self) -> int:
@@ -398,6 +481,7 @@ class AdaptiveFieldLineTraceBackend:
 
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         seed_count = len(request.traces)
+        request_start = perf_counter()
         self._request_count += 1
         self._seed_count += seed_count
 
@@ -410,9 +494,20 @@ class AdaptiveFieldLineTraceBackend:
         if should_use_gpu:
             assert self.gpu_provider is not None
             try:
+                gpu_start = perf_counter()
                 result = self.gpu_provider.trace_field_lines(request)
+                gpu_elapsed_ms = (perf_counter() - gpu_start) * 1000.0
                 self._gpu_request_count += 1
                 self._completed_trace_count += len(result.traces)
+                self._gpu_trace_time_ms += gpu_elapsed_ms
+                self._total_trace_time_ms += (perf_counter() - request_start) * 1000.0
+                self._gpu_completed_trace_count += len(result.traces)
+                get_provider_metrics = getattr(self.gpu_provider, "get_last_trace_metrics", None)
+                if callable(get_provider_metrics):
+                    self._provider_metrics = _merge_provider_metrics(
+                        self._provider_metrics,
+                        dict(get_provider_metrics()),
+                    )
                 self._gpu_dispatch_reason = (
                     f"GPU selected: {getattr(self.gpu_provider, 'provider_name', 'GPU provider')}."
                 )
@@ -424,8 +519,12 @@ class AdaptiveFieldLineTraceBackend:
                 self._fallback_request_count += 1
 
         self._cpu_request_count += 1
+        cpu_start = perf_counter()
         result = self.cpu_backend.trace_field_lines(request)
+        cpu_elapsed_ms = (perf_counter() - cpu_start) * 1000.0
         self._completed_trace_count += len(result.traces)
+        self._cpu_trace_time_ms += cpu_elapsed_ms
+        self._total_trace_time_ms += (perf_counter() - request_start) * 1000.0
         return result
 
     def shutdown(self) -> None:
@@ -440,6 +539,14 @@ class AdaptiveFieldLineTraceBackend:
         self._gpu_request_count = 0
         self._cpu_request_count = 0
         self._fallback_request_count = 0
+        self._total_trace_time_ms = 0.0
+        self._cpu_trace_time_ms = 0.0
+        self._gpu_trace_time_ms = 0.0
+        self._gpu_prefix_time_ms = 0.0
+        self._cpu_tail_time_ms = 0.0
+        self._gpu_completed_trace_count = 0
+        self._cpu_survivor_trace_count = 0
+        self._provider_metrics = {}
         self._gpu_failure_reason = None
         self._gpu_dispatch_reason = None
         reset_cpu_stats = getattr(self.cpu_backend, "reset_debug_stats", None)
@@ -481,6 +588,14 @@ class AdaptiveFieldLineTraceBackend:
             gpu_unavailable_reason=gpu_unavailable_reason,
             gpu_dispatch_reason=self._gpu_dispatch_reason,
             provider_name=provider_name,
+            total_trace_time_ms=self._total_trace_time_ms,
+            cpu_trace_time_ms=self._cpu_trace_time_ms,
+            gpu_trace_time_ms=self._gpu_trace_time_ms,
+            gpu_prefix_time_ms=self._gpu_prefix_time_ms,
+            cpu_tail_time_ms=self._cpu_tail_time_ms,
+            gpu_completed_trace_count=self._gpu_completed_trace_count,
+            cpu_survivor_trace_count=self._cpu_survivor_trace_count,
+            provider_metrics=dict(self._provider_metrics),
             backend_name=type(self).__name__,
         )
 
@@ -545,6 +660,7 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
 
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         seed_count = len(request.traces)
+        request_start = perf_counter()
         self._request_count += 1
         self._seed_count += seed_count
 
@@ -555,11 +671,21 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
         self._gpu_dispatch_reason = dispatch_reason
         if should_use_gpu:
             try:
+                gpu_prefix_start = perf_counter()
                 prefix_records = self.gpu_prefix_provider.trace_field_lines_prefix(
                     request,
                     prefix_step_count=min(self.prefix_step_count, max(0, request.settings.max_steps)),
                 )
+                gpu_prefix_elapsed_ms = (perf_counter() - gpu_prefix_start) * 1000.0
                 self._gpu_request_count += 1
+                self._gpu_prefix_time_ms += gpu_prefix_elapsed_ms
+                self._gpu_trace_time_ms += gpu_prefix_elapsed_ms
+                get_provider_metrics = getattr(self.gpu_prefix_provider, "get_last_trace_metrics", None)
+                if callable(get_provider_metrics):
+                    self._provider_metrics = _merge_provider_metrics(
+                        self._provider_metrics,
+                        dict(get_provider_metrics()),
+                    )
                 completed_records: list[FieldLineTraceRecord | None] = [None] * len(request.traces)
                 survivor_groups: dict[int, list[tuple[int, _PartialFieldLineTraceRecord, FieldLineTraceSeed]]] = {}
                 gpu_completed_count = 0
@@ -594,6 +720,8 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
                     )
 
                 cpu_survivor_count = sum(len(group) for group in survivor_groups.values())
+                self._gpu_completed_trace_count += gpu_completed_count
+                self._cpu_survivor_trace_count += cpu_survivor_count
 
                 for remaining_steps, group in survivor_groups.items():
                     self._cpu_request_count += 1
@@ -610,7 +738,11 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
                         options=request.options,
                         sinks=request.sinks,
                     )
+                    cpu_tail_start = perf_counter()
                     tail_result = self.cpu_backend.trace_field_lines(tail_request)
+                    cpu_tail_elapsed_ms = (perf_counter() - cpu_tail_start) * 1000.0
+                    self._cpu_tail_time_ms += cpu_tail_elapsed_ms
+                    self._cpu_trace_time_ms += cpu_tail_elapsed_ms
                     for (trace_index, prefix_record, _continuation_trace), tail_record in zip(
                         group,
                         tail_result.traces,
@@ -625,6 +757,7 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
                     raise RuntimeError("Hybrid trace backend failed to populate every trace result")
 
                 self._completed_trace_count += len(completed_records)
+                self._total_trace_time_ms += (perf_counter() - request_start) * 1000.0
                 if cpu_survivor_count > 0:
                     self._gpu_dispatch_reason = (
                         "Hybrid used GPU prefix "
@@ -644,8 +777,12 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
                 self._fallback_request_count += 1
 
         self._cpu_request_count += 1
+        cpu_start = perf_counter()
         result = self.cpu_backend.trace_field_lines(request)
+        cpu_elapsed_ms = (perf_counter() - cpu_start) * 1000.0
         self._completed_trace_count += len(result.traces)
+        self._cpu_trace_time_ms += cpu_elapsed_ms
+        self._total_trace_time_ms += (perf_counter() - request_start) * 1000.0
         return result
 
 
@@ -666,6 +803,7 @@ class _BaseCuPyFieldLineTraceProvider:
         self._availability_checked = False
         self._available = False
         self._availability_error: str | None = None
+        self._last_trace_metrics: dict[str, Any] = {}
 
     def is_available(self) -> bool:
         if self._availability_checked:
@@ -686,7 +824,13 @@ class _BaseCuPyFieldLineTraceProvider:
     def availability_error(self) -> str | None:
         return self._availability_error
 
+    def get_last_trace_metrics(self) -> dict[str, Any]:
+        """Return the latest provider-side execution metrics."""
+        return dict(self._last_trace_metrics)
+
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        trace_start = perf_counter()
+        self._begin_execution_metrics(request=request)
         cupy = self._import_cupy()
         dtype = getattr(cupy, self.dtype_name)
         packed_sources = self._pack_sources(cupy, request.sources, dtype=dtype)
@@ -715,7 +859,46 @@ class _BaseCuPyFieldLineTraceProvider:
 
         if any(record is None for record in records_by_index):
             raise RuntimeError("CuPy trace provider failed to populate every trace result")
+        self._finalize_execution_metrics(
+            request=request,
+            total_trace_time_ms=(perf_counter() - trace_start) * 1000.0,
+            sink_group_count=len(grouped_indices),
+        )
         return FieldLineTraceResult(traces=tuple(records_by_index))  # type: ignore[arg-type]
+
+    def _begin_execution_metrics(
+        self,
+        *,
+        request: FieldLineTraceRequest,
+        prefix_step_count: int | None = None,
+    ) -> None:
+        self._last_trace_metrics = {
+            "provider_name": self.provider_name,
+            "trace_count": len(request.traces),
+            "source_count": len(request.sources),
+        }
+        if prefix_step_count is not None:
+            self._last_trace_metrics["prefix_step_count"] = int(prefix_step_count)
+
+    def _finalize_execution_metrics(
+        self,
+        *,
+        request: FieldLineTraceRequest,
+        total_trace_time_ms: float,
+        sink_group_count: int,
+        prefix_step_count: int | None = None,
+    ) -> None:
+        self._last_trace_metrics.update(
+            {
+                "provider_name": self.provider_name,
+                "trace_count": len(request.traces),
+                "source_count": len(request.sources),
+                "sink_group_count": int(sink_group_count),
+                "total_trace_time_ms": float(total_trace_time_ms),
+            }
+        )
+        if prefix_step_count is not None:
+            self._last_trace_metrics["prefix_step_count"] = int(prefix_step_count)
 
     def _import_cupy(self):
         if self._cupy is not None:
@@ -984,6 +1167,8 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
         self.tiled_magnet_threshold = max(1, int(tiled_magnet_threshold))
         self.tile_size = max(1, int(tile_size))
         self._last_summation_provider_name = "CuPyCUDA.TraceParallel"
+        self._current_epoch_active_trace_counts: list[int] = []
+        self._current_epoch_survivor_trace_counts: list[int] = []
 
     @property
     def provider_name(self) -> str:
@@ -994,6 +1179,8 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
         request: FieldLineTraceRequest,
         prefix_step_count: int,
     ) -> tuple[_PartialFieldLineTraceRecord, ...]:
+        trace_start = perf_counter()
+        self._begin_execution_metrics(request=request, prefix_step_count=prefix_step_count)
         cupy = self._import_cupy()
         dtype = getattr(cupy, self.dtype_name)
         packed_sources = self._pack_sources(cupy, request.sources, dtype=dtype)
@@ -1023,7 +1210,46 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
 
         if any(record is None for record in records_by_index):
             raise RuntimeError("CuPy epoch provider failed to populate every partial trace result")
+        self._finalize_execution_metrics(
+            request=request,
+            total_trace_time_ms=(perf_counter() - trace_start) * 1000.0,
+            sink_group_count=len(grouped_indices),
+            prefix_step_count=prefix_step_count,
+        )
         return tuple(records_by_index)  # type: ignore[arg-type]
+
+    def _begin_execution_metrics(
+        self,
+        *,
+        request: FieldLineTraceRequest,
+        prefix_step_count: int | None = None,
+    ) -> None:
+        super()._begin_execution_metrics(request=request, prefix_step_count=prefix_step_count)
+        self._current_epoch_active_trace_counts = []
+        self._current_epoch_survivor_trace_counts = []
+
+    def _finalize_execution_metrics(
+        self,
+        *,
+        request: FieldLineTraceRequest,
+        total_trace_time_ms: float,
+        sink_group_count: int,
+        prefix_step_count: int | None = None,
+    ) -> None:
+        super()._finalize_execution_metrics(
+            request=request,
+            total_trace_time_ms=total_trace_time_ms,
+            sink_group_count=sink_group_count,
+            prefix_step_count=prefix_step_count,
+        )
+        self._last_trace_metrics.update(
+            {
+                "epoch_count": len(self._current_epoch_active_trace_counts),
+                "epoch_active_trace_counts": tuple(self._current_epoch_active_trace_counts),
+                "epoch_survivor_trace_counts": tuple(self._current_epoch_survivor_trace_counts),
+                "summation_provider_name": self._last_summation_provider_name,
+            }
+        )
 
     def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
         source_count = int(packed_sources.position_x.size)
@@ -1099,6 +1325,7 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
         current_step = 0
 
         while int(active_trace_indices.size) > 0 and current_step < max_steps:
+            epoch_start_active = int(active_trace_indices.size)
             epoch_limit = min(max_steps, current_step + self.epoch_step_count)
             while int(active_trace_indices.size) > 0 and current_step < epoch_limit:
                 field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
@@ -1176,6 +1403,8 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 active_points = next_points[survivors_mask]
                 active_directions = active_directions[survivors_mask]
                 current_step += 1
+            self._current_epoch_active_trace_counts.append(epoch_start_active)
+            self._current_epoch_survivor_trace_counts.append(int(active_trace_indices.size))
 
         positions_host = positions.get()
         step_counts_host = step_counts.get().tolist()
@@ -1231,6 +1460,7 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
         current_step = 0
 
         while int(active_trace_indices.size) > 0 and current_step < step_limit:
+            epoch_start_active = int(active_trace_indices.size)
             epoch_limit = min(step_limit, current_step + self.epoch_step_count)
             while int(active_trace_indices.size) > 0 and current_step < epoch_limit:
                 field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
@@ -1308,6 +1538,8 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 active_points = next_points[survivors_mask]
                 active_directions = active_directions[survivors_mask]
                 current_step += 1
+            self._current_epoch_active_trace_counts.append(epoch_start_active)
+            self._current_epoch_survivor_trace_counts.append(int(active_trace_indices.size))
 
         unfinished_indices = set()
         if step_limit < max_steps:
@@ -1412,6 +1644,15 @@ class CuPyFieldLineTraceProvider:
     def availability_error(self) -> str | None:
         return getattr(self._availability_provider(), "availability_error", None)
 
+    def get_last_trace_metrics(self) -> dict[str, Any]:
+        """Return metrics from the most recently selected concrete provider."""
+        get_metrics = getattr(self._selected_provider_for_metrics(), "get_last_trace_metrics", None)
+        if callable(get_metrics):
+            metrics = dict(get_metrics())
+            metrics.setdefault("provider_name", self._last_provider_name)
+            return metrics
+        return {"provider_name": self._last_provider_name}
+
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         provider = self._select_provider(request)
         self._last_provider_name = getattr(provider, "provider_name", self._last_provider_name)
@@ -1440,6 +1681,12 @@ class CuPyFieldLineTraceProvider:
             return self.tiled_provider
         if self.strategy_mode == "EPOCH":
             return self.epoch_provider
+        return self.trace_parallel_provider
+
+    def _selected_provider_for_metrics(self) -> FieldLineTraceProvider:
+        for provider in (self.trace_parallel_provider, self.tiled_provider, self.epoch_provider):
+            if getattr(provider, "provider_name", None) == self._last_provider_name:
+                return provider
         return self.trace_parallel_provider
 
 
@@ -1555,6 +1802,29 @@ def _stop_reason_from_code(stop_reason_code: int) -> FieldLineTraceStopReason:
     if stop_reason_code == _TRACE_STOP_REASON_SINK:
         return FieldLineTraceStopReason.SINK
     return FieldLineTraceStopReason.MAX_STEPS
+
+
+def _merge_provider_metrics(existing: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
+    """Merge two provider-metric dictionaries into one aggregate view."""
+    if not existing:
+        return dict(update)
+    if not update:
+        return dict(existing)
+
+    merged = dict(existing)
+    for key in ("trace_count", "sink_group_count", "epoch_count"):
+        if key in update:
+            merged[key] = int(merged.get(key, 0) or 0) + int(update.get(key, 0) or 0)
+    for key in ("total_trace_time_ms",):
+        if key in update:
+            merged[key] = float(merged.get(key, 0.0) or 0.0) + float(update.get(key, 0.0) or 0.0)
+    for key in ("epoch_active_trace_counts", "epoch_survivor_trace_counts"):
+        if key in update:
+            merged[key] = tuple(merged.get(key, ()) or ()) + tuple(update.get(key, ()) or ())
+    for key in ("provider_name", "summation_provider_name", "source_count", "prefix_step_count"):
+        if key in update and update.get(key) is not None:
+            merged[key] = update.get(key)
+    return merged
 
 
 def _format_exception_message() -> str:

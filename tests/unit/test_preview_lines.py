@@ -421,6 +421,27 @@ def test_preview_ring_caps_can_reduce_active_trace_count() -> None:
     assert result.build_stats.active_trace_count == 3
 
 
+def test_preview_build_result_includes_trace_statistics_and_timings() -> None:
+    result = build_cached_field_line_preview(
+        [make_source()],
+        total_seed_count=4,
+        settings=FieldLineSettings(step_size=0.25, max_steps=8, min_field_strength=0.0),
+        preview_parameters=FieldLinePreviewParameters(
+            trace_poles="NORTH",
+            seed_ring_mode="RING_COUNT",
+            seed_ring_count=1,
+        ),
+    )
+
+    assert result.build_timings.total_build_ms >= 0.0
+    assert result.build_timings.seed_sink_generation_ms >= 0.0
+    assert result.build_timings.pending_trace_construction_ms >= 0.0
+    assert result.trace_stats.total_raw_step_count >= 0
+    assert result.trace_stats.mean_raw_step_count >= 0.0
+    assert result.trace_stats.p95_raw_step_count >= result.trace_stats.p50_raw_step_count
+    assert sum(count for _name, count in result.trace_stats.stop_reason_counts) == result.build_stats.active_trace_count
+
+
 def test_preview_draw_groups_follow_pole_ring_colors() -> None:
     colors = (
         (1.0, 0.0, 0.0, 0.8),

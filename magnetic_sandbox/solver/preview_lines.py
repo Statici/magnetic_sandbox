@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from itertools import cycle
+from time import perf_counter
 
 from ..constants import DEFAULT_FIELD_LINE_COLOR
 from .field_lines import FieldLineTraceStopReason
@@ -108,6 +109,31 @@ class FieldLinePreviewBuildStats:
 
 
 @dataclass(frozen=True)
+class FieldLinePreviewBuildTimings:
+    """Timing breakdown for one incremental preview build."""
+
+    total_build_ms: float = 0.0
+    seed_sink_generation_ms: float = 0.0
+    pending_trace_construction_ms: float = 0.0
+    trace_backend_ms: float = 0.0
+    visibility_refresh_ms: float = 0.0
+    geometry_build_ms: float = 0.0
+    draw_group_build_ms: float = 0.0
+
+
+@dataclass(frozen=True)
+class FieldLinePreviewTraceStats:
+    """Trace-shape summary for the currently active cached trace set."""
+
+    total_raw_step_count: int = 0
+    mean_raw_step_count: float = 0.0
+    p50_raw_step_count: int = 0
+    p95_raw_step_count: int = 0
+    sink_hit_trace_count: int = 0
+    stop_reason_counts: tuple[tuple[str, int], ...] = ()
+
+
+@dataclass(frozen=True)
 class FieldLinePreviewTraceId:
     """Stable identifier for one preview trace slot."""
 
@@ -179,6 +205,8 @@ class FieldLinePreviewBuildResult:
     draw_groups: tuple[FieldLinePreviewDrawGroup, ...]
     trace_cache: FieldLinePreviewTraceCache
     build_stats: FieldLinePreviewBuildStats
+    build_timings: FieldLinePreviewBuildTimings = FieldLinePreviewBuildTimings()
+    trace_stats: FieldLinePreviewTraceStats = FieldLinePreviewTraceStats()
 
 
 @dataclass(frozen=True)
@@ -222,6 +250,13 @@ def build_cached_field_line_preview(
     default backend is still a direct Python reference implementation, while
     parallel backends can be supplied without changing the Blender-facing code.
     """
+    build_start = perf_counter()
+    seed_sink_generation_ms = 0.0
+    pending_trace_construction_ms = 0.0
+    trace_backend_ms = 0.0
+    visibility_refresh_ms = 0.0
+    geometry_build_ms = 0.0
+    draw_group_build_ms = 0.0
     empty_geometry = FieldLinePreviewGeometry(coords=(), indices=(), line_count=0, seed_count=0)
     preview_parameters = preview_parameters or FieldLinePreviewParameters()
     trace_backend = trace_backend or DirectFieldLineTraceBackend()
@@ -252,6 +287,10 @@ def build_cached_field_line_preview(
             draw_groups=(),
             trace_cache=trace_cache,
             build_stats=FieldLinePreviewBuildStats(),
+            build_timings=FieldLinePreviewBuildTimings(
+                total_build_ms=(perf_counter() - build_start) * 1000.0,
+            ),
+            trace_stats=FieldLinePreviewTraceStats(),
         )
 
     # The soften radius is a simple guard against singularities at the source.
@@ -267,6 +306,7 @@ def build_cached_field_line_preview(
         seed_layout_signature=seed_layout_signature,
         trace_options=trace_options,
     )
+    seed_sink_start = perf_counter()
     south_sinks = tuple(
         build_negative_pole_sinks(
             sources,
@@ -289,6 +329,8 @@ def build_cached_field_line_preview(
     sink_signature = _sink_signature(all_sinks)
     south_sink_indices = tuple(range(len(south_sinks)))
     north_sink_indices = tuple(range(len(south_sinks), len(all_sinks)))
+    seed_sink_generation_ms += (perf_counter() - seed_sink_start) * 1000.0
+    pending_trace_start = perf_counter()
     desired_pending_traces = _build_pending_traces_for_total_seed_count(
         sources,
         total_seed_count=total_seed_count,
@@ -296,6 +338,7 @@ def build_cached_field_line_preview(
         south_sink_indices=south_sink_indices,
         north_sink_indices=north_sink_indices,
     )
+    pending_trace_construction_ms += (perf_counter() - pending_trace_start) * 1000.0
     active_trace_ids = tuple(pending_trace.trace_id for pending_trace in desired_pending_traces)
     desired_trace_count = len(active_trace_ids)
     desired_visible_signature = (settings.max_steps, sink_signature)
@@ -317,18 +360,28 @@ def build_cached_field_line_preview(
         and trace_cache.geometry is not None
     ):
         trace_cache.active_total_seed_count = total_seed_count
+        draw_group_start = perf_counter()
+        draw_groups = _build_draw_groups(
+            trace_cache.geometry,
+            trace_cache.geometry_trace_ranges,
+            trace_colors,
+        )
+        draw_group_build_ms += (perf_counter() - draw_group_start) * 1000.0
         return FieldLinePreviewBuildResult(
             geometry=trace_cache.geometry,
-            draw_groups=_build_draw_groups(
-                trace_cache.geometry,
-                trace_cache.geometry_trace_ranges,
-                trace_colors,
-            ),
+            draw_groups=draw_groups,
             trace_cache=trace_cache,
             build_stats=FieldLinePreviewBuildStats(
                 active_trace_count=desired_trace_count,
                 reused_trace_count=desired_trace_count,
             ),
+            build_timings=FieldLinePreviewBuildTimings(
+                total_build_ms=(perf_counter() - build_start) * 1000.0,
+                seed_sink_generation_ms=seed_sink_generation_ms,
+                pending_trace_construction_ms=pending_trace_construction_ms,
+                draw_group_build_ms=draw_group_build_ms,
+            ),
+            trace_stats=_summarize_active_trace_statistics(trace_cache.traces_by_id, active_trace_ids),
         )
 
     backend_request_count = 0
@@ -366,6 +419,7 @@ def build_cached_field_line_preview(
     traced_new_seed_count = len(pending_traces_to_trace)
     if pending_traces_to_trace:
         backend_request_count += 1
+        trace_backend_start = perf_counter()
         for pending_trace, record in zip(
             pending_traces_to_trace,
             _trace_records_for_request(
@@ -382,6 +436,7 @@ def build_cached_field_line_preview(
             trace_cache.traces_by_id[pending_trace.trace_id] = cached_entry
             active_entries[pending_trace.trace_id] = cached_entry
             traced_trace_ids.add(pending_trace.trace_id)
+        trace_backend_ms += (perf_counter() - trace_backend_start) * 1000.0
 
     if sinks_changed:
         for trace_id in active_trace_ids:
@@ -440,6 +495,7 @@ def build_cached_field_line_preview(
             )
             for trace_id in trace_ids_to_extend
         )
+        trace_backend_start = perf_counter()
         for trace_id, record in zip(
             trace_ids_to_extend,
             _trace_records_for_request(
@@ -455,7 +511,9 @@ def build_cached_field_line_preview(
             merged_entry = _merge_cached_trace(active_entries[trace_id], record)
             trace_cache.traces_by_id[trace_id] = merged_entry
             active_entries[trace_id] = merged_entry
+        trace_backend_ms += (perf_counter() - trace_backend_start) * 1000.0
 
+    visibility_refresh_start = perf_counter()
     if trace_cache.visible_signature != desired_visible_signature:
         traces_to_refresh = list(active_trace_ids)
     else:
@@ -476,24 +534,30 @@ def build_cached_field_line_preview(
             active_entries[trace_id],
             max_steps=settings.max_steps,
         )
+    visibility_refresh_ms += (perf_counter() - visibility_refresh_start) * 1000.0
 
     trace_cache.seed_layout_signature = seed_layout_signature
     trace_cache.visible_signature = desired_visible_signature
     trace_cache.sink_signature = sink_signature
+    geometry_build_start = perf_counter()
     geometry = _build_geometry_for_active_traces(
         trace_cache=trace_cache,
         active_trace_ids=active_trace_ids,
         desired_visible_signature=desired_visible_signature,
         desired_geometry_signature=desired_geometry_signature,
     )
+    geometry_build_ms += (perf_counter() - geometry_build_start) * 1000.0
     trace_cache.active_total_seed_count = total_seed_count
+    draw_group_start = perf_counter()
+    draw_groups = _build_draw_groups(
+        geometry,
+        trace_cache.geometry_trace_ranges,
+        trace_colors,
+    )
+    draw_group_build_ms += (perf_counter() - draw_group_start) * 1000.0
     return FieldLinePreviewBuildResult(
         geometry=geometry,
-        draw_groups=_build_draw_groups(
-            geometry,
-            trace_cache.geometry_trace_ranges,
-            trace_colors,
-        ),
+        draw_groups=draw_groups,
         trace_cache=trace_cache,
         build_stats=FieldLinePreviewBuildStats(
             active_trace_count=len(active_trace_ids),
@@ -503,6 +567,16 @@ def build_cached_field_line_preview(
             traced_seed_count=traced_new_seed_count + extended_trace_count,
             backend_request_count=backend_request_count,
         ),
+        build_timings=FieldLinePreviewBuildTimings(
+            total_build_ms=(perf_counter() - build_start) * 1000.0,
+            seed_sink_generation_ms=seed_sink_generation_ms,
+            pending_trace_construction_ms=pending_trace_construction_ms,
+            trace_backend_ms=trace_backend_ms,
+            visibility_refresh_ms=visibility_refresh_ms,
+            geometry_build_ms=geometry_build_ms,
+            draw_group_build_ms=draw_group_build_ms,
+        ),
+        trace_stats=_summarize_active_trace_statistics(active_entries, active_trace_ids),
     )
 
 
@@ -655,6 +729,57 @@ def _ring_cap_signature(preview_parameters: FieldLinePreviewParameters) -> tuple
             signature.append((pole, ring_index, 0 if cap is None else int(cap)))
 
     return tuple(signature)
+
+
+def _summarize_active_trace_statistics(
+    trace_lookup: dict[FieldLinePreviewTraceId, CachedFieldLineTrace],
+    active_trace_ids: tuple[FieldLinePreviewTraceId, ...],
+) -> FieldLinePreviewTraceStats:
+    """Summarize raw-step and stop-reason data for the active trace set."""
+    if not active_trace_ids:
+        return FieldLinePreviewTraceStats()
+
+    entries = [trace_lookup[trace_id] for trace_id in active_trace_ids if trace_id in trace_lookup]
+    if not entries:
+        return FieldLinePreviewTraceStats()
+
+    raw_step_counts = sorted(entry.raw_step_count for entry in entries)
+    total_raw_step_count = sum(raw_step_counts)
+    stop_reason_counts = {
+        "max_steps": 0,
+        "weak_field": 0,
+        "sink": 0,
+    }
+    sink_hit_trace_count = 0
+    for entry in entries:
+        if entry.stop_reason == FieldLineTraceStopReason.WEAK_FIELD:
+            stop_reason_counts["weak_field"] += 1
+        elif entry.stop_reason == FieldLineTraceStopReason.SINK:
+            stop_reason_counts["sink"] += 1
+        else:
+            stop_reason_counts["max_steps"] += 1
+        if entry.sink_hit_step_count is not None:
+            sink_hit_trace_count += 1
+
+    return FieldLinePreviewTraceStats(
+        total_raw_step_count=total_raw_step_count,
+        mean_raw_step_count=(total_raw_step_count / len(raw_step_counts)),
+        p50_raw_step_count=_nearest_rank_step_count(raw_step_counts, 0.50),
+        p95_raw_step_count=_nearest_rank_step_count(raw_step_counts, 0.95),
+        sink_hit_trace_count=sink_hit_trace_count,
+        stop_reason_counts=tuple(
+            (name, stop_reason_counts[name])
+            for name in ("max_steps", "weak_field", "sink")
+        ),
+    )
+
+
+def _nearest_rank_step_count(step_counts: list[int], percentile: float) -> int:
+    """Return a nearest-rank percentile from an already sorted step-count list."""
+    if not step_counts:
+        return 0
+    rank = max(1, math.ceil(float(percentile) * len(step_counts)))
+    return int(step_counts[min(len(step_counts) - 1, rank - 1)])
 
 
 def _ring_seed_caps_for_pole(

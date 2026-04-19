@@ -5,8 +5,8 @@
 - follow the active four-phase UI/performance-instrumentation milestone in
   [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
   and keep that temporary plan updated until the milestone is complete
-- start with phase 1: structured runtime metrics, build-history storage, and
-  timing hooks for preview rebuilds
+- begin phase 2: split the current `Magnetics` panel around the new
+  runtime-metrics/history model
 - Decide the first benchmark scene generation workflow
 - Validate the field-line preview path inside Blender and tune defaults
 - Validate that the current property model still feels right now that the first render path exists
@@ -56,6 +56,9 @@
 - the next short-term documentation and implementation sequence is now tracked
   in
   [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
+- phase 1 of that milestone is now complete: runtime build history, preview
+  timing buckets, backend/provider timing diagnostics, and active-trace raw
+  step summaries now flow through the current preview snapshot and debug box
 
 ## Recommended V1 Scope
 
@@ -89,8 +92,6 @@
 
 ## Near-Term Engineering Tasks
 
-- Add structured preview-build metrics and history storage in
-  `magnetic_sandbox/runtime.py`
 - Split the current `Magnetics` panel into visualization, magnet, performance,
   and metrics sub-panels
 - Add navigation across recent build records plus export operators for

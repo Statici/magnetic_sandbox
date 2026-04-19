@@ -12,6 +12,8 @@ the solver package so it can be tested outside Blender.
 
 from __future__ import annotations
 
+from time import perf_counter
+
 import bpy
 
 from ..constants import DEFAULT_FIELD_LINE_COLOR, DEFAULT_FIELD_LINE_WIDTH
@@ -86,19 +88,30 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         runtime_state().clear_dirty()
         return None
 
+    state = runtime_state()
+    rebuild_start = perf_counter()
+
+    scene_extraction_start = perf_counter()
     sources = iter_scene_magnet_sources(scene)
+    scene_extraction_ms = (perf_counter() - scene_extraction_start) * 1000.0
+
+    settings_translation_start = perf_counter()
     settings = build_field_line_settings(scene_settings)
+    preview_parameters = build_field_line_preview_parameters(scene_settings)
+    settings_translation_ms = (perf_counter() - settings_translation_start) * 1000.0
+
+    backend_selection_start = perf_counter()
     trace_backend = build_field_line_trace_backend(scene_settings)
+    backend_selection_ms = (perf_counter() - backend_selection_start) * 1000.0
     reset_debug_stats = getattr(trace_backend, "reset_debug_stats", None)
     if callable(reset_debug_stats):
         reset_debug_stats()
-    state = runtime_state()
     previous_snapshot = state.field_line_preview_snapshot
     build_result = build_cached_field_line_preview(
         sources,
         total_seed_count=scene_settings.field_line_seed_count,
         settings=settings,
-        preview_parameters=build_field_line_preview_parameters(scene_settings),
+        preview_parameters=preview_parameters,
         trace_backend=trace_backend,
         trace_cache=state.field_line_preview_trace_cache,
     )
@@ -127,6 +140,14 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
             "gpu_unavailable_reason",
             "gpu_dispatch_reason",
             "provider_name",
+            "total_trace_time_ms",
+            "cpu_trace_time_ms",
+            "gpu_trace_time_ms",
+            "gpu_prefix_time_ms",
+            "cpu_tail_time_ms",
+            "gpu_completed_trace_count",
+            "cpu_survivor_trace_count",
+            "provider_metrics",
         ):
             optional_value = getattr(stats, optional_key, None)
             if optional_value is not None:
@@ -139,6 +160,80 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         "traced_seed_count": build_result.build_stats.traced_seed_count,
         "backend_request_count": build_result.build_stats.backend_request_count,
     }
+    preview_trace_stats = {
+        "total_raw_step_count": build_result.trace_stats.total_raw_step_count,
+        "mean_raw_step_count": build_result.trace_stats.mean_raw_step_count,
+        "p50_raw_step_count": build_result.trace_stats.p50_raw_step_count,
+        "p95_raw_step_count": build_result.trace_stats.p95_raw_step_count,
+        "sink_hit_trace_count": build_result.trace_stats.sink_hit_trace_count,
+        "stop_reason_counts": {
+            name: count
+            for name, count in build_result.trace_stats.stop_reason_counts
+        },
+    }
+    provider_metrics = {}
+    if trace_backend_stats is not None:
+        provider_metrics = dict(trace_backend_stats.get("provider_metrics", {}) or {})
+    epoch_stats = {
+        "epoch_count": int(provider_metrics.get("epoch_count", 0) or 0),
+        "epoch_active_trace_counts": tuple(provider_metrics.get("epoch_active_trace_counts", ()) or ()),
+        "epoch_survivor_trace_counts": tuple(provider_metrics.get("epoch_survivor_trace_counts", ()) or ()),
+        "summation_provider_name": provider_metrics.get("summation_provider_name"),
+        "prefix_step_count": provider_metrics.get("prefix_step_count"),
+    }
+    timings_ms = {
+        "total_rebuild_ms": (perf_counter() - rebuild_start) * 1000.0,
+        "scene_extraction_ms": scene_extraction_ms,
+        "settings_translation_ms": settings_translation_ms,
+        "backend_selection_ms": backend_selection_ms,
+        "preview_total_ms": build_result.build_timings.total_build_ms,
+        "seed_sink_generation_ms": build_result.build_timings.seed_sink_generation_ms,
+        "pending_trace_construction_ms": build_result.build_timings.pending_trace_construction_ms,
+        "preview_trace_backend_ms": build_result.build_timings.trace_backend_ms,
+        "visibility_refresh_ms": build_result.build_timings.visibility_refresh_ms,
+        "geometry_build_ms": build_result.build_timings.geometry_build_ms,
+        "draw_group_build_ms": build_result.build_timings.draw_group_build_ms,
+        "trace_backend_total_ms": float(trace_backend_stats.get("total_trace_time_ms", 0.0) if trace_backend_stats else 0.0),
+        "trace_backend_cpu_ms": float(trace_backend_stats.get("cpu_trace_time_ms", 0.0) if trace_backend_stats else 0.0),
+        "trace_backend_gpu_ms": float(trace_backend_stats.get("gpu_trace_time_ms", 0.0) if trace_backend_stats else 0.0),
+        "trace_backend_gpu_prefix_ms": float(trace_backend_stats.get("gpu_prefix_time_ms", 0.0) if trace_backend_stats else 0.0),
+        "trace_backend_cpu_tail_ms": float(trace_backend_stats.get("cpu_tail_time_ms", 0.0) if trace_backend_stats else 0.0),
+    }
+    trace_path = _resolve_trace_path(preview_build_stats, trace_backend_stats)
+    build_record = state.append_field_line_build_record(
+        scene_summary={
+            "source_count": len(sources),
+            "source_names": tuple(source.name for source in sources),
+            "line_count": geometry.line_count,
+            "seed_count": geometry.seed_count,
+        },
+        settings_summary={
+            "quality_mode": scene_settings.quality_mode,
+            "acceleration_mode": getattr(scene_settings, "field_line_acceleration_mode", "AUTO"),
+            "gpu_strategy": getattr(scene_settings, "field_line_gpu_strategy", "AUTO"),
+            "worker_count": int(getattr(scene_settings, "field_line_worker_count", 1)),
+            "step_size": float(scene_settings.field_line_step_size),
+            "max_steps": int(scene_settings.field_line_max_steps),
+            "min_field_strength": float(scene_settings.field_line_min_strength),
+            "seed_count": int(scene_settings.field_line_seed_count),
+            "seed_count_mode": getattr(scene_settings, "field_line_seed_count_mode", "TOTAL"),
+            "trace_poles": getattr(scene_settings, "field_line_trace_poles", "BOTH"),
+        },
+        diagnostics={
+            "trace_path": trace_path,
+            "trace_backend": trace_backend_name,
+            "provider_name": None if trace_backend_stats is None else trace_backend_stats.get("provider_name"),
+            "gpu_available": None if trace_backend_stats is None else trace_backend_stats.get("gpu_available"),
+            "gpu_unavailable_reason": None if trace_backend_stats is None else trace_backend_stats.get("gpu_unavailable_reason"),
+            "gpu_dispatch_reason": None if trace_backend_stats is None else trace_backend_stats.get("gpu_dispatch_reason"),
+            "fallback_request_count": 0 if trace_backend_stats is None else trace_backend_stats.get("fallback_request_count", 0),
+        },
+        timings_ms=timings_ms,
+        preview_build_stats=preview_build_stats,
+        trace_backend_stats=(trace_backend_stats or {}),
+        trace_stats=preview_trace_stats,
+        epoch_stats=epoch_stats,
+    )
 
     snapshot = {
         "source_count": len(sources),
@@ -147,6 +242,12 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         "trace_backend": trace_backend_name,
         "trace_backend_stats": trace_backend_stats,
         "preview_build_stats": preview_build_stats,
+        "trace_stats": preview_trace_stats,
+        "epoch_stats": epoch_stats,
+        "timings_ms": timings_ms,
+        "build_record": build_record.as_dict(),
+        "selected_build_id": build_record.build_id,
+        "trace_path": trace_path,
         "coords": geometry.coords,
         "indices": geometry.indices,
         "draw_groups": build_result.draw_groups,
@@ -165,6 +266,26 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
     state.field_line_preview_snapshot = snapshot
     state.clear_dirty()
     return snapshot
+
+
+def _resolve_trace_path(
+    preview_build_stats: dict[str, object],
+    trace_backend_stats: dict[str, object] | None,
+) -> str:
+    """Return a compact label for how the last build actually traced."""
+    trace_backend_stats = trace_backend_stats or {}
+    backend_request_count = int(preview_build_stats.get("backend_request_count", 0) or 0)
+    gpu_request_count = int(trace_backend_stats.get("gpu_request_count", 0) or 0)
+    cpu_request_count = int(trace_backend_stats.get("cpu_request_count", 0) or 0)
+
+    if backend_request_count <= 0:
+        return "Cache reuse only"
+    if gpu_request_count > 0 and cpu_request_count > 0:
+        return "Hybrid CPU/GPU"
+    if gpu_request_count > 0:
+        provider_name = trace_backend_stats.get("provider_name")
+        return str(provider_name or "GPU")
+    return "CPU"
 
 
 def build_field_line_settings(scene_settings) -> FieldLineSettings:

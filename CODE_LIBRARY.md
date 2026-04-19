@@ -69,13 +69,14 @@ retired.
   - `MAGNETIC_SANDBOX_OT_refresh_field`: manual preview refresh operator
 - [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
   - `VIEW3D_PT_magnetic_sandbox`: scene-level UI in the `Magnetics` sidebar
-    - now includes a last-build debug readout showing cache reuse, CPU/GPU request counts, and the last GPU provider name
+    - now includes a last-build debug readout showing cache reuse, CPU/GPU request counts, provider/fallback state, coarse timings, and raw-step summaries
   - `VIEW3D_PT_magnetic_sandbox_active_object`: active-object magnet controls
 - [magnetic_sandbox/handlers.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/handlers.py)
   - `magnetic_sandbox_load_post()`: clears transient preview state on file load
   - `magnetic_sandbox_depsgraph_update_post()`: marks preview dirty only for relevant source-object transform and geometry changes
 - [magnetic_sandbox/runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/runtime.py)
-  - `RuntimeState`: transient dirty flags, preview snapshot cache, trace-cache state, and trace-backend instance cache
+  - `FieldLinePreviewBuildRecord`: structured runtime record for one preview rebuild, used as the foundation for later history navigation and export
+  - `RuntimeState`: transient dirty flags, preview snapshot cache, trace-cache state, trace-backend instance cache, and recent field-line build history
   - `runtime_state()`: singleton accessor for runtime state
 - [magnetic_sandbox/preview_invalidation.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/preview_invalidation.py)
   - `scene_source_names()`: ordered source-name helper used to detect add/delete/retag changes
@@ -120,7 +121,7 @@ retired.
   - `FieldLineTraceRequest`: backend-facing complete field-line trace request
   - `FieldLineTraceRecord`: one trace with raw and visible points for cache reuse
   - `FieldLineTraceResult`: ordered complete-trace result with a `polylines` compatibility view
-  - `FieldLineTraceStats`: lightweight trace-backend debug counters
+  - `FieldLineTraceStats`: lightweight trace-backend counters plus coarse CPU/GPU timing, hybrid survivor counts, and provider-side metrics
   - `DirectFieldLineTraceBackend`: in-process reference backend for complete trace jobs
   - `ParallelFieldLineTraceBackend`: worker-process backend for multicore complete-trace execution
   - `AdaptiveFieldLineTraceBackend`: cache-aware dispatch backend that keeps complete trace requests on CPU or routes them to an optional GPU provider based on acceleration mode and conservative request heuristics
@@ -137,6 +138,8 @@ retired.
   - `FieldLinePreviewDrawGroup`: one color-group slice of the flattened preview geometry
   - `FieldLinePreviewParameters`: heuristic controls for seed/sink placement, including seed-budget mode, pole selection, separate north/south seed angles, and ring styles
   - `FieldLinePreviewBuildStats`: build counters for cache reuse and incremental tracing
+  - `FieldLinePreviewBuildTimings`: coarse preview-build timing buckets for phase-1 instrumentation
+  - `FieldLinePreviewTraceStats`: active-trace raw-step and stop-reason summary for the current preview
   - `FieldLinePreviewTraceId`: stable logical trace id used to cache traces independently of floating-point seed keys
   - `FieldLinePreviewTraceCache`: stable-id raw trace, visible polyline, and flattened-geometry cache for compatible preview rebuilds
   - `FieldLineSink`: heuristic sink sphere used for early field-line termination
@@ -164,7 +167,7 @@ retired.
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - `register_visualization()`: installs viewport draw handlers
   - `unregister_visualization()`: removes draw handlers and clears transient state
-  - `rebuild_field_line_preview()`: rebuilds the current preview snapshot and now preserves grouped GPU batches when both the cached geometry object and draw groups are unchanged
+  - `rebuild_field_line_preview()`: rebuilds the current preview snapshot, records a structured build-history entry, and preserves grouped GPU batches when both the cached geometry object and draw groups are unchanged
   - `build_field_line_settings()`: translates scene settings into solver settings
   - `build_field_line_preview_parameters()`: translates scene settings into seed/sink heuristics, including pole selection, seed-budget mode, and ring-style entries
   - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings, including the adaptive CPU/GPU path when enabled
@@ -177,9 +180,11 @@ retired.
 - [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)
   - unit tests for the minimal batch field-evaluation seam and its reference backend
 - [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
-  - unit tests for seed placement, pole selection, rotation-aware seed frames, ring caps, preview geometry generation, and color-group output
+  - unit tests for seed placement, pole selection, rotation-aware seed frames, ring caps, preview geometry generation, color-group output, and phase-1 preview trace/timing summaries
 - [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
-  - unit tests for the complete-trace backend seam and preview integration
+  - unit tests for the complete-trace backend seam, preview integration, and phase-1 backend timing/provider metrics
+- [tests/unit/test_runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_runtime.py)
+  - unit tests for the phase-1 runtime build-history foundation
 - [tests/unit/test_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_cache.py)
   - unit tests for incremental max-step, seed-count, sink-change, ring-cap, and source-rotation trace reuse
 - [tests/unit/test_preview_invalidation.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_invalidation.py)

@@ -109,6 +109,9 @@ class VIEW3D_PT_magnetic_sandbox(Panel):
         trace_backend = snapshot.get("trace_backend", "Unknown")
         trace_backend_stats = snapshot.get("trace_backend_stats") or {}
         preview_build_stats = snapshot.get("preview_build_stats") or {}
+        trace_stats = snapshot.get("trace_stats") or {}
+        epoch_stats = snapshot.get("epoch_stats") or {}
+        timings_ms = snapshot.get("timings_ms") or {}
         backend_request_count = int(preview_build_stats.get("backend_request_count", 0))
         traced_seed_count = int(preview_build_stats.get("traced_seed_count", 0))
         provider_name = trace_backend_stats.get("provider_name")
@@ -119,13 +122,19 @@ class VIEW3D_PT_magnetic_sandbox(Panel):
         gpu_dispatch_reason = trace_backend_stats.get("gpu_dispatch_reason")
         fallback_request_count = int(trace_backend_stats.get("fallback_request_count", 0) or 0)
 
-        if backend_request_count <= 0:
-            last_path = "Cache reuse only"
-        elif gpu_request_count > 0:
-            last_path = provider_name or "GPU"
-        else:
-            last_path = "CPU"
+        last_path = snapshot.get("trace_path")
+        if not last_path:
+            if backend_request_count <= 0:
+                last_path = "Cache reuse only"
+            elif gpu_request_count > 0:
+                last_path = provider_name or "GPU"
+            else:
+                last_path = "CPU"
 
+        build_record = snapshot.get("build_record") or {}
+        build_id = build_record.get("build_id")
+        if build_id is not None:
+            debug_box.label(text=f"Build ID: {build_id}")
         debug_box.label(text=f"Trace Path: {last_path}")
         debug_box.label(text=f"Backend: {trace_backend}")
         if provider_name:
@@ -157,6 +166,23 @@ class VIEW3D_PT_magnetic_sandbox(Panel):
                 f"Reused: {preview_build_stats.get('reused_trace_count', 0)}"
             )
         )
+        debug_box.label(
+            text=(
+                f"Total: {timings_ms.get('total_rebuild_ms', 0.0):.2f} ms | "
+                f"Trace: {timings_ms.get('trace_backend_total_ms', 0.0):.2f} ms | "
+                f"Geometry: {timings_ms.get('geometry_build_ms', 0.0):.2f} ms"
+            )
+        )
+        debug_box.label(
+            text=(
+                f"Raw Steps: {trace_stats.get('total_raw_step_count', 0)} | "
+                f"P50: {trace_stats.get('p50_raw_step_count', 0)} | "
+                f"P95: {trace_stats.get('p95_raw_step_count', 0)}"
+            )
+        )
+        epoch_count = int(epoch_stats.get("epoch_count", 0) or 0)
+        if epoch_count > 0:
+            debug_box.label(text=f"Epochs: {epoch_count}")
         debug_box.label(
             text=(
                 f"Lines: {snapshot.get('line_count', 0)} | "

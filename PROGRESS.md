@@ -2,7 +2,7 @@
 
 ## Current State
 
-Status: adaptive CPU/GPU trace dispatch integrated; next active milestone is UI/performance instrumentation, history, and export support
+Status: phase 1 of the UI/performance instrumentation milestone is complete; phase 2 panel restructuring is next
 
 The repository now contains:
 
@@ -25,6 +25,8 @@ The repository now contains:
 - a temporary four-phase milestone plan for UI restructuring, runtime metrics,
   and performance-data export in
   [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
+- a structured field-line build-record history in runtime state, with selected-build foundations for later panel navigation and export
+- coarse preview-build timing buckets, active-trace raw-step summaries, and backend/provider timing diagnostics threaded through the current preview snapshot and debug box
 - unit-test and Blender-smoke-test scaffolding
 - benchmark scene descriptions plus multicore, GPU trace, and incremental-cache benchmark reports
 
@@ -142,10 +144,10 @@ UI/performance instrumentation and tuning workflow:
 - follow the active four-phase milestone plan in
   [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
   before pushing deeper into true concurrent CPU/GPU split execution
-- start with phase 1: structured runtime build metrics, timing hooks, and
-  in-memory build history
-- split the Blender panel into dedicated visualization, magnet, performance,
-  and metrics sections once the data model exists
+- phase 1 is now complete: structured runtime build metrics, timing hooks, and
+  in-memory build history are in place
+- next: split the Blender panel into dedicated visualization, magnet,
+  performance, and metrics sections now that the data model exists
 - add JSON export for selected-build and full-history performance data
 - use the collected metrics to decide whether the next backend step after this
   milestone should be true overlap, smarter up-front partitioning, lower-level
