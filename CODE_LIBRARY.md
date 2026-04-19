@@ -70,6 +70,7 @@ retired.
   - `MAGNETIC_SANDBOX_OT_refresh_field`: manual cold-rebuild operator that clears the preview trace cache before rebuilding
   - `MAGNETIC_SANDBOX_OT_metric_help`: tooltip-backed no-op operator used to attach hover explanations to performance metrics rows
   - `MAGNETIC_SANDBOX_OT_select_previous_build` / `MAGNETIC_SANDBOX_OT_select_next_build`: navigate the in-memory performance-history selection without rebuilding the field
+  - `MAGNETIC_SANDBOX_OT_export_selected_build` / `MAGNETIC_SANDBOX_OT_export_build_history`: Blender file-export operators for the selected build record or the full in-memory history
 - [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
   - `VIEW3D_PT_magnetic_sandbox`: top-level shell panel in the `Magnetics` sidebar
   - `VIEW3D_PT_magnetic_sandbox_visualization`: visualization controls parent section
@@ -78,7 +79,7 @@ retired.
   - `VIEW3D_PT_magnetic_sandbox_visualization_ring_styles`: ring styles subsection
   - `VIEW3D_PT_magnetic_sandbox_active_object`: magnet controls section for the active object
   - `VIEW3D_PT_magnetic_sandbox_performance`: performance settings parent panel, with nested dispatch/GPU Auto/GPU Epoch/Hybrid subsections
-  - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with nested diagnostics/timings/trace/epoch subsections, build-history navigation, and hoverable metric explanations
+  - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with build-history navigation plus export buttons for the selected build or full history
 - [magnetic_sandbox/handlers.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/handlers.py)
   - `magnetic_sandbox_load_post()`: clears transient preview state on file load
   - `magnetic_sandbox_depsgraph_update_post()`: marks preview dirty only for relevant source-object transform and geometry changes
@@ -86,6 +87,8 @@ retired.
   - `FieldLinePreviewBuildRecord`: structured runtime record for one preview rebuild, used as the foundation for later history navigation and export
   - `RuntimeState`: transient dirty flags, preview snapshot cache, trace-cache state, trace-backend instance cache, and recent field-line build history
   - `invalidate_field_line_preview_cache()`: clears the reusable preview snapshot/trace cache without dropping recorded build-history entries
+  - `build_field_line_export_payload()` / `serialize_field_line_export_payload()`: reusable versioned JSON export helpers for build-history data
+  - `RuntimeState.build_field_line_export_payload()`: selected-build or full-history export entry point used by the Blender export operators
   - `runtime_state()`: singleton accessor for runtime state
 - [magnetic_sandbox/preview_invalidation.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/preview_invalidation.py)
   - `scene_source_names()`: ordered source-name helper used to detect add/delete/retag changes
@@ -193,7 +196,7 @@ retired.
 - [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
   - unit tests for the complete-trace backend seam, preview integration, and phase-1 backend timing/provider metrics
 - [tests/unit/test_runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_runtime.py)
-  - unit tests for the phase-1 runtime build-history foundation
+  - unit tests for the phase-1 runtime build-history foundation plus the phase-3 JSON export schema and serialization helpers
 - [tests/unit/test_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_cache.py)
   - unit tests for incremental max-step, seed-count, sink-change, ring-cap, and source-rotation trace reuse
 - [tests/unit/test_preview_invalidation.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_invalidation.py)

@@ -117,6 +117,14 @@ def _draw_no_build_message(layout) -> None:
     layout.label(text="No preview has been built yet.")
 
 
+def _draw_metrics_export_row(layout, enabled: bool) -> None:
+    """Draw export controls for the selected build or the full history."""
+    row = layout.row(align=True)
+    row.enabled = enabled
+    row.operator("magnetic_sandbox.export_selected_build", text="Export Build", icon="EXPORT")
+    row.operator("magnetic_sandbox.export_build_history", text="Export History", icon="EXPORT")
+
+
 class VIEW3D_PT_magnetic_sandbox(Panel):
     """Top-level Magnetic Sandbox shell panel."""
 
@@ -402,6 +410,7 @@ class VIEW3D_PT_magnetic_sandbox_metrics(Panel):
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
         record = _draw_metrics_history_header(layout)
+        _draw_metrics_export_row(layout, record is not None)
         if record is None:
             _draw_no_build_message(layout)
             return

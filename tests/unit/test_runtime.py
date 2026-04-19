@@ -1,4 +1,6 @@
-from magnetic_sandbox.runtime import RuntimeState
+import json
+
+from magnetic_sandbox.runtime import RuntimeState, serialize_field_line_export_payload
 
 
 def test_runtime_state_appends_and_selects_latest_build_record() -> None:
@@ -107,3 +109,79 @@ def test_runtime_state_can_invalidate_preview_cache_without_dropping_history() -
     assert state.field_line_preview_snapshot is None
     assert state.field_line_preview_trace_cache is None
     assert len(state.field_line_build_history) == 1
+
+
+def test_runtime_state_can_build_selected_build_export_payload() -> None:
+    state = RuntimeState()
+    for index in range(2):
+        state.append_field_line_build_record(
+            scene_summary={"source_count": index + 1},
+            settings_summary={"max_steps": 64 + index},
+            diagnostics={"trace_path": f"path-{index}"},
+            timings_ms={"total_rebuild_ms": 10.0 + index},
+            preview_build_stats={"backend_request_count": index + 1},
+            trace_backend_stats={"cpu_request_count": index + 2},
+            trace_stats={"total_raw_step_count": 20 + index},
+            epoch_stats={"epoch_count": index},
+        )
+
+    state.select_previous_field_line_build()
+    payload = state.build_field_line_export_payload(
+        selected_only=True,
+        environment={"blender_version": "4.2.0"},
+    )
+
+    assert payload["schema_version"] == 1
+    assert payload["export_scope"] == "selected_build"
+    assert payload["history_size"] == 2
+    assert payload["selected_build_id"] == 1
+    assert payload["environment"]["blender_version"] == "4.2.0"
+    assert payload["environment"]["python_version"]
+    assert len(payload["builds"]) == 1
+    assert payload["builds"][0]["build_id"] == 1
+    assert payload["builds"][0]["diagnostics"]["trace_path"] == "path-0"
+
+
+def test_runtime_state_can_build_full_history_export_payload() -> None:
+    state = RuntimeState()
+    for index in range(3):
+        state.append_field_line_build_record(
+            scene_summary={"source_count": index + 1},
+            settings_summary={"max_steps": 64 + index},
+            diagnostics={"trace_path": f"path-{index}"},
+            timings_ms={},
+            preview_build_stats={},
+            trace_backend_stats={},
+            trace_stats={},
+            epoch_stats={},
+        )
+
+    payload = state.build_field_line_export_payload(selected_only=False)
+
+    assert payload["export_scope"] == "full_history"
+    assert payload["history_size"] == 3
+    assert payload["selected_build_id"] == 3
+    assert [record["build_id"] for record in payload["builds"]] == [1, 2, 3]
+
+
+def test_runtime_export_payload_serialization_round_trips_as_json() -> None:
+    state = RuntimeState()
+    state.append_field_line_build_record(
+        scene_summary={"source_count": 1},
+        settings_summary={"quality_mode": "BALANCED"},
+        diagnostics={"trace_path": "CPU"},
+        timings_ms={"total_rebuild_ms": 12.5},
+        preview_build_stats={"backend_request_count": 1},
+        trace_backend_stats={"cpu_request_count": 1},
+        trace_stats={"total_raw_step_count": 20},
+        epoch_stats={},
+    )
+
+    serialized = serialize_field_line_export_payload(
+        state.build_field_line_export_payload(selected_only=False)
+    )
+    payload = json.loads(serialized)
+
+    assert payload["schema_version"] == 1
+    assert payload["builds"][0]["settings_summary"]["quality_mode"] == "BALANCED"
+    assert serialized.endswith("\n")

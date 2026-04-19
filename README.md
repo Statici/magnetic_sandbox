@@ -101,7 +101,7 @@ removed once its work has been folded back into the normal project docs.
   - scene-level and object-level Blender properties
   - includes optional acceleration-mode and GPU-strategy selection for field-line tracing, including the hybrid GPU-prefix/CPU-tail path
 - [magnetic_sandbox/operators.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/operators.py)
-  - user actions like tagging magnets and refreshing the field
+  - user actions like tagging magnets, refreshing the field, and exporting performance history
 - [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
   - the `Magnetics` sidebar UI in the 3D View
 - [magnetic_sandbox/handlers.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/handlers.py)
@@ -233,7 +233,8 @@ Based on current testing, the most likely next improvements are:
 - complete the temporary four-phase UI/performance-instrumentation milestone in
   [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
   before pushing deeper into true concurrent CPU/GPU split execution
-- add selected-build and full-history performance export from the new metrics/history model
+- use the new selected-build and full-history performance export to drive the
+  phase-4 analysis workflow before deeper CPU/GPU split changes
 - improve seeding so lines are more likely to connect between distant magnets
 - add clutter-reduction rules before simply increasing seed count
 - use the new batched field-evaluation seam for regular non-tracing sampled-field workloads

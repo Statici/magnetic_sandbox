@@ -5,8 +5,9 @@
 - follow the active four-phase UI/performance-instrumentation milestone in
   [docs/PLAN_ui_perf_instrumentation_milestone.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/PLAN_ui_perf_instrumentation_milestone.md)
   and keep that temporary plan updated until the milestone is complete
-- begin phase 3: add selected-build and full-history export on top of the new
-  runtime-metrics/history model
+- begin phase 4: document and support the analysis workflow now that
+  selected-build and full-history JSON export exist on top of the runtime
+  metrics/history model
 - Decide the first benchmark scene generation workflow
 - Validate the field-line preview path inside Blender and tune defaults
 - Validate that the current property model still feels right now that the first render path exists
@@ -62,6 +63,9 @@
 - phase 2 of that milestone is now complete: the UI is split into visualization,
   magnet, performance, and metrics sections, and the advanced GPU tuning knobs
   are now exposed in Blender
+- phase 3 of that milestone is now complete: the metrics panel can export the
+  selected build or the full in-memory history as versioned JSON, and the
+  runtime export schema now has focused unit coverage
 
 ## Recommended V1 Scope
 
@@ -74,8 +78,6 @@
 
 ## Near-Term Design Tasks
 
-- Define the JSON export shape for selected-build and full-history performance
-  data
 - Specify magnet properties: dimensions, magnetization axis, strength, display controls
 - Specify scene settings: resolution, quality, preview fidelity, update mode, cache behavior
 - Decide which first regular non-tracing sampled-field hot path should be moved behind the batch field-evaluation seam
@@ -91,8 +93,6 @@
 
 ## Near-Term Engineering Tasks
 
-- Finish the performance-history workflow with export operators for the
-  selected build and the full in-memory history
 - Decide whether v1 preview uses dipole-only field evaluation or a finite-shape approximation
 - Tune field-line seeding around poles and add safeguards against redundant lines
 - Add viewport controls for line appearance once the defaults are validated
@@ -105,8 +105,8 @@
 
 ## Near-Term Testing Tasks
 
-- Add tests for the runtime metrics/history model and any export schema that
-  lands during the active UI/performance milestone
+- Extend the runtime/export tests if the phase-4 analysis workflow adds new
+  exported fields or derived summaries
 - Add Blender-side smoke coverage for the new multi-panel layout if that proves
   practical without brittle UI coupling
 - Extend the current unit tests to cover source aggregation and seed tracing

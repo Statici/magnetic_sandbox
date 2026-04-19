@@ -7,11 +7,15 @@ and delegate the expensive work to the visualization layer.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from pathlib import Path
+
 import bpy
 from bpy.props import StringProperty
 from bpy.types import Operator
+from bpy_extras.io_utils import ExportHelper
 
-from .runtime import runtime_state
+from .runtime import runtime_state, serialize_field_line_export_payload
 from .visualization import rebuild_field_line_preview, request_field_line_redraw
 
 
@@ -194,6 +198,91 @@ class MAGNETIC_SANDBOX_OT_select_next_build(Operator):
         return {"FINISHED"}
 
 
+class _FieldLineExportOperator(Operator, ExportHelper):
+    """Shared JSON export flow for build-history performance records."""
+
+    bl_options = {"INTERNAL"}
+    filename_ext = ".json"
+
+    filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
+
+    export_selected_only = False
+
+    @classmethod
+    def poll(cls, _context: bpy.types.Context) -> bool:
+        return runtime_state().selected_field_line_build is not None
+
+    def check(self, _context: bpy.types.Context) -> bool:
+        filepath = getattr(self, "filepath", "")
+        if filepath:
+            ensured = bpy.path.ensure_ext(filepath, self.filename_ext)
+            if ensured != filepath:
+                self.filepath = ensured
+                return True
+        return False
+
+    def invoke(self, context: bpy.types.Context, _event) -> set[str]:
+        if not getattr(self, "filepath", ""):
+            self.filepath = self._default_export_path()
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, _context: bpy.types.Context) -> set[str]:
+        state = runtime_state()
+        payload = state.build_field_line_export_payload(
+            selected_only=bool(self.export_selected_only),
+            environment={
+                "blender_version": bpy.app.version_string,
+            },
+        )
+        if not payload.get("builds"):
+            self.report({"WARNING"}, "No field-line build metrics are available to export.")
+            return {"CANCELLED"}
+
+        output_path = Path(self.filepath)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(
+            serialize_field_line_export_payload(payload),
+            encoding="utf-8",
+        )
+        exported_count = len(payload.get("builds", ()))
+        self.report({"INFO"}, f"Exported {exported_count} build record(s) to {output_path.name}.")
+        return {"FINISHED"}
+
+    def _default_export_path(self) -> str:
+        state = runtime_state()
+        selected_record = state.selected_field_line_build
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        if self.export_selected_only and selected_record is not None:
+            filename = f"magsim_field_line_build_{selected_record.build_id:04d}_{timestamp}.json"
+        else:
+            filename = f"magsim_field_line_history_{len(state.field_line_build_history):03d}_{timestamp}.json"
+        try:
+            blend_directory = bpy.path.abspath("//")
+        except Exception:
+            blend_directory = ""
+        base_directory = Path(blend_directory) if blend_directory else Path.home()
+        return str(base_directory / filename)
+
+
+class MAGNETIC_SANDBOX_OT_export_selected_build(_FieldLineExportOperator):
+    """Export the currently selected field-line build record as JSON."""
+
+    bl_idname = "magnetic_sandbox.export_selected_build"
+    bl_label = "Export Build"
+
+    export_selected_only = True
+
+
+class MAGNETIC_SANDBOX_OT_export_build_history(_FieldLineExportOperator):
+    """Export the full in-memory field-line build history as JSON."""
+
+    bl_idname = "magnetic_sandbox.export_build_history"
+    bl_label = "Export History"
+
+    export_selected_only = False
+
+
 CLASSES = (
     MAGNETIC_SANDBOX_OT_mark_active_as_magnet,
     MAGNETIC_SANDBOX_OT_unmark_active_as_magnet,
@@ -201,4 +290,6 @@ CLASSES = (
     MAGNETIC_SANDBOX_OT_metric_help,
     MAGNETIC_SANDBOX_OT_select_previous_build,
     MAGNETIC_SANDBOX_OT_select_next_build,
+    MAGNETIC_SANDBOX_OT_export_selected_build,
+    MAGNETIC_SANDBOX_OT_export_build_history,
 )

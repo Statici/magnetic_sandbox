@@ -7,9 +7,61 @@ the viewport preview last built and whether it needs to be rebuilt again.
 
 from __future__ import annotations
 
+import json
+import platform
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Sequence
+
+
+FIELD_LINE_EXPORT_SCHEMA_VERSION = 1
+
+
+def _utc_now_isoformat() -> str:
+    """Return the current UTC timestamp in ISO-8601 form."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def default_field_line_export_environment() -> dict[str, Any]:
+    """Return baseline runtime metadata for exported performance files."""
+    return {
+        "platform": platform.platform(),
+        "python_version": platform.python_version(),
+        "python_implementation": platform.python_implementation(),
+        "python_executable": sys.executable,
+    }
+
+
+def build_field_line_export_payload(
+    records: Sequence["FieldLinePreviewBuildRecord"],
+    *,
+    export_scope: str,
+    selected_build_id: int | None = None,
+    history_size: int | None = None,
+    environment: dict[str, Any] | None = None,
+    exported_at_utc: str | None = None,
+) -> dict[str, Any]:
+    """Return the versioned JSON payload for one export operation."""
+    payload_environment = default_field_line_export_environment()
+    if environment:
+        payload_environment.update(environment)
+
+    export_records = list(records)
+    return {
+        "schema_version": FIELD_LINE_EXPORT_SCHEMA_VERSION,
+        "exported_at_utc": exported_at_utc or _utc_now_isoformat(),
+        "export_scope": export_scope,
+        "history_size": int(history_size if history_size is not None else len(export_records)),
+        "selected_build_id": selected_build_id,
+        "environment": payload_environment,
+        "builds": [record.as_dict() for record in export_records],
+    }
+
+
+def serialize_field_line_export_payload(payload: dict[str, Any]) -> str:
+    """Return a stable JSON string for one field-line export payload."""
+    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
 
 @dataclass(frozen=True)
@@ -39,7 +91,7 @@ class FieldLinePreviewBuildRecord:
         return {
             "build_id": self.build_id,
             "revision": self.revision,
-            "dirty_reasons": self.dirty_reasons,
+            "dirty_reasons": list(self.dirty_reasons),
             "timestamp_utc": self.timestamp_utc,
             "scene_summary": dict(self.scene_summary),
             "settings_summary": dict(self.settings_summary),
@@ -138,7 +190,7 @@ class RuntimeState:
             build_id=self._next_field_line_build_id,
             revision=self.revision,
             dirty_reasons=tuple(self.dirty_reasons),
-            timestamp_utc=datetime.now(timezone.utc).isoformat(),
+            timestamp_utc=_utc_now_isoformat(),
             scene_summary=dict(scene_summary),
             settings_summary=dict(settings_summary),
             diagnostics=dict(diagnostics),
@@ -161,6 +213,28 @@ class RuntimeState:
         self.field_line_build_history.clear()
         self.field_line_selected_build_index = -1
         self._next_field_line_build_id = 1
+
+    def build_field_line_export_payload(
+        self,
+        *,
+        selected_only: bool,
+        environment: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Return a versioned export payload for the selected build or full history."""
+        selected_record = self.selected_field_line_build
+        if selected_only:
+            records = [selected_record] if selected_record is not None else []
+            export_scope = "selected_build"
+        else:
+            records = list(self.field_line_build_history)
+            export_scope = "full_history"
+        return build_field_line_export_payload(
+            records,
+            export_scope=export_scope,
+            selected_build_id=selected_record.build_id if selected_record is not None else None,
+            history_size=len(self.field_line_build_history),
+            environment=environment,
+        )
 
     def clear_all(self) -> None:
         backend = self.field_line_trace_backend

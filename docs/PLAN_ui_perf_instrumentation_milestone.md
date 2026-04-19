@@ -60,7 +60,7 @@ The current backend state that this plan assumes:
 | --- | --- | --- | --- |
 | 1 | completed | Structured build metrics and runtime history | `magnetic_sandbox/runtime.py`, `magnetic_sandbox/visualization/field_lines.py`, `magnetic_sandbox/solver/trace_backend.py` |
 | 2 | completed | Split the UI into collapsible sub-panels | `magnetic_sandbox/panels.py`, `magnetic_sandbox/properties.py` |
-| 3 | pending | Export selected-build and full-history performance data | `magnetic_sandbox/operators.py`, `magnetic_sandbox/runtime.py`, `magnetic_sandbox/panels.py` |
+| 3 | completed | Export selected-build and full-history performance data | `magnetic_sandbox/operators.py`, `magnetic_sandbox/runtime.py`, `magnetic_sandbox/panels.py` |
 | 4 | pending | Analysis support and next-step tuning workflow | docs plus any lightweight local summary helper if still justified |
 
 ## Phase 1: Instrumentation And History Foundation
@@ -360,3 +360,12 @@ Delete this file after:
 - Focused unit coverage and compile checks passed for the phase-2 changes.
 - Immediate next step: begin phase 3 export support for selected-build and
   full-history performance data.
+- Phase 3 completed.
+- Added a versioned JSON export payload builder in `runtime.py` so export
+  shape stays testable outside Blender UI code.
+- Added `Export Build` and `Export History` operators plus metrics-panel
+  buttons in `operators.py` and `panels.py`.
+- Added focused runtime tests for selected-build export, full-history export,
+  and JSON serialization.
+- Immediate next step: begin phase 4 analysis support on top of the exported
+  JSON history files.
