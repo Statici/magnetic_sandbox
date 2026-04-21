@@ -24,6 +24,25 @@ from bpy.props import (
 )
 from bpy.types import PropertyGroup
 
+from .benchmark_sweep import (
+    DEFAULT_BENCHMARK_ACCELERATION_MODES_CSV,
+    DEFAULT_BENCHMARK_AUTO_EPOCH_STEP_BUDGET_CSV,
+    DEFAULT_BENCHMARK_AUTO_EPOCH_TRACE_THRESHOLD_CSV,
+    DEFAULT_BENCHMARK_EPOCH_STEP_COUNTS_CSV,
+    DEFAULT_BENCHMARK_GPU_STRATEGIES_CSV,
+    DEFAULT_BENCHMARK_HYBRID_PREFIX_STEP_COUNTS_CSV,
+    DEFAULT_BENCHMARK_MAX_SEEDS_CSV,
+    DEFAULT_BENCHMARK_MAX_STEPS_CSV,
+    DEFAULT_BENCHMARK_MAX_GPU_POINT_BUFFER_MB_CSV,
+    DEFAULT_BENCHMARK_MIN_GPU_STEP_SAMPLES_CSV,
+    DEFAULT_BENCHMARK_MIN_GPU_TRACES_CSV,
+    DEFAULT_BENCHMARK_QUALITY_MODES_CSV,
+    DEFAULT_BENCHMARK_STEP_SIZES_CSV,
+    DEFAULT_BENCHMARK_SUMMATION_STRATEGIES_CSV,
+    DEFAULT_BENCHMARK_TILED_MAGNET_THRESHOLDS_CSV,
+    DEFAULT_BENCHMARK_TILE_SIZES_CSV,
+    DEFAULT_BENCHMARK_WORKER_COUNTS_CSV,
+)
 from .constants import DEFAULT_DIPOLE_TRANSITION_SCREEN_FRACTION, DEFAULT_FIELD_LINE_COLOR_RGB
 
 MAGNET_SHAPE_ITEMS = (
@@ -456,6 +475,91 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         min=1,
         soft_max=4096,
         update=_on_field_setting_changed,
+    )
+    field_line_benchmark_quality_modes_csv: StringProperty(
+        name="Quality Modes",
+        description="Comma-separated quality modes for the benchmark sweep; valid values: FAST, BALANCED, QUALITY",
+        default=DEFAULT_BENCHMARK_QUALITY_MODES_CSV,
+    )
+    field_line_benchmark_max_seed_counts_csv: StringProperty(
+        name="Max Seeds",
+        description="Comma-separated Max Seeds values used as workload variants during the benchmark sweep",
+        default=DEFAULT_BENCHMARK_MAX_SEEDS_CSV,
+    )
+    field_line_benchmark_max_steps_csv: StringProperty(
+        name="Max Steps",
+        description="Comma-separated Max Steps values used as workload variants during the benchmark sweep",
+        default=DEFAULT_BENCHMARK_MAX_STEPS_CSV,
+    )
+    field_line_benchmark_step_sizes_csv: StringProperty(
+        name="Step Sizes",
+        description="Comma-separated Step Size values used as workload variants during the benchmark sweep",
+        default=DEFAULT_BENCHMARK_STEP_SIZES_CSV,
+    )
+    field_line_benchmark_acceleration_modes_csv: StringProperty(
+        name="Acceleration Modes",
+        description="Comma-separated acceleration families to include in the benchmark sweep; valid values: AUTO, CPU_ONLY, GPU_PREFERRED",
+        default=DEFAULT_BENCHMARK_ACCELERATION_MODES_CSV,
+    )
+    field_line_benchmark_gpu_strategies_csv: StringProperty(
+        name="GPU Strategies",
+        description="Comma-separated GPU strategy values used for forced-GPU benchmark cases; valid values: AUTO, TRACE_PARALLEL, TILED, EPOCH, HYBRID",
+        default=DEFAULT_BENCHMARK_GPU_STRATEGIES_CSV,
+    )
+    field_line_benchmark_worker_counts_csv: StringProperty(
+        name="Worker Counts",
+        description="Comma-separated CPU worker counts used by the CPU-only sweep",
+        default=DEFAULT_BENCHMARK_WORKER_COUNTS_CSV,
+    )
+    field_line_benchmark_min_gpu_traces_csv: StringProperty(
+        name="Min GPU Traces",
+        description="Comma-separated AUTO threshold values for minimum uncached trace count",
+        default=DEFAULT_BENCHMARK_MIN_GPU_TRACES_CSV,
+    )
+    field_line_benchmark_min_gpu_step_samples_csv: StringProperty(
+        name="Min GPU Step Samples",
+        description="Comma-separated AUTO threshold values for estimated uncached step-sample budget",
+        default=DEFAULT_BENCHMARK_MIN_GPU_STEP_SAMPLES_CSV,
+    )
+    field_line_benchmark_max_gpu_point_buffer_mb_csv: StringProperty(
+        name="Max GPU Point Buffer (MB)",
+        description="Comma-separated AUTO/GPU guard values for estimated point-buffer size",
+        default=DEFAULT_BENCHMARK_MAX_GPU_POINT_BUFFER_MB_CSV,
+    )
+    field_line_benchmark_auto_epoch_trace_threshold_csv: StringProperty(
+        name="Auto Epoch Trace Thresholds",
+        description="Comma-separated AUTO threshold values for preferring the epoch GPU provider by uncached trace count",
+        default=DEFAULT_BENCHMARK_AUTO_EPOCH_TRACE_THRESHOLD_CSV,
+    )
+    field_line_benchmark_auto_epoch_step_budget_threshold_csv: StringProperty(
+        name="Auto Epoch Step Budgets",
+        description="Comma-separated AUTO threshold values for preferring the epoch GPU provider by estimated step-sample budget",
+        default=DEFAULT_BENCHMARK_AUTO_EPOCH_STEP_BUDGET_CSV,
+    )
+    field_line_benchmark_epoch_step_counts_csv: StringProperty(
+        name="Epoch Step Counts",
+        description="Comma-separated epoch sizes used for GPU Epoch and GPU Hybrid benchmark cases",
+        default=DEFAULT_BENCHMARK_EPOCH_STEP_COUNTS_CSV,
+    )
+    field_line_benchmark_summation_strategies_csv: StringProperty(
+        name="Summation Strategies",
+        description="Comma-separated summation strategies for GPU Epoch and GPU Hybrid cases; valid values: AUTO, TRACE_PARALLEL, TILED",
+        default=DEFAULT_BENCHMARK_SUMMATION_STRATEGIES_CSV,
+    )
+    field_line_benchmark_tiled_magnet_thresholds_csv: StringProperty(
+        name="Tiled Magnet Thresholds",
+        description="Comma-separated tiled-magnet thresholds used by GPU Epoch AUTO summation cases",
+        default=DEFAULT_BENCHMARK_TILED_MAGNET_THRESHOLDS_CSV,
+    )
+    field_line_benchmark_tile_sizes_csv: StringProperty(
+        name="Tile Sizes",
+        description="Comma-separated tile sizes used by tiled GPU benchmark cases",
+        default=DEFAULT_BENCHMARK_TILE_SIZES_CSV,
+    )
+    field_line_benchmark_hybrid_prefix_step_counts_csv: StringProperty(
+        name="Hybrid Prefix Step Counts",
+        description="Comma-separated GPU prefix-step counts used by GPU Hybrid benchmark cases",
+        default=DEFAULT_BENCHMARK_HYBRID_PREFIX_STEP_COUNTS_CSV,
     )
     dipole_transition_screen_fraction: FloatProperty(
         name="Dipole LOD Threshold",

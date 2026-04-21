@@ -15,6 +15,7 @@ from bpy.props import StringProperty
 from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper
 
+from .benchmark_sweep import build_benchmark_sweep_cases, parse_benchmark_sweep_config
 from .runtime import runtime_state, serialize_field_line_export_payload
 from .visualization import rebuild_field_line_preview, request_field_line_redraw
 
@@ -91,6 +92,82 @@ def _request_preview_refresh(context: bpy.types.Context, reason: str) -> None:
         rebuild_field_line_preview(context.scene)
 
     request_field_line_redraw(context)
+
+
+def _benchmark_raw_values(scene_settings) -> dict[str, str]:
+    """Return the raw benchmark CSV fields from the current scene settings."""
+    return {
+        "quality_modes": getattr(scene_settings, "field_line_benchmark_quality_modes_csv", ""),
+        "max_seed_counts": getattr(scene_settings, "field_line_benchmark_max_seed_counts_csv", ""),
+        "max_steps": getattr(scene_settings, "field_line_benchmark_max_steps_csv", ""),
+        "step_sizes": getattr(scene_settings, "field_line_benchmark_step_sizes_csv", ""),
+        "acceleration_modes": getattr(scene_settings, "field_line_benchmark_acceleration_modes_csv", ""),
+        "gpu_strategies": getattr(scene_settings, "field_line_benchmark_gpu_strategies_csv", ""),
+        "worker_counts": getattr(scene_settings, "field_line_benchmark_worker_counts_csv", ""),
+        "min_gpu_traces": getattr(scene_settings, "field_line_benchmark_min_gpu_traces_csv", ""),
+        "min_gpu_step_samples": getattr(scene_settings, "field_line_benchmark_min_gpu_step_samples_csv", ""),
+        "max_gpu_point_buffer_mb": getattr(scene_settings, "field_line_benchmark_max_gpu_point_buffer_mb_csv", ""),
+        "auto_epoch_trace_thresholds": getattr(
+            scene_settings,
+            "field_line_benchmark_auto_epoch_trace_threshold_csv",
+            "",
+        ),
+        "auto_epoch_step_budget_thresholds": getattr(
+            scene_settings,
+            "field_line_benchmark_auto_epoch_step_budget_threshold_csv",
+            "",
+        ),
+        "epoch_step_counts": getattr(scene_settings, "field_line_benchmark_epoch_step_counts_csv", ""),
+        "summation_strategies": getattr(scene_settings, "field_line_benchmark_summation_strategies_csv", ""),
+        "tiled_magnet_thresholds": getattr(
+            scene_settings,
+            "field_line_benchmark_tiled_magnet_thresholds_csv",
+            "",
+        ),
+        "tile_sizes": getattr(scene_settings, "field_line_benchmark_tile_sizes_csv", ""),
+        "hybrid_prefix_step_counts": getattr(
+            scene_settings,
+            "field_line_benchmark_hybrid_prefix_step_counts_csv",
+            "",
+        ),
+    }
+
+
+def _benchmark_baseline_values(scene_settings) -> dict[str, object]:
+    """Capture the current performance-setting baseline for one benchmark sweep."""
+    return {
+        "quality_mode": getattr(scene_settings, "quality_mode", "BALANCED"),
+        "field_line_seed_count": int(getattr(scene_settings, "field_line_seed_count", 48)),
+        "field_line_max_steps": int(getattr(scene_settings, "field_line_max_steps", 96)),
+        "field_line_step_size": float(getattr(scene_settings, "field_line_step_size", 0.25)),
+        "field_line_worker_count": int(getattr(scene_settings, "field_line_worker_count", 1)),
+        "field_line_acceleration_mode": getattr(scene_settings, "field_line_acceleration_mode", "AUTO"),
+        "field_line_gpu_strategy": getattr(scene_settings, "field_line_gpu_strategy", "AUTO"),
+        "field_line_gpu_min_traces": int(getattr(scene_settings, "field_line_gpu_min_traces", 128)),
+        "field_line_gpu_min_step_samples": int(getattr(scene_settings, "field_line_gpu_min_step_samples", 8_192)),
+        "field_line_gpu_max_point_buffer_mb": int(getattr(scene_settings, "field_line_gpu_max_point_buffer_mb", 768)),
+        "field_line_gpu_auto_epoch_trace_threshold": int(
+            getattr(scene_settings, "field_line_gpu_auto_epoch_trace_threshold", 512)
+        ),
+        "field_line_gpu_auto_epoch_step_budget_threshold": int(
+            getattr(scene_settings, "field_line_gpu_auto_epoch_step_budget_threshold", 32_768)
+        ),
+        "field_line_gpu_epoch_step_count": int(getattr(scene_settings, "field_line_gpu_epoch_step_count", 8)),
+        "field_line_gpu_summation_strategy": getattr(scene_settings, "field_line_gpu_summation_strategy", "AUTO"),
+        "field_line_gpu_tiled_magnet_threshold": int(
+            getattr(scene_settings, "field_line_gpu_tiled_magnet_threshold", 32)
+        ),
+        "field_line_gpu_tile_size": int(getattr(scene_settings, "field_line_gpu_tile_size", 64)),
+        "field_line_gpu_hybrid_prefix_step_count": int(
+            getattr(scene_settings, "field_line_gpu_hybrid_prefix_step_count", 16)
+        ),
+    }
+
+
+def _apply_benchmark_case(scene_settings, values: dict[str, object]) -> None:
+    """Apply one benchmark case to the current scene settings."""
+    for key, value in values.items():
+        setattr(scene_settings, key, value)
 
 
 class MAGNETIC_SANDBOX_OT_mark_active_as_magnet(Operator):
@@ -198,6 +275,59 @@ class MAGNETIC_SANDBOX_OT_select_next_build(Operator):
         return {"FINISHED"}
 
 
+class MAGNETIC_SANDBOX_OT_run_benchmark_tests(Operator):
+    """Run a scripted series of cold preview rebuilds from the current scene."""
+
+    bl_idname = "magnetic_sandbox.run_benchmark_tests"
+    bl_label = "Run Benchmark Tests"
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        scene = getattr(context, "scene", None)
+        scene_settings = getattr(scene, "magnetic_sandbox", None)
+        if scene is None or scene_settings is None:
+            self.report({"ERROR"}, "No active scene settings were available for the benchmark run.")
+            return {"CANCELLED"}
+
+        try:
+            config = parse_benchmark_sweep_config(_benchmark_raw_values(scene_settings))
+        except ValueError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+        cases = build_benchmark_sweep_cases(_benchmark_baseline_values(scene_settings), config)
+        if not cases:
+            self.report({"WARNING"}, "Benchmark sweep produced no cases.")
+            return {"CANCELLED"}
+
+        state = runtime_state()
+        state.clear_field_line_build_history()
+        state.field_line_build_history_limit = max(int(state.field_line_build_history_limit), len(cases))
+
+        window_manager = getattr(context, "window_manager", None)
+        if window_manager is not None:
+            window_manager.progress_begin(0, len(cases))
+
+        try:
+            for index, case in enumerate(cases, start=1):
+                _apply_benchmark_case(scene_settings, case.values)
+                state.invalidate_field_line_preview_cache()
+                state.clear_dirty()
+                state.mark_dirty(f"benchmark:{index:03d}:{case.label}")
+                rebuild_field_line_preview(scene)
+                if window_manager is not None:
+                    window_manager.progress_update(index)
+        finally:
+            if window_manager is not None:
+                window_manager.progress_end()
+
+        request_field_line_redraw(context)
+        self.report(
+            {"INFO"},
+            f"Ran {len(cases)} benchmark build(s) on the current scene and replaced the in-memory history with those results.",
+        )
+        return {"FINISHED"}
+
+
 class _FieldLineExportOperator(Operator, ExportHelper):
     """Shared JSON export flow for build-history performance records."""
 
@@ -290,6 +420,7 @@ CLASSES = (
     MAGNETIC_SANDBOX_OT_metric_help,
     MAGNETIC_SANDBOX_OT_select_previous_build,
     MAGNETIC_SANDBOX_OT_select_next_build,
+    MAGNETIC_SANDBOX_OT_run_benchmark_tests,
     MAGNETIC_SANDBOX_OT_export_selected_build,
     MAGNETIC_SANDBOX_OT_export_build_history,
 )

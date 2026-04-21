@@ -2,7 +2,7 @@
 
 ## Current State
 
-Status: phases 1, 2, and 3 of the UI/performance instrumentation milestone are complete; phase 4 analysis support is next
+Status: phases 1, 2, and 3 of the UI/performance instrumentation milestone are complete; phase 4 analysis support is now in progress
 
 The repository now contains:
 
@@ -30,6 +30,7 @@ The repository now contains:
 - a split `Magnetics` UI with dedicated visualization, magnet, performance, and metrics panels, plus nested collapsible performance/metrics subsections and build-history navigation
 - advanced dispatch, GPU Auto, GPU Epoch, and Hybrid tuning controls now exposed in Blender and wired through backend construction instead of staying at hardcoded defaults
 - versioned JSON export for either the selected build or the full in-memory build history, directly from the metrics panel
+- an in-Blender benchmark sweep section that can run repeated cold rebuilds across CSV-defined performance-setting lists on the current magnet layout
 - unit-test and Blender-smoke-test scaffolding
 - benchmark scene descriptions plus multicore, GPU trace, and incremental-cache benchmark reports
 
@@ -101,6 +102,7 @@ The repository now contains:
 - The epoch-compaction GPU provider now moves the crossover earlier than the non-compacting GPU paths in the current benchmark matrix: it first beats the 20-worker CPU baseline at 32 magnets and 20 seeds per magnet, and it reaches about 1.72x at 32 magnets and 32 seeds per magnet
 - The first hybrid GPU-prefix/CPU-tail backend is a useful architecture check, but in the current benchmark matrix it still loses to pure `GPU Epoch` in the heaviest measured cases even though it is much better than the pure GPU strategies in the lighter scenes
 - Performance export is best built on the runtime history model itself so Blender save operators stay thin and the JSON schema can be unit-tested without depending on Blender imports
+- A practical phase-4 tuning loop benefits from generating benchmark histories inside Blender itself so one fixed scene arrangement can be swept across CPU/GPU settings without hand-running every rebuild
 
 ## Risks Identified
 
@@ -152,8 +154,10 @@ UI/performance instrumentation and tuning workflow:
   are in place, the Blender UI has been split around that data model, and the
   metrics panel can now export either the selected build or the full in-memory
   history as versioned JSON with environment metadata
-- next: use those exports to drive the phase-4 analysis workflow for choosing
-  the next backend step
+- phase 4 is now in progress: the metrics panel also includes a benchmark
+  sweep harness so CSV-defined performance-setting lists can generate clean
+  benchmark histories for export and later analysis
+- next: use those exported benchmark histories to choose the next backend step
 - use the collected metrics to decide whether the next backend step after this
   milestone should be true overlap, smarter up-front partitioning, lower-level
   field summation, or some mix of them

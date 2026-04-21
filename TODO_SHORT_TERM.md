@@ -8,6 +8,9 @@
 - begin phase 4: document and support the analysis workflow now that
   selected-build and full-history JSON export exist on top of the runtime
   metrics/history model
+- use the new in-Blender benchmark sweep harness to gather paired CPU/AUTO/GPU
+  histories from representative magnet layouts before changing more dispatch
+  rules
 - Decide the first benchmark scene generation workflow
 - Validate the field-line preview path inside Blender and tune defaults
 - Validate that the current property model still feels right now that the first render path exists
@@ -66,6 +69,9 @@
 - phase 3 of that milestone is now complete: the metrics panel can export the
   selected build or the full in-memory history as versioned JSON, and the
   runtime export schema now has focused unit coverage
+- phase 4 is now in progress: the metrics panel also includes a benchmark
+  sweep harness that runs repeated cold rebuilds from CSV-defined
+  performance-setting lists on the current scene
 
 ## Recommended V1 Scope
 
@@ -84,6 +90,8 @@
 - Decide which cache-aware dispatch inputs matter most for GPU selection after the current benchmark pass: trace count, max-step upper bounds, magnet count, ring-layout heuristics, or measured survivor prefixes
 - Decide whether the next GPU investment should be lower-level field-summation work, true concurrent CPU/GPU split execution after the epoch pass, or both
 - Decide how provider selection should work once there is more than one GPU backend family available
+- Decide whether benchmark-run metadata should later become a first-class
+  exported field beyond the current `benchmark:*` dirty-reason labels
 - Decide how live updates should work during object transforms
 - Decide what is baked geometry versus temporary viewport overlay
 - Decide how field-line clutter reduction should work in v1

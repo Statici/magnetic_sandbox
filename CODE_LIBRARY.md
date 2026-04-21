@@ -57,6 +57,7 @@ retired.
     - now includes a `field_line_acceleration_mode` control so uncached trace work can stay on CPU, choose automatically, or prefer the optional GPU backend
     - now includes a `field_line_gpu_strategy` control so GPU work can auto-select or force the trace-parallel/tiled/epoch/hybrid path
     - now includes advanced dispatch, GPU Auto, GPU Epoch, and Hybrid tuning controls so the current backend thresholds no longer stay hardcoded in the UI layer
+    - now includes CSV-backed benchmark sweep fields for both trace-workload variants (`Max Seeds`, `Max Steps`, `Step Size`, quality) and CPU/AUTO/GPU performance runs on the current scene layout
     - seed controls now include max-seed budget mode, north/south/both pole selection, offset, radius start/end, north/south seed angles, ring distribution mode, max seeds per ring, explicit ring count, and per-ring style data
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings
   - `ensure_field_line_ring_styles()`: lazily creates default north/south ring-style entries for the UI
@@ -65,11 +66,13 @@ retired.
   - `unregister_properties()`: removes attached property groups
 - [magnetic_sandbox/operators.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/operators.py)
   - `_request_preview_refresh()`: marks preview dirty and optionally rebuilds
+  - `_benchmark_raw_values()`, `_benchmark_baseline_values()`, `_apply_benchmark_case()`: small helpers for the in-Blender benchmark sweep operator
   - `MAGNETIC_SANDBOX_OT_mark_active_as_magnet`: tags the active object as a source
   - `MAGNETIC_SANDBOX_OT_unmark_active_as_magnet`: removes source tagging
   - `MAGNETIC_SANDBOX_OT_refresh_field`: manual cold-rebuild operator that clears the preview trace cache before rebuilding
   - `MAGNETIC_SANDBOX_OT_metric_help`: tooltip-backed no-op operator used to attach hover explanations to performance metrics rows
   - `MAGNETIC_SANDBOX_OT_select_previous_build` / `MAGNETIC_SANDBOX_OT_select_next_build`: navigate the in-memory performance-history selection without rebuilding the field
+  - `MAGNETIC_SANDBOX_OT_run_benchmark_tests`: clears transient build history and runs a CSV-defined series of cold rebuilds on the current scene
   - `MAGNETIC_SANDBOX_OT_export_selected_build` / `MAGNETIC_SANDBOX_OT_export_build_history`: Blender file-export operators for the selected build record or the full in-memory history
 - [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
   - `VIEW3D_PT_magnetic_sandbox`: top-level shell panel in the `Magnetics` sidebar
@@ -80,6 +83,12 @@ retired.
   - `VIEW3D_PT_magnetic_sandbox_active_object`: magnet controls section for the active object
   - `VIEW3D_PT_magnetic_sandbox_performance`: performance settings parent panel, with nested dispatch/GPU Auto/GPU Epoch/Hybrid subsections
   - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with build-history navigation plus export buttons for the selected build or full history
+  - `VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep`: benchmark harness subpanel for CSV-defined cold rebuild sweeps on the current scene
+- [magnetic_sandbox/benchmark_sweep.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/benchmark_sweep.py)
+  - `BenchmarkSweepConfig`: parsed benchmark CSV settings from the Blender UI
+  - `BenchmarkSweepCase`: one labeled benchmark case with concrete scene-setting overrides
+  - `parse_benchmark_sweep_config()`: validates and deduplicates comma-separated benchmark lists
+  - `build_benchmark_sweep_cases()`: expands workload-side variants (`quality`, `Max Seeds`, `Max Steps`, `Step Size`) and then applies practical CPU/AUTO/GPU sweeps to each without a full unbounded Cartesian explosion
 - [magnetic_sandbox/handlers.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/handlers.py)
   - `magnetic_sandbox_load_post()`: clears transient preview state on file load
   - `magnetic_sandbox_depsgraph_update_post()`: marks preview dirty only for relevant source-object transform and geometry changes
@@ -197,6 +206,8 @@ retired.
   - unit tests for the complete-trace backend seam, preview integration, and phase-1 backend timing/provider metrics
 - [tests/unit/test_runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_runtime.py)
   - unit tests for the phase-1 runtime build-history foundation plus the phase-3 JSON export schema and serialization helpers
+- [tests/unit/test_benchmark_sweep.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_benchmark_sweep.py)
+  - unit tests for benchmark CSV parsing, case generation, and duplicate-case folding
 - [tests/unit/test_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_cache.py)
   - unit tests for incremental max-step, seed-count, sink-change, ring-cap, and source-rotation trace reuse
 - [tests/unit/test_preview_invalidation.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_invalidation.py)

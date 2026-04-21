@@ -649,6 +649,66 @@ class VIEW3D_PT_magnetic_sandbox_metrics_epoch_stats(_MetricsSubpanel):
             _draw_metric_row(layout, "Epoch Survivors", survivor_counts, "epoch_survivor_trace_counts")
 
 
+class VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep(Panel):
+    """Manual benchmark harness for repeated cold rebuilds on the current scene."""
+
+    bl_label = "Benchmark Sweep"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_metrics"
+    bl_order = 45
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.label(text="Cold rebuild sweep on the current magnet layout.")
+        layout.label(text="Trace workload variants get the CPU/AUTO/GPU sweeps applied to them.")
+        layout.label(text="CPU workers run under CPU Only.")
+        layout.label(text="Forced GPU strategies run under GPU Preferred.")
+        layout.label(text="AUTO thresholds sweep one setting at a time.")
+        layout.label(text="Running the sweep replaces the transient build history.")
+        layout.label(text="The final benchmark settings stay applied afterward.")
+
+        layout.use_property_split = True
+
+        general_box = layout.box()
+        general_box.label(text="General")
+        general_box.prop(scene_settings, "field_line_benchmark_quality_modes_csv")
+        workload_box = layout.box()
+        workload_box.label(text="Trace Workload")
+        workload_box.prop(scene_settings, "field_line_benchmark_max_seed_counts_csv")
+        workload_box.prop(scene_settings, "field_line_benchmark_max_steps_csv")
+        workload_box.prop(scene_settings, "field_line_benchmark_step_sizes_csv")
+
+        general_box = layout.box()
+        general_box.label(text="Performance Families")
+        general_box.prop(scene_settings, "field_line_benchmark_acceleration_modes_csv")
+        general_box.prop(scene_settings, "field_line_benchmark_gpu_strategies_csv")
+        general_box.prop(scene_settings, "field_line_benchmark_worker_counts_csv")
+
+        dispatch_box = layout.box()
+        dispatch_box.label(text="Dispatch")
+        dispatch_box.prop(scene_settings, "field_line_benchmark_min_gpu_traces_csv")
+        dispatch_box.prop(scene_settings, "field_line_benchmark_min_gpu_step_samples_csv")
+        dispatch_box.prop(scene_settings, "field_line_benchmark_max_gpu_point_buffer_mb_csv")
+        dispatch_box.prop(scene_settings, "field_line_benchmark_auto_epoch_trace_threshold_csv")
+        dispatch_box.prop(scene_settings, "field_line_benchmark_auto_epoch_step_budget_threshold_csv")
+
+        gpu_box = layout.box()
+        gpu_box.label(text="GPU")
+        gpu_box.prop(scene_settings, "field_line_benchmark_epoch_step_counts_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_summation_strategies_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_tiled_magnet_thresholds_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_tile_sizes_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_hybrid_prefix_step_counts_csv")
+
+        layout.operator("magnetic_sandbox.run_benchmark_tests", icon="PLAY")
+
+
 CLASSES = (
     VIEW3D_PT_magnetic_sandbox,
     VIEW3D_PT_magnetic_sandbox_visualization,
@@ -666,4 +726,5 @@ CLASSES = (
     VIEW3D_PT_magnetic_sandbox_metrics_timings,
     VIEW3D_PT_magnetic_sandbox_metrics_trace_stats,
     VIEW3D_PT_magnetic_sandbox_metrics_epoch_stats,
+    VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep,
 )

@@ -61,7 +61,7 @@ The current backend state that this plan assumes:
 | 1 | completed | Structured build metrics and runtime history | `magnetic_sandbox/runtime.py`, `magnetic_sandbox/visualization/field_lines.py`, `magnetic_sandbox/solver/trace_backend.py` |
 | 2 | completed | Split the UI into collapsible sub-panels | `magnetic_sandbox/panels.py`, `magnetic_sandbox/properties.py` |
 | 3 | completed | Export selected-build and full-history performance data | `magnetic_sandbox/operators.py`, `magnetic_sandbox/runtime.py`, `magnetic_sandbox/panels.py` |
-| 4 | pending | Analysis support and next-step tuning workflow | docs plus any lightweight local summary helper if still justified |
+| 4 | in progress | Analysis support and next-step tuning workflow | docs plus any lightweight local summary helper if still justified |
 
 ## Phase 1: Instrumentation And History Foundation
 
@@ -367,5 +367,12 @@ Delete this file after:
   buttons in `operators.py` and `panels.py`.
 - Added focused runtime tests for selected-build export, full-history export,
   and JSON serialization.
-- Immediate next step: begin phase 4 analysis support on top of the exported
-  JSON history files.
+- Phase 4 started.
+- Added an in-Blender benchmark sweep section under `Performance Metrics` so
+  performance-setting CSV lists can drive repeated cold rebuilds on the current
+  magnet layout without leaving Blender.
+- Added a pure-Python benchmark sweep planner in `benchmark_sweep.py` so the
+  run-generation rules stay testable outside Blender UI code.
+- Immediate next step: use the exported benchmark histories to decide whether
+  the next backend work should favor smarter overlap, up-front partitioning,
+  or lower-level GPU field-summation changes.
