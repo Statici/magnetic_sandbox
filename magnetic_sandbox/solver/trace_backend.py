@@ -881,10 +881,28 @@ class _BaseCuPyFieldLineTraceProvider:
         """Return the latest provider-side execution metrics."""
         return dict(self._last_trace_metrics)
 
+    def _add_metric_value(self, key: str, value: float | int) -> None:
+        """Accumulate one numeric provider metric."""
+        existing = self._last_trace_metrics.get(key)
+        if existing is None:
+            self._last_trace_metrics[key] = value
+            return
+        self._last_trace_metrics[key] = existing + value
+
+    def _increment_metric(self, key: str, amount: int = 1) -> None:
+        """Increment one integer provider metric."""
+        self._last_trace_metrics[key] = int(self._last_trace_metrics.get(key, 0) or 0) + int(amount)
+
+    def _record_timed_stage(self, key: str, start: float) -> None:
+        """Accumulate elapsed wall time for one provider-side stage."""
+        self._add_metric_value(key, (perf_counter() - start) * 1000.0)
+
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         trace_start = perf_counter()
         self._begin_execution_metrics(request=request)
+        import_start = perf_counter()
         cupy = self._import_cupy()
+        self._record_timed_stage("cupy_import_ms", import_start)
         dtype = getattr(cupy, self.dtype_name)
         packed_sources = self._pack_sources(cupy, request.sources, dtype=dtype)
         records_by_index: list[FieldLineTraceRecord | None] = [None] * len(request.traces)
@@ -929,6 +947,13 @@ class _BaseCuPyFieldLineTraceProvider:
             "provider_name": self.provider_name,
             "trace_count": len(request.traces),
             "source_count": len(request.sources),
+            "dtype_name": self.dtype_name,
+            "executed_step_count": 0,
+            "field_sample_call_count": 0,
+            "sink_hit_test_count": 0,
+            "device_sync_count": 0,
+            "point_buffer_bytes": 0,
+            "device_download_bytes": 0,
         }
         if prefix_step_count is not None:
             self._last_trace_metrics["prefix_step_count"] = int(prefix_step_count)
@@ -965,8 +990,11 @@ class _BaseCuPyFieldLineTraceProvider:
         return cupy
 
     def _pack_sources(self, cupy, sources: tuple[MagnetSource, ...], dtype) -> _PackedDipoleSources:
+        pack_start = perf_counter()
         moments = tuple(source.estimated_dipole_moment() for source in sources)
-        return _PackedDipoleSources(
+        self._record_timed_stage("source_cpu_pack_ms", pack_start)
+        upload_start = perf_counter()
+        packed = _PackedDipoleSources(
             position_x=cupy.asarray([source.position[0] for source in sources], dtype=dtype),
             position_y=cupy.asarray([source.position[1] for source in sources], dtype=dtype),
             position_z=cupy.asarray([source.position[2] for source in sources], dtype=dtype),
@@ -974,17 +1002,28 @@ class _BaseCuPyFieldLineTraceProvider:
             moment_y=cupy.asarray([moment[1] for moment in moments], dtype=dtype),
             moment_z=cupy.asarray([moment[2] for moment in moments], dtype=dtype),
         )
+        self._record_timed_stage("source_upload_ms", upload_start)
+        return packed
 
     def _pack_sinks(self, cupy, sinks: tuple[FieldLineSink, ...], dtype) -> _PackedSinkSet | None:
         if not sinks:
             return None
 
-        return _PackedSinkSet(
-            center_x=cupy.asarray([sink.center[0] for sink in sinks], dtype=dtype),
-            center_y=cupy.asarray([sink.center[1] for sink in sinks], dtype=dtype),
-            center_z=cupy.asarray([sink.center[2] for sink in sinks], dtype=dtype),
-            radius=cupy.asarray([sink.radius for sink in sinks], dtype=dtype),
+        pack_start = perf_counter()
+        center_x = [sink.center[0] for sink in sinks]
+        center_y = [sink.center[1] for sink in sinks]
+        center_z = [sink.center[2] for sink in sinks]
+        radius = [sink.radius for sink in sinks]
+        self._record_timed_stage("sink_cpu_pack_ms", pack_start)
+        upload_start = perf_counter()
+        packed = _PackedSinkSet(
+            center_x=cupy.asarray(center_x, dtype=dtype),
+            center_y=cupy.asarray(center_y, dtype=dtype),
+            center_z=cupy.asarray(center_z, dtype=dtype),
+            radius=cupy.asarray(radius, dtype=dtype),
         )
+        self._record_timed_stage("sink_upload_ms", upload_start)
+        return packed
 
     def _trace_trace_group(
         self,
@@ -1001,6 +1040,7 @@ class _BaseCuPyFieldLineTraceProvider:
             return ()
 
         max_steps = max(0, settings.max_steps)
+        allocation_start = perf_counter()
         positions = cupy.zeros((trace_count, max_steps + 1, 3), dtype=dtype)
         current_points = cupy.asarray([trace.seed for trace in traces], dtype=dtype)
         positions[:, 0, :] = current_points
@@ -1011,6 +1051,11 @@ class _BaseCuPyFieldLineTraceProvider:
         sink_hit_points = cupy.zeros((trace_count, 3), dtype=dtype)
         sink_hit_mask = cupy.zeros(trace_count, dtype=cupy.bool_)
         min_strength = float(settings.min_field_strength)
+        self._record_timed_stage("device_allocation_ms", allocation_start)
+        self._last_trace_metrics["point_buffer_bytes"] = max(
+            int(self._last_trace_metrics.get("point_buffer_bytes", 0) or 0),
+            int(getattr(positions, "nbytes", 0) or 0),
+        )
 
         for step_index in range(max_steps):
             active_indices = cupy.where(alive)[0]
@@ -1018,10 +1063,19 @@ class _BaseCuPyFieldLineTraceProvider:
                 break
 
             active_points = current_points[active_indices]
+            field_start = perf_counter()
             field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
+            self._record_timed_stage("field_sample_ms", field_start)
+            self._increment_metric("field_sample_call_count")
+            strength_start = perf_counter()
             field_strength = self._vector_length(cupy, field)
             weak_mask = field_strength < min_strength if min_strength > 0.0 else cupy.zeros_like(field_strength, dtype=cupy.bool_)
-            if int(cupy.count_nonzero(weak_mask).item()) > 0:
+            self._record_timed_stage("strength_check_ms", strength_start)
+            sync_start = perf_counter()
+            weak_count = int(cupy.count_nonzero(weak_mask).item())
+            self._record_timed_stage("device_sync_ms", sync_start)
+            self._increment_metric("device_sync_count")
+            if weak_count > 0:
                 weak_indices = active_indices[weak_mask]
                 alive[weak_indices] = False
                 stop_reasons[weak_indices] = _TRACE_STOP_REASON_WEAK_FIELD
@@ -1032,17 +1086,28 @@ class _BaseCuPyFieldLineTraceProvider:
 
             continuing_points = current_points[continuing_indices]
             continuing_field = field[~weak_mask]
+            integration_start = perf_counter()
             direction_vectors = self._normalize_vectors(cupy, continuing_field, dtype=dtype)
+            self._record_timed_stage("integration_update_ms", integration_start)
             if settings.integrator == IntegratorMode.RK2:
                 midpoint = continuing_points + direction_vectors * (
                     0.5 * settings.step_size * directions[continuing_indices][:, None]
                 )
+                midpoint_sample_start = perf_counter()
                 midpoint_field = self._sample_field(cupy, midpoint, packed_sources, soften_radius, dtype=dtype)
+                self._record_timed_stage("midpoint_field_sample_ms", midpoint_sample_start)
+                self._increment_metric("field_sample_call_count")
+                midpoint_strength_start = perf_counter()
                 midpoint_strength = self._vector_length(cupy, midpoint_field)
                 weak_midpoint_mask = (
                     midpoint_strength < min_strength if min_strength > 0.0 else cupy.zeros_like(midpoint_strength, dtype=cupy.bool_)
                 )
-                if int(cupy.count_nonzero(weak_midpoint_mask).item()) > 0:
+                self._record_timed_stage("midpoint_strength_check_ms", midpoint_strength_start)
+                sync_start = perf_counter()
+                weak_midpoint_count = int(cupy.count_nonzero(weak_midpoint_mask).item())
+                self._record_timed_stage("device_sync_ms", sync_start)
+                self._increment_metric("device_sync_count")
+                if weak_midpoint_count > 0:
                     weak_midpoint_indices = continuing_indices[weak_midpoint_mask]
                     alive[weak_midpoint_indices] = False
                     stop_reasons[weak_midpoint_indices] = _TRACE_STOP_REASON_WEAK_FIELD
@@ -1050,15 +1115,20 @@ class _BaseCuPyFieldLineTraceProvider:
                 if int(continuing_indices.size) == 0:
                     continue
                 continuing_points = current_points[continuing_indices]
+                integration_start = perf_counter()
                 direction_vectors = self._normalize_vectors(cupy, midpoint_field[~weak_midpoint_mask], dtype=dtype)
+                self._record_timed_stage("integration_update_ms", integration_start)
 
+            integration_start = perf_counter()
             next_points = continuing_points + direction_vectors * (
                 settings.step_size * directions[continuing_indices][:, None]
             )
             positions[continuing_indices, step_index + 1, :] = next_points
             step_counts[continuing_indices] = step_index + 1
             current_points[continuing_indices] = next_points
+            self._record_timed_stage("integration_update_ms", integration_start)
 
+            sink_test_start = perf_counter()
             hit_mask, hit_points = self._segment_sink_hits(
                 cupy,
                 start_points=continuing_points,
@@ -1066,19 +1136,35 @@ class _BaseCuPyFieldLineTraceProvider:
                 packed_sinks=packed_sinks,
                 dtype=dtype,
             )
-            if int(cupy.count_nonzero(hit_mask).item()) > 0:
+            self._record_timed_stage("sink_hit_test_ms", sink_test_start)
+            self._increment_metric("sink_hit_test_count")
+            sync_start = perf_counter()
+            hit_count = int(cupy.count_nonzero(hit_mask).item())
+            self._record_timed_stage("device_sync_ms", sync_start)
+            self._increment_metric("device_sync_count")
+            if hit_count > 0:
                 hit_indices = continuing_indices[hit_mask]
                 alive[hit_indices] = False
                 stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
                 sink_hit_mask[hit_indices] = True
                 sink_hit_points[hit_indices] = hit_points[hit_mask]
+            self._increment_metric("executed_step_count")
 
+        download_start = perf_counter()
         positions_host = positions.get()
         step_counts_host = step_counts.get().tolist()
         stop_reason_codes = stop_reasons.get().tolist()
         sink_hit_mask_host = sink_hit_mask.get().tolist()
         sink_hit_points_host = sink_hit_points.get().tolist()
-        return tuple(
+        self._record_timed_stage("device_download_ms", download_start)
+        self._last_trace_metrics["device_download_bytes"] = int(
+            self._last_trace_metrics.get("device_download_bytes", 0) or 0
+        ) + sum(
+            int(getattr(array, "nbytes", 0) or 0)
+            for array in (positions, step_counts, stop_reasons, sink_hit_mask, sink_hit_points)
+        )
+        host_build_start = perf_counter()
+        records = tuple(
             self._record_from_host_arrays(
                 positions_host=positions_host,
                 trace_index=trace_index,
@@ -1091,6 +1177,8 @@ class _BaseCuPyFieldLineTraceProvider:
                 zip(step_counts_host, stop_reason_codes, sink_hit_mask_host, sink_hit_points_host, strict=True)
             )
         )
+        self._record_timed_stage("host_record_build_ms", host_build_start)
+        return records
 
     def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
         raise NotImplementedError
@@ -1234,7 +1322,9 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
     ) -> tuple[_PartialFieldLineTraceRecord, ...]:
         trace_start = perf_counter()
         self._begin_execution_metrics(request=request, prefix_step_count=prefix_step_count)
+        import_start = perf_counter()
         cupy = self._import_cupy()
+        self._record_timed_stage("cupy_import_ms", import_start)
         dtype = getattr(cupy, self.dtype_name)
         packed_sources = self._pack_sources(cupy, request.sources, dtype=dtype)
         records_by_index: list[_PartialFieldLineTraceRecord | None] = [None] * len(request.traces)
@@ -1360,6 +1450,7 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
             return ()
 
         max_steps = max(0, settings.max_steps)
+        allocation_start = perf_counter()
         positions = cupy.zeros((trace_count, max_steps + 1, 3), dtype=dtype)
         seed_points = cupy.asarray([trace.seed for trace in traces], dtype=dtype)
         positions[:, 0, :] = seed_points
@@ -1368,6 +1459,11 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
         sink_hit_points = cupy.zeros((trace_count, 3), dtype=dtype)
         sink_hit_mask = cupy.zeros(trace_count, dtype=cupy.bool_)
         min_strength = float(settings.min_field_strength)
+        self._record_timed_stage("device_allocation_ms", allocation_start)
+        self._last_trace_metrics["point_buffer_bytes"] = max(
+            int(self._last_trace_metrics.get("point_buffer_bytes", 0) or 0),
+            int(getattr(positions, "nbytes", 0) or 0),
+        )
 
         active_trace_indices = cupy.arange(trace_count, dtype=cupy.int32)
         active_points = seed_points
@@ -1381,14 +1477,23 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
             epoch_start_active = int(active_trace_indices.size)
             epoch_limit = min(max_steps, current_step + self.epoch_step_count)
             while int(active_trace_indices.size) > 0 and current_step < epoch_limit:
+                field_start = perf_counter()
                 field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
+                self._record_timed_stage("field_sample_ms", field_start)
+                self._increment_metric("field_sample_call_count")
+                strength_start = perf_counter()
                 field_strength = self._vector_length(cupy, field)
                 weak_mask = (
                     field_strength < min_strength
                     if min_strength > 0.0
                     else cupy.zeros_like(field_strength, dtype=cupy.bool_)
                 )
-                if int(cupy.count_nonzero(weak_mask).item()) > 0:
+                self._record_timed_stage("strength_check_ms", strength_start)
+                sync_start = perf_counter()
+                weak_count = int(cupy.count_nonzero(weak_mask).item())
+                self._record_timed_stage("device_sync_ms", sync_start)
+                self._increment_metric("device_sync_count")
+                if weak_count > 0:
                     dead_indices = active_trace_indices[weak_mask]
                     stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
                     survivors_mask = ~weak_mask
@@ -1400,11 +1505,14 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 if int(active_trace_indices.size) == 0:
                     break
 
+                integration_start = perf_counter()
                 direction_vectors = self._normalize_vectors(cupy, field, dtype=dtype)
+                self._record_timed_stage("integration_update_ms", integration_start)
                 if settings.integrator == IntegratorMode.RK2:
                     midpoint = active_points + direction_vectors * (
                         0.5 * settings.step_size * active_directions[:, None]
                     )
+                    midpoint_sample_start = perf_counter()
                     midpoint_field = self._sample_field(
                         cupy,
                         midpoint,
@@ -1412,13 +1520,21 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                         soften_radius,
                         dtype=dtype,
                     )
+                    self._record_timed_stage("midpoint_field_sample_ms", midpoint_sample_start)
+                    self._increment_metric("field_sample_call_count")
+                    midpoint_strength_start = perf_counter()
                     midpoint_strength = self._vector_length(cupy, midpoint_field)
                     weak_midpoint_mask = (
                         midpoint_strength < min_strength
                         if min_strength > 0.0
                         else cupy.zeros_like(midpoint_strength, dtype=cupy.bool_)
                     )
-                    if int(cupy.count_nonzero(weak_midpoint_mask).item()) > 0:
+                    self._record_timed_stage("midpoint_strength_check_ms", midpoint_strength_start)
+                    sync_start = perf_counter()
+                    weak_midpoint_count = int(cupy.count_nonzero(weak_midpoint_mask).item())
+                    self._record_timed_stage("device_sync_ms", sync_start)
+                    self._increment_metric("device_sync_count")
+                    if weak_midpoint_count > 0:
                         dead_indices = active_trace_indices[weak_midpoint_mask]
                         stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
                         survivors_mask = ~weak_midpoint_mask
@@ -1430,14 +1546,19 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                     if int(active_trace_indices.size) == 0:
                         break
 
+                    integration_start = perf_counter()
                     direction_vectors = self._normalize_vectors(cupy, midpoint_field, dtype=dtype)
+                    self._record_timed_stage("integration_update_ms", integration_start)
 
+                integration_start = perf_counter()
                 next_points = active_points + direction_vectors * (
                     settings.step_size * active_directions[:, None]
                 )
                 positions[active_trace_indices, current_step + 1, :] = next_points
                 step_counts[active_trace_indices] = current_step + 1
+                self._record_timed_stage("integration_update_ms", integration_start)
 
+                sink_test_start = perf_counter()
                 hit_mask, hit_points = self._segment_sink_hits(
                     cupy,
                     start_points=active_points,
@@ -1445,7 +1566,13 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                     packed_sinks=packed_sinks,
                     dtype=dtype,
                 )
-                if int(cupy.count_nonzero(hit_mask).item()) > 0:
+                self._record_timed_stage("sink_hit_test_ms", sink_test_start)
+                self._increment_metric("sink_hit_test_count")
+                sync_start = perf_counter()
+                hit_count = int(cupy.count_nonzero(hit_mask).item())
+                self._record_timed_stage("device_sync_ms", sync_start)
+                self._increment_metric("device_sync_count")
+                if hit_count > 0:
                     hit_indices = active_trace_indices[hit_mask]
                     stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
                     sink_hit_mask[hit_indices] = True
@@ -1456,15 +1583,25 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 active_points = next_points[survivors_mask]
                 active_directions = active_directions[survivors_mask]
                 current_step += 1
+                self._increment_metric("executed_step_count")
             self._current_epoch_active_trace_counts.append(epoch_start_active)
             self._current_epoch_survivor_trace_counts.append(int(active_trace_indices.size))
 
+        download_start = perf_counter()
         positions_host = positions.get()
         step_counts_host = step_counts.get().tolist()
         stop_reason_codes = stop_reasons.get().tolist()
         sink_hit_mask_host = sink_hit_mask.get().tolist()
         sink_hit_points_host = sink_hit_points.get().tolist()
-        return tuple(
+        self._record_timed_stage("device_download_ms", download_start)
+        self._last_trace_metrics["device_download_bytes"] = int(
+            self._last_trace_metrics.get("device_download_bytes", 0) or 0
+        ) + sum(
+            int(getattr(array, "nbytes", 0) or 0)
+            for array in (positions, step_counts, stop_reasons, sink_hit_mask, sink_hit_points)
+        )
+        host_build_start = perf_counter()
+        records = tuple(
             self._record_from_host_arrays(
                 positions_host=positions_host,
                 trace_index=trace_index,
@@ -1477,6 +1614,8 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 zip(step_counts_host, stop_reason_codes, sink_hit_mask_host, sink_hit_points_host, strict=True)
             )
         )
+        self._record_timed_stage("host_record_build_ms", host_build_start)
+        return records
 
     def _trace_trace_group_prefix(
         self,
@@ -1495,6 +1634,7 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
 
         max_steps = max(0, settings.max_steps)
         step_limit = min(max_steps, max(0, int(prefix_step_count)))
+        allocation_start = perf_counter()
         positions = cupy.zeros((trace_count, step_limit + 1, 3), dtype=dtype)
         seed_points = cupy.asarray([trace.seed for trace in traces], dtype=dtype)
         positions[:, 0, :] = seed_points
@@ -1503,6 +1643,11 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
         sink_hit_points = cupy.zeros((trace_count, 3), dtype=dtype)
         sink_hit_mask = cupy.zeros(trace_count, dtype=cupy.bool_)
         min_strength = float(settings.min_field_strength)
+        self._record_timed_stage("device_allocation_ms", allocation_start)
+        self._last_trace_metrics["point_buffer_bytes"] = max(
+            int(self._last_trace_metrics.get("point_buffer_bytes", 0) or 0),
+            int(getattr(positions, "nbytes", 0) or 0),
+        )
 
         active_trace_indices = cupy.arange(trace_count, dtype=cupy.int32)
         active_points = seed_points
@@ -1516,14 +1661,23 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
             epoch_start_active = int(active_trace_indices.size)
             epoch_limit = min(step_limit, current_step + self.epoch_step_count)
             while int(active_trace_indices.size) > 0 and current_step < epoch_limit:
+                field_start = perf_counter()
                 field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
+                self._record_timed_stage("field_sample_ms", field_start)
+                self._increment_metric("field_sample_call_count")
+                strength_start = perf_counter()
                 field_strength = self._vector_length(cupy, field)
                 weak_mask = (
                     field_strength < min_strength
                     if min_strength > 0.0
                     else cupy.zeros_like(field_strength, dtype=cupy.bool_)
                 )
-                if int(cupy.count_nonzero(weak_mask).item()) > 0:
+                self._record_timed_stage("strength_check_ms", strength_start)
+                sync_start = perf_counter()
+                weak_count = int(cupy.count_nonzero(weak_mask).item())
+                self._record_timed_stage("device_sync_ms", sync_start)
+                self._increment_metric("device_sync_count")
+                if weak_count > 0:
                     dead_indices = active_trace_indices[weak_mask]
                     stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
                     survivors_mask = ~weak_mask
@@ -1535,11 +1689,14 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 if int(active_trace_indices.size) == 0:
                     break
 
+                integration_start = perf_counter()
                 direction_vectors = self._normalize_vectors(cupy, field, dtype=dtype)
+                self._record_timed_stage("integration_update_ms", integration_start)
                 if settings.integrator == IntegratorMode.RK2:
                     midpoint = active_points + direction_vectors * (
                         0.5 * settings.step_size * active_directions[:, None]
                     )
+                    midpoint_sample_start = perf_counter()
                     midpoint_field = self._sample_field(
                         cupy,
                         midpoint,
@@ -1547,13 +1704,21 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                         soften_radius,
                         dtype=dtype,
                     )
+                    self._record_timed_stage("midpoint_field_sample_ms", midpoint_sample_start)
+                    self._increment_metric("field_sample_call_count")
+                    midpoint_strength_start = perf_counter()
                     midpoint_strength = self._vector_length(cupy, midpoint_field)
                     weak_midpoint_mask = (
                         midpoint_strength < min_strength
                         if min_strength > 0.0
                         else cupy.zeros_like(midpoint_strength, dtype=cupy.bool_)
                     )
-                    if int(cupy.count_nonzero(weak_midpoint_mask).item()) > 0:
+                    self._record_timed_stage("midpoint_strength_check_ms", midpoint_strength_start)
+                    sync_start = perf_counter()
+                    weak_midpoint_count = int(cupy.count_nonzero(weak_midpoint_mask).item())
+                    self._record_timed_stage("device_sync_ms", sync_start)
+                    self._increment_metric("device_sync_count")
+                    if weak_midpoint_count > 0:
                         dead_indices = active_trace_indices[weak_midpoint_mask]
                         stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
                         survivors_mask = ~weak_midpoint_mask
@@ -1565,14 +1730,19 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                     if int(active_trace_indices.size) == 0:
                         break
 
+                    integration_start = perf_counter()
                     direction_vectors = self._normalize_vectors(cupy, midpoint_field, dtype=dtype)
+                    self._record_timed_stage("integration_update_ms", integration_start)
 
+                integration_start = perf_counter()
                 next_points = active_points + direction_vectors * (
                     settings.step_size * active_directions[:, None]
                 )
                 positions[active_trace_indices, current_step + 1, :] = next_points
                 step_counts[active_trace_indices] = current_step + 1
+                self._record_timed_stage("integration_update_ms", integration_start)
 
+                sink_test_start = perf_counter()
                 hit_mask, hit_points = self._segment_sink_hits(
                     cupy,
                     start_points=active_points,
@@ -1580,7 +1750,13 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                     packed_sinks=packed_sinks,
                     dtype=dtype,
                 )
-                if int(cupy.count_nonzero(hit_mask).item()) > 0:
+                self._record_timed_stage("sink_hit_test_ms", sink_test_start)
+                self._increment_metric("sink_hit_test_count")
+                sync_start = perf_counter()
+                hit_count = int(cupy.count_nonzero(hit_mask).item())
+                self._record_timed_stage("device_sync_ms", sync_start)
+                self._increment_metric("device_sync_count")
+                if hit_count > 0:
                     hit_indices = active_trace_indices[hit_mask]
                     stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
                     sink_hit_mask[hit_indices] = True
@@ -1591,19 +1767,34 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 active_points = next_points[survivors_mask]
                 active_directions = active_directions[survivors_mask]
                 current_step += 1
+                self._increment_metric("executed_step_count")
             self._current_epoch_active_trace_counts.append(epoch_start_active)
             self._current_epoch_survivor_trace_counts.append(int(active_trace_indices.size))
 
         unfinished_indices = set()
         if step_limit < max_steps:
+            survivor_index_download_start = perf_counter()
             unfinished_indices = set(int(index) for index in active_trace_indices.get().tolist())
+            self._record_timed_stage("device_download_ms", survivor_index_download_start)
+            self._last_trace_metrics["device_download_bytes"] = int(
+                self._last_trace_metrics.get("device_download_bytes", 0) or 0
+            ) + int(getattr(active_trace_indices, "nbytes", 0) or 0)
 
+        download_start = perf_counter()
         positions_host = positions.get()
         step_counts_host = step_counts.get().tolist()
         stop_reason_codes = stop_reasons.get().tolist()
         sink_hit_mask_host = sink_hit_mask.get().tolist()
         sink_hit_points_host = sink_hit_points.get().tolist()
-        return tuple(
+        self._record_timed_stage("device_download_ms", download_start)
+        self._last_trace_metrics["device_download_bytes"] = int(
+            self._last_trace_metrics.get("device_download_bytes", 0) or 0
+        ) + sum(
+            int(getattr(array, "nbytes", 0) or 0)
+            for array in (positions, step_counts, stop_reasons, sink_hit_mask, sink_hit_points)
+        )
+        host_build_start = perf_counter()
+        records = tuple(
             self._partial_record_from_host_arrays(
                 positions_host=positions_host,
                 trace_index=trace_index,
@@ -1617,6 +1808,8 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 zip(step_counts_host, stop_reason_codes, sink_hit_mask_host, sink_hit_points_host, strict=True)
             )
         )
+        self._record_timed_stage("host_record_build_ms", host_build_start)
+        return records
 
     def _partial_record_from_host_arrays(
         self,
@@ -1681,6 +1874,7 @@ class CuPyFieldLineTraceProvider:
         self.epoch_trace_threshold = max(1, int(epoch_trace_threshold))
         self.epoch_step_budget_threshold = max(1, int(epoch_step_budget_threshold))
         self._last_provider_name = getattr(self.trace_parallel_provider, "provider_name", "CuPyCUDA.TraceParallel")
+        self._last_provider: FieldLineTraceProvider = self.trace_parallel_provider
 
     @property
     def provider_name(self) -> str:
@@ -1701,7 +1895,7 @@ class CuPyFieldLineTraceProvider:
 
     def get_last_trace_metrics(self) -> dict[str, Any]:
         """Return metrics from the most recently selected concrete provider."""
-        get_metrics = getattr(self._selected_provider_for_metrics(), "get_last_trace_metrics", None)
+        get_metrics = getattr(self._last_provider, "get_last_trace_metrics", None)
         if callable(get_metrics):
             metrics = dict(get_metrics())
             metrics.setdefault("provider_name", self._last_provider_name)
@@ -1711,6 +1905,7 @@ class CuPyFieldLineTraceProvider:
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         provider = self._select_provider(request)
         self._last_provider_name = getattr(provider, "provider_name", self._last_provider_name)
+        self._last_provider = provider
         return provider.trace_field_lines(request)
 
     def _select_provider(self, request: FieldLineTraceRequest) -> FieldLineTraceProvider:
@@ -1737,13 +1932,6 @@ class CuPyFieldLineTraceProvider:
         if self.strategy_mode == "EPOCH":
             return self.epoch_provider
         return self.trace_parallel_provider
-
-    def _selected_provider_for_metrics(self) -> FieldLineTraceProvider:
-        for provider in (self.trace_parallel_provider, self.tiled_provider, self.epoch_provider):
-            if getattr(provider, "provider_name", None) == self._last_provider_name:
-                return provider
-        return self.trace_parallel_provider
-
 
 def _dipole_field_from_components(
     cupy,
@@ -1872,18 +2060,26 @@ def _merge_provider_metrics(existing: dict[str, Any], update: dict[str, Any]) ->
         return dict(existing)
 
     merged = dict(existing)
-    for key in ("trace_count", "sink_group_count", "epoch_count"):
-        if key in update:
-            merged[key] = int(merged.get(key, 0) or 0) + int(update.get(key, 0) or 0)
-    for key in ("total_trace_time_ms",):
-        if key in update:
-            merged[key] = float(merged.get(key, 0.0) or 0.0) + float(update.get(key, 0.0) or 0.0)
-    for key in ("epoch_active_trace_counts", "epoch_survivor_trace_counts"):
-        if key in update:
-            merged[key] = tuple(merged.get(key, ()) or ()) + tuple(update.get(key, ()) or ())
-    for key in ("provider_name", "summation_provider_name", "source_count", "prefix_step_count"):
-        if key in update and update.get(key) is not None:
-            merged[key] = update.get(key)
+    for key, value in update.items():
+        if value is None:
+            continue
+        if key in ("provider_name", "summation_provider_name", "source_count", "prefix_step_count", "dtype_name"):
+            merged[key] = value
+            continue
+        if key in ("epoch_active_trace_counts", "epoch_survivor_trace_counts"):
+            merged[key] = tuple(merged.get(key, ()) or ()) + tuple(value or ())
+            continue
+        if key.endswith("_ms"):
+            merged[key] = float(merged.get(key, 0.0) or 0.0) + float(value or 0.0)
+            continue
+        if key.endswith("_count"):
+            merged[key] = int(merged.get(key, 0) or 0) + int(value or 0)
+            continue
+        if key.endswith("_bytes"):
+            merged[key] = max(int(merged.get(key, 0) or 0), int(value or 0))
+            continue
+        if key not in merged:
+            merged[key] = value
     return merged
 
 

@@ -533,6 +533,7 @@ def test_cupy_provider_selector_prefers_trace_parallel_for_modest_magnet_counts(
     assert len(trace_parallel.requests) == 1
     assert not tiled.requests
     assert provider.provider_name == "CuPyCUDA.Auto[TraceParallel]"
+    assert provider.get_last_trace_metrics()["provider_name"] == "TraceParallel"
     assert result.polylines[0][1][0] == 10.0
 
 
@@ -565,6 +566,7 @@ def test_cupy_provider_selector_prefers_tiled_strategy_for_high_magnet_counts() 
     assert not trace_parallel.requests
     assert len(tiled.requests) == 1
     assert provider.provider_name == "CuPyCUDA.Auto[Tiled]"
+    assert provider.get_last_trace_metrics()["provider_name"] == "Tiled"
     assert result.polylines[0][1][0] == 10.0
 
 
@@ -598,6 +600,7 @@ def test_cupy_provider_selector_can_force_trace_parallel_strategy() -> None:
     assert len(trace_parallel.requests) == 1
     assert not tiled.requests
     assert provider.provider_name == "TraceParallel"
+    assert provider.get_last_trace_metrics()["provider_name"] == "TraceParallel"
     assert result.polylines[0][1][0] == 10.0
 
 
@@ -626,6 +629,7 @@ def test_cupy_provider_selector_can_force_tiled_strategy() -> None:
     assert not trace_parallel.requests
     assert len(tiled.requests) == 1
     assert provider.provider_name == "Tiled"
+    assert provider.get_last_trace_metrics()["provider_name"] == "Tiled"
     assert result.polylines[0][1][0] == 10.0
 
 
@@ -656,6 +660,7 @@ def test_cupy_provider_selector_can_force_epoch_strategy() -> None:
     assert not tiled.requests
     assert len(epoch.requests) == 1
     assert provider.provider_name == "Epoch"
+    assert provider.get_last_trace_metrics()["provider_name"] == "Epoch"
     assert result.polylines[0][1][0] == 10.0
 
 
@@ -687,4 +692,5 @@ def test_cupy_provider_selector_auto_can_choose_epoch_for_large_requests() -> No
     assert not tiled.requests
     assert len(epoch.requests) == 1
     assert provider.provider_name == "CuPyCUDA.Auto[Epoch]"
+    assert provider.get_last_trace_metrics()["provider_name"] == "Epoch"
     assert result.polylines[0][1][0] == 10.0

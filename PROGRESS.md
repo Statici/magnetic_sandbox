@@ -31,6 +31,7 @@ The repository now contains:
 - advanced dispatch, GPU Auto, GPU Epoch, and Hybrid tuning controls now exposed in Blender and wired through backend construction instead of staying at hardcoded defaults
 - versioned JSON export for either the selected build or the full in-memory build history, directly from the metrics panel
 - an in-Blender benchmark sweep section that can run repeated cold rebuilds across CSV-defined performance-setting lists on the current magnet layout
+- a deeper GPU provider timing breakdown that splits hidden CuPy-provider latency into pack/upload/allocation/compute/download/host-marshaling stages, with those details now visible in both the metrics panel and exported build records
 - unit-test and Blender-smoke-test scaffolding
 - benchmark scene descriptions plus multicore, GPU trace, and incremental-cache benchmark reports
 
@@ -157,6 +158,11 @@ UI/performance instrumentation and tuning workflow:
 - phase 4 is now in progress: the metrics panel also includes a benchmark
   sweep harness so CSV-defined performance-setting lists can generate clean
   benchmark histories for export and later analysis
+- the exported provider metrics and metrics panel now also break GPU-provider
+  time down into CuPy import/context, source/sink packing and upload, device
+  allocation, field sampling, sink-hit testing, explicit device sync waits,
+  device download, and host record construction so CPU-vs-GPU bridge latency
+  can be analyzed directly instead of only through one opaque GPU-time bucket
 - next: use those exported benchmark histories to choose the next backend step
 - use the collected metrics to decide whether the next backend step after this
   milestone should be true overlap, smarter up-front partitioning, lower-level

@@ -43,6 +43,16 @@ def _format_ms(value: float | int | None) -> str:
     return f"{float(value or 0.0):.2f} ms"
 
 
+def _format_bytes(value: int | float | None) -> str:
+    """Return a short byte label for provider buffer metrics."""
+    byte_count = int(value or 0)
+    if byte_count >= 1024 * 1024:
+        return f"{byte_count / (1024 * 1024):.2f} MiB"
+    if byte_count >= 1024:
+        return f"{byte_count / 1024:.2f} KiB"
+    return f"{byte_count} B"
+
+
 def _draw_metric_row(layout, label: str, value, metric_key: str) -> None:
     """Draw one hoverable metric row with a tooltip-backed no-op operator."""
     row = layout.row(align=True)
@@ -649,6 +659,153 @@ class VIEW3D_PT_magnetic_sandbox_metrics_epoch_stats(_MetricsSubpanel):
             _draw_metric_row(layout, "Epoch Survivors", survivor_counts, "epoch_survivor_trace_counts")
 
 
+class VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider(_MetricsSubpanel):
+    """Detailed provider-side staging metrics for GPU trace requests."""
+
+    bl_label = "GPU Provider Detail"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider"
+    bl_order = 45
+
+    def draw(self, context: bpy.types.Context) -> None:
+        del context
+        layout = self.layout
+        record = _selected_build_record()
+        if record is None:
+            _draw_no_build_message(layout)
+            return
+
+        provider_metrics = dict(record.trace_backend_stats.get("provider_metrics", {}) or {})
+        if not provider_metrics:
+            layout.label(text="No provider-side GPU metrics were recorded for this build.")
+            return
+
+        layout.use_property_split = True
+        _draw_metric_row(layout, "Provider", provider_metrics.get("provider_name", "Unknown"), "provider_name")
+        if provider_metrics.get("summation_provider_name"):
+            _draw_metric_row(
+                layout,
+                "Summation Provider",
+                provider_metrics.get("summation_provider_name"),
+                "summation_provider_name",
+            )
+        if provider_metrics.get("dtype_name"):
+            _draw_metric_row(layout, "DType", provider_metrics.get("dtype_name"), "dtype_name")
+        _draw_metric_row(layout, "Source Count", provider_metrics.get("source_count", 0), "provider_source_count")
+        _draw_metric_row(layout, "Sink Groups", provider_metrics.get("sink_group_count", 0), "sink_group_count")
+        _draw_metric_row(layout, "Trace Count", provider_metrics.get("trace_count", 0), "provider_trace_count")
+        _draw_metric_row(layout, "Executed Steps", provider_metrics.get("executed_step_count", 0), "executed_step_count")
+        _draw_metric_row(
+            layout,
+            "Field Sample Calls",
+            provider_metrics.get("field_sample_call_count", 0),
+            "field_sample_call_count",
+        )
+        _draw_metric_row(
+            layout,
+            "Sink Hit Tests",
+            provider_metrics.get("sink_hit_test_count", 0),
+            "sink_hit_test_count",
+        )
+        _draw_metric_row(layout, "Device Sync Count", provider_metrics.get("device_sync_count", 0), "device_sync_count")
+        _draw_metric_row(
+            layout,
+            "Point Buffer",
+            _format_bytes(provider_metrics.get("point_buffer_bytes", 0)),
+            "point_buffer_bytes",
+        )
+        _draw_metric_row(
+            layout,
+            "Download Bytes",
+            _format_bytes(provider_metrics.get("device_download_bytes", 0)),
+            "device_download_bytes",
+        )
+        _draw_metric_row(layout, "CuPy Import", _format_ms(provider_metrics.get("cupy_import_ms")), "cupy_import_ms")
+        _draw_metric_row(
+            layout,
+            "Source CPU Pack",
+            _format_ms(provider_metrics.get("source_cpu_pack_ms")),
+            "source_cpu_pack_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Source Upload",
+            _format_ms(provider_metrics.get("source_upload_ms")),
+            "source_upload_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Sink CPU Pack",
+            _format_ms(provider_metrics.get("sink_cpu_pack_ms")),
+            "sink_cpu_pack_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Sink Upload",
+            _format_ms(provider_metrics.get("sink_upload_ms")),
+            "sink_upload_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Device Allocation",
+            _format_ms(provider_metrics.get("device_allocation_ms")),
+            "device_allocation_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Field Sampling",
+            _format_ms(provider_metrics.get("field_sample_ms")),
+            "field_sample_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Strength Check",
+            _format_ms(provider_metrics.get("strength_check_ms")),
+            "strength_check_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Midpoint Sampling",
+            _format_ms(provider_metrics.get("midpoint_field_sample_ms")),
+            "midpoint_field_sample_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Midpoint Strength",
+            _format_ms(provider_metrics.get("midpoint_strength_check_ms")),
+            "midpoint_strength_check_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Integration Update",
+            _format_ms(provider_metrics.get("integration_update_ms")),
+            "integration_update_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Sink Hit Test",
+            _format_ms(provider_metrics.get("sink_hit_test_ms")),
+            "sink_hit_test_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Device Sync Wait",
+            _format_ms(provider_metrics.get("device_sync_ms")),
+            "device_sync_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Device Download",
+            _format_ms(provider_metrics.get("device_download_ms")),
+            "device_download_ms",
+        )
+        _draw_metric_row(
+            layout,
+            "Host Record Build",
+            _format_ms(provider_metrics.get("host_record_build_ms")),
+            "host_record_build_ms",
+        )
+
+
 class VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep(Panel):
     """Manual benchmark harness for repeated cold rebuilds on the current scene."""
 
@@ -658,7 +815,7 @@ class VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep(Panel):
     bl_region_type = "UI"
     bl_category = VIEW3D_CATEGORY
     bl_parent_id = "VIEW3D_PT_magnetic_sandbox_metrics"
-    bl_order = 45
+    bl_order = 46
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context: bpy.types.Context) -> None:
@@ -726,5 +883,6 @@ CLASSES = (
     VIEW3D_PT_magnetic_sandbox_metrics_timings,
     VIEW3D_PT_magnetic_sandbox_metrics_trace_stats,
     VIEW3D_PT_magnetic_sandbox_metrics_epoch_stats,
+    VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider,
     VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep,
 )

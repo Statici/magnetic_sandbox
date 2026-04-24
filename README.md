@@ -209,6 +209,7 @@ As of the current prototype:
 - Blender-side invalidation is now driven by explicit field-affecting properties plus filtered depsgraph transform/geometry updates on source objects instead of blanket scene invalidation
 - the result is drawn directly in the viewport using Blender's GPU polyline shader, with separate draw groups for per-pole and per-ring trace colors
 - the field-line panel now also shows a last-build debug readout so it is easier to tell whether a rebuild reused cache, traced on CPU, or actually dispatched uncached work to a GPU provider
+- the metrics panel now also exposes provider-side GPU staging detail, including CuPy import/context time, source and sink packing/upload time, device allocation, field sampling, sink-hit testing, explicit sync wait, device download, and host record rebuilding
 - the `Magnetics` UI is now split into dedicated visualization, magnet, performance, and metrics sections, with nested performance and metrics subsections so the growing tuning surface does not collapse back into one long panel
 - seed offset, north/south seed angles, sink offset, and sink radius are now exposed as scene-level tuning controls
 - seed rings now support configurable inner/outer radii and a max-seeds-per-ring control

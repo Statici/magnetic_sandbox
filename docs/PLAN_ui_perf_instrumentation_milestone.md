@@ -376,3 +376,18 @@ Delete this file after:
 - Immediate next step: use the exported benchmark histories to decide whether
   the next backend work should favor smarter overlap, up-front partitioning,
   or lower-level GPU field-summation changes.
+
+### 2026-04-23
+
+- Extended the phase-4 metrics workflow with provider-side GPU staging
+  breakdowns instead of leaving all CuPy-provider latency inside one opaque
+  `trace_backend_gpu_ms` bucket.
+- Added provider metrics for CuPy import/context entry, source and sink
+  packing/upload, device allocation, field sampling, strength checks, sink-hit
+  testing, explicit sync waits, device download, host record rebuilding, and
+  related counts/byte sizes.
+- Added a dedicated `GPU Provider Detail` metrics subpanel in Blender so those
+  values are visible without exporting JSON first.
+- Fixed the auto GPU wrapper so exported provider metrics come from the actual
+  last-selected concrete provider rather than re-resolving by provider name and
+  occasionally reporting the wrong epoch internals.

@@ -11,6 +11,9 @@
 - use the new in-Blender benchmark sweep harness to gather paired CPU/AUTO/GPU
   histories from representative magnet layouts before changing more dispatch
   rules
+- use the new provider-stage GPU timings to identify whether bridge-regime
+  latency is currently dominated by CuPy import/context, source/sink packing,
+  upload, allocation, sync waits, download, or Python host-record rebuilding
 - Decide the first benchmark scene generation workflow
 - Validate the field-line preview path inside Blender and tune defaults
 - Validate that the current property model still feels right now that the first render path exists
@@ -115,6 +118,8 @@
 
 - Extend the runtime/export tests if the phase-4 analysis workflow adds new
   exported fields or derived summaries
+- add follow-up tests if provider-stage GPU metrics later expand into separate
+  per-epoch timing arrays or other derived summaries
 - Add Blender-side smoke coverage for the new multi-panel layout if that proves
   practical without brittle UI coupling
 - Extend the current unit tests to cover source aggregation and seed tracing
