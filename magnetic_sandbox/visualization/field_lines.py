@@ -12,6 +12,7 @@ the solver package so it can be tested outside Blender.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from time import perf_counter
 
 import bpy
@@ -27,7 +28,9 @@ from ..solver.preview_lines import (
 )
 from ..solver.trace_backend import (
     AdaptiveFieldLineTraceBackend,
+    CooperativeEpochCompactionCuPyFieldLineTraceProvider,
     CuPyFieldLineTraceProvider,
+    DynamicOverlapFieldLineTraceBackend,
     EpochCompactionCuPyFieldLineTraceProvider,
     FieldLineTraceBackend,
     HybridPrefixFieldLineTraceBackend,
@@ -75,7 +78,31 @@ def remove_field_line_draw_handler() -> None:
     _DRAW_HANDLER = None
 
 
-def rebuild_field_line_preview(scene) -> dict[str, object] | None:
+@dataclass(frozen=True)
+class _SceneSettingsOverrideView:
+    """Read-only overlay of temporary benchmark overrides on live scene settings."""
+
+    base: object
+    overrides: dict[str, object]
+
+    def __getattr__(self, name: str):
+        if name in self.overrides:
+            return self.overrides[name]
+        return getattr(self.base, name)
+
+
+def _effective_scene_settings(scene_settings, overrides: dict[str, object] | None):
+    """Return live scene settings or a temporary benchmark override view."""
+    if not overrides:
+        return scene_settings
+    return _SceneSettingsOverrideView(base=scene_settings, overrides=dict(overrides))
+
+
+def rebuild_field_line_preview(
+    scene,
+    *,
+    scene_settings_override: dict[str, object] | None = None,
+) -> dict[str, object] | None:
     """Rebuild the current field-line preview snapshot.
 
     The snapshot is a compact, draw-ready record of the current preview state.
@@ -88,6 +115,7 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         runtime_state().clear_dirty()
         return None
 
+    effective_scene_settings = _effective_scene_settings(scene_settings, scene_settings_override)
     state = runtime_state()
     rebuild_start = perf_counter()
 
@@ -96,12 +124,12 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
     scene_extraction_ms = (perf_counter() - scene_extraction_start) * 1000.0
 
     settings_translation_start = perf_counter()
-    settings = build_field_line_settings(scene_settings)
-    preview_parameters = build_field_line_preview_parameters(scene_settings)
+    settings = build_field_line_settings(effective_scene_settings)
+    preview_parameters = build_field_line_preview_parameters(effective_scene_settings)
     settings_translation_ms = (perf_counter() - settings_translation_start) * 1000.0
 
     backend_selection_start = perf_counter()
-    trace_backend = build_field_line_trace_backend(scene_settings)
+    trace_backend = build_field_line_trace_backend(effective_scene_settings)
     backend_selection_ms = (perf_counter() - backend_selection_start) * 1000.0
     reset_debug_stats = getattr(trace_backend, "reset_debug_stats", None)
     if callable(reset_debug_stats):
@@ -109,7 +137,7 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
     previous_snapshot = state.field_line_preview_snapshot
     build_result = build_cached_field_line_preview(
         sources,
-        total_seed_count=scene_settings.field_line_seed_count,
+        total_seed_count=effective_scene_settings.field_line_seed_count,
         settings=settings,
         preview_parameters=preview_parameters,
         trace_backend=trace_backend,
@@ -185,6 +213,59 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         "summation_provider_name": provider_metrics.get("summation_provider_name"),
         "prefix_step_count": provider_metrics.get("prefix_step_count"),
     }
+    overlap_stats = {
+        "checkpoint_count": int(provider_metrics.get("overlap_checkpoint_count", 0) or 0),
+        "checkpoint_survivor_counts": tuple(provider_metrics.get("overlap_checkpoint_survivor_counts", ()) or ()),
+        "warmup_trace_count": int(provider_metrics.get("overlap_warmup_trace_count", 0) or 0),
+        "warmup_finished_trace_count": int(
+            provider_metrics.get("overlap_warmup_finished_trace_count", 0) or 0
+        ),
+        "warmup_survivor_trace_count": int(
+            provider_metrics.get("overlap_warmup_survivor_trace_count", 0) or 0
+        ),
+        "post_warmup_gpu_assignment_count": int(
+            provider_metrics.get("overlap_post_warmup_gpu_assignment_count", 0) or 0
+        ),
+        "post_warmup_cpu_assignment_count": int(
+            provider_metrics.get("overlap_post_warmup_cpu_assignment_count", 0) or 0
+        ),
+        "gpu_assignment_counts": tuple(provider_metrics.get("overlap_gpu_assignment_counts", ()) or ()),
+        "cpu_assignment_counts": tuple(provider_metrics.get("overlap_cpu_assignment_counts", ()) or ()),
+        "defer_assignment_counts": tuple(provider_metrics.get("overlap_defer_assignment_counts", ()) or ()),
+        "gpu_finishing_assignment_counts": tuple(
+            provider_metrics.get("overlap_gpu_finishing_assignment_counts", ()) or ()
+        ),
+        "gpu_dense_assignment_counts": tuple(
+            provider_metrics.get("overlap_gpu_dense_assignment_counts", ()) or ()
+        ),
+        "cpu_candidate_counts": tuple(provider_metrics.get("overlap_cpu_candidate_counts", ()) or ()),
+        "cpu_overflow_to_gpu_counts": tuple(
+            provider_metrics.get("overlap_cpu_overflow_to_gpu_counts", ()) or ()
+        ),
+        "no_gpu_dense_bucket_flags": tuple(
+            provider_metrics.get("overlap_no_gpu_dense_bucket_flags", ()) or ()
+        ),
+        "gpu_finished_counts": tuple(provider_metrics.get("overlap_gpu_finished_trace_counts", ()) or ()),
+        "cpu_finished_counts": tuple(provider_metrics.get("overlap_cpu_finished_trace_counts", ()) or ()),
+        "gpu_to_cpu_migration_counts": tuple(
+            provider_metrics.get("overlap_gpu_to_cpu_migration_counts", ()) or ()
+        ),
+        "cpu_to_gpu_migration_counts": tuple(
+            provider_metrics.get("overlap_cpu_to_gpu_migration_counts", ()) or ()
+        ),
+        "bucket_spread_values": tuple(provider_metrics.get("overlap_bucket_spread_values", ()) or ()),
+        "bucket_mean_predicted_remaining": tuple(
+            provider_metrics.get("overlap_bucket_mean_predicted_remaining", ()) or ()
+        ),
+        "bucket_coherence_scores": tuple(provider_metrics.get("overlap_bucket_coherence_scores", ()) or ()),
+        "cpu_worker_cap": int(provider_metrics.get("overlap_cpu_worker_cap", 0) or 0),
+        "cpu_assignment_multiplier": int(
+            provider_metrics.get("overlap_cpu_assignment_multiplier", 0) or 0
+        ),
+        "neighbor_priors_enabled": bool(provider_metrics.get("overlap_neighbor_priors_enabled", False)),
+        "cooperative_kernel_enabled": bool(provider_metrics.get("overlap_cooperative_kernel_enabled", False)),
+        "cooperative_kernel_usage_count": int(provider_metrics.get("cooperative_kernel_usage_count", 0) or 0),
+    }
     timings_ms = {
         "total_rebuild_ms": (perf_counter() - rebuild_start) * 1000.0,
         "scene_extraction_ms": scene_extraction_ms,
@@ -212,33 +293,63 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
             "seed_count": geometry.seed_count,
         },
         settings_summary={
-            "quality_mode": scene_settings.quality_mode,
-            "acceleration_mode": getattr(scene_settings, "field_line_acceleration_mode", "AUTO"),
-            "gpu_strategy": getattr(scene_settings, "field_line_gpu_strategy", "AUTO"),
-            "worker_count": int(getattr(scene_settings, "field_line_worker_count", 1)),
-            "step_size": float(scene_settings.field_line_step_size),
-            "max_steps": int(scene_settings.field_line_max_steps),
-            "min_field_strength": float(scene_settings.field_line_min_strength),
-            "seed_count": int(scene_settings.field_line_seed_count),
-            "seed_count_mode": getattr(scene_settings, "field_line_seed_count_mode", "TOTAL"),
-            "trace_poles": getattr(scene_settings, "field_line_trace_poles", "BOTH"),
-            "min_gpu_traces": int(getattr(scene_settings, "field_line_gpu_min_traces", 128)),
-            "min_gpu_step_samples": int(getattr(scene_settings, "field_line_gpu_min_step_samples", 8_192)),
-            "max_gpu_point_buffer_mb": int(getattr(scene_settings, "field_line_gpu_max_point_buffer_mb", 768)),
+            "quality_mode": effective_scene_settings.quality_mode,
+            "acceleration_mode": getattr(effective_scene_settings, "field_line_acceleration_mode", "AUTO"),
+            "gpu_strategy": getattr(effective_scene_settings, "field_line_gpu_strategy", "AUTO"),
+            "worker_count": int(getattr(effective_scene_settings, "field_line_worker_count", 1)),
+            "step_size": float(effective_scene_settings.field_line_step_size),
+            "max_steps": int(effective_scene_settings.field_line_max_steps),
+            "min_field_strength": float(effective_scene_settings.field_line_min_strength),
+            "seed_count": int(effective_scene_settings.field_line_seed_count),
+            "seed_count_mode": getattr(effective_scene_settings, "field_line_seed_count_mode", "TOTAL"),
+            "trace_poles": getattr(effective_scene_settings, "field_line_trace_poles", "BOTH"),
+            "min_gpu_traces": int(getattr(effective_scene_settings, "field_line_gpu_min_traces", 128)),
+            "min_gpu_step_samples": int(getattr(effective_scene_settings, "field_line_gpu_min_step_samples", 8_192)),
+            "max_gpu_point_buffer_mb": int(getattr(effective_scene_settings, "field_line_gpu_max_point_buffer_mb", 768)),
             "auto_epoch_trace_threshold": int(
-                getattr(scene_settings, "field_line_gpu_auto_epoch_trace_threshold", 512)
+                getattr(effective_scene_settings, "field_line_gpu_auto_epoch_trace_threshold", 512)
             ),
             "auto_epoch_step_budget_threshold": int(
-                getattr(scene_settings, "field_line_gpu_auto_epoch_step_budget_threshold", 32_768)
+                getattr(effective_scene_settings, "field_line_gpu_auto_epoch_step_budget_threshold", 32_768)
             ),
-            "epoch_step_count": int(getattr(scene_settings, "field_line_gpu_epoch_step_count", 8)),
-            "summation_strategy": getattr(scene_settings, "field_line_gpu_summation_strategy", "AUTO"),
+            "epoch_step_count": int(getattr(effective_scene_settings, "field_line_gpu_epoch_step_count", 8)),
+            "summation_strategy": getattr(effective_scene_settings, "field_line_gpu_summation_strategy", "AUTO"),
             "tiled_magnet_threshold": int(
-                getattr(scene_settings, "field_line_gpu_tiled_magnet_threshold", 32)
+                getattr(effective_scene_settings, "field_line_gpu_tiled_magnet_threshold", 32)
             ),
-            "tile_size": int(getattr(scene_settings, "field_line_gpu_tile_size", 64)),
+            "tile_size": int(getattr(effective_scene_settings, "field_line_gpu_tile_size", 64)),
             "hybrid_prefix_step_count": int(
-                getattr(scene_settings, "field_line_gpu_hybrid_prefix_step_count", 16)
+                getattr(effective_scene_settings, "field_line_gpu_hybrid_prefix_step_count", 16)
+            ),
+            "overlap_warmup_prefix_steps": int(
+                getattr(effective_scene_settings, "field_line_gpu_overlap_warmup_prefix_steps", 8)
+            ),
+            "overlap_checkpoint_step_count": int(
+                getattr(effective_scene_settings, "field_line_gpu_overlap_checkpoint_step_count", 16)
+            ),
+            "overlap_min_bucket_traces": int(
+                getattr(effective_scene_settings, "field_line_gpu_overlap_min_bucket_traces", 128)
+            ),
+            "overlap_max_bucket_spread": float(
+                getattr(effective_scene_settings, "field_line_gpu_overlap_max_bucket_spread", 0.45)
+            ),
+            "overlap_sink_finish_score_threshold": float(
+                getattr(effective_scene_settings, "field_line_gpu_overlap_sink_finish_score_threshold", 0.75)
+            ),
+            "overlap_long_tail_checkpoint_limit": int(
+                getattr(effective_scene_settings, "field_line_gpu_overlap_long_tail_checkpoint_limit", 4)
+            ),
+            "overlap_cpu_reserve_threads": int(
+                getattr(effective_scene_settings, "field_line_gpu_overlap_cpu_reserve_threads", 2)
+            ),
+            "overlap_cpu_assignment_multiplier": int(
+                getattr(effective_scene_settings, "field_line_gpu_overlap_cpu_assignment_multiplier", 2)
+            ),
+            "overlap_enable_neighbor_priors": bool(
+                getattr(effective_scene_settings, "field_line_gpu_overlap_enable_neighbor_priors", True)
+            ),
+            "overlap_enable_cooperative_kernel": bool(
+                getattr(effective_scene_settings, "field_line_gpu_overlap_enable_cooperative_kernel", True)
             ),
         },
         diagnostics={
@@ -255,6 +366,7 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         trace_backend_stats=(trace_backend_stats or {}),
         trace_stats=preview_trace_stats,
         epoch_stats=epoch_stats,
+        overlap_stats=overlap_stats,
     )
 
     snapshot = {
@@ -266,6 +378,7 @@ def rebuild_field_line_preview(scene) -> dict[str, object] | None:
         "preview_build_stats": preview_build_stats,
         "trace_stats": preview_trace_stats,
         "epoch_stats": epoch_stats,
+        "overlap_stats": overlap_stats,
         "timings_ms": timings_ms,
         "build_record": build_record.as_dict(),
         "selected_build_id": build_record.build_id,
@@ -303,6 +416,8 @@ def _resolve_trace_path(
     if backend_request_count <= 0:
         return "Cache reuse only"
     if gpu_request_count > 0 and cpu_request_count > 0:
+        if str(trace_backend_stats.get("provider_name", "") or "").startswith("CuPyCUDA.Epoch[CuPyCUDA.Cooperative]"):
+            return "Overlap Dynamic CPU/GPU"
         return "Hybrid CPU/GPU"
     if gpu_request_count > 0:
         provider_name = trace_backend_stats.get("provider_name")
@@ -394,6 +509,43 @@ def build_field_line_trace_backend(scene_settings) -> FieldLineTraceBackend:
             1,
             int(getattr(scene_settings, "field_line_gpu_hybrid_prefix_step_count", 16)),
         ),
+        "overlap_warmup_prefix_steps": max(
+            1,
+            int(getattr(scene_settings, "field_line_gpu_overlap_warmup_prefix_steps", 8)),
+        ),
+        "overlap_checkpoint_step_count": max(
+            1,
+            int(getattr(scene_settings, "field_line_gpu_overlap_checkpoint_step_count", 16)),
+        ),
+        "overlap_min_bucket_traces": max(
+            1,
+            int(getattr(scene_settings, "field_line_gpu_overlap_min_bucket_traces", 128)),
+        ),
+        "overlap_max_bucket_spread": max(
+            0.0,
+            float(getattr(scene_settings, "field_line_gpu_overlap_max_bucket_spread", 0.45)),
+        ),
+        "overlap_sink_finish_score_threshold": float(
+            getattr(scene_settings, "field_line_gpu_overlap_sink_finish_score_threshold", 0.75)
+        ),
+        "overlap_long_tail_checkpoint_limit": max(
+            1,
+            int(getattr(scene_settings, "field_line_gpu_overlap_long_tail_checkpoint_limit", 4)),
+        ),
+        "overlap_cpu_reserve_threads": max(
+            0,
+            int(getattr(scene_settings, "field_line_gpu_overlap_cpu_reserve_threads", 2)),
+        ),
+        "overlap_cpu_assignment_multiplier": max(
+            1,
+            int(getattr(scene_settings, "field_line_gpu_overlap_cpu_assignment_multiplier", 2)),
+        ),
+        "overlap_enable_neighbor_priors": bool(
+            getattr(scene_settings, "field_line_gpu_overlap_enable_neighbor_priors", True)
+        ),
+        "overlap_enable_cooperative_kernel": bool(
+            getattr(scene_settings, "field_line_gpu_overlap_enable_cooperative_kernel", True)
+        ),
     }
     backend = state.field_line_trace_backend
     if backend is not None and getattr(backend, "_scene_config", None) == backend_config:
@@ -421,6 +573,38 @@ def build_field_line_trace_backend(scene_settings) -> FieldLineTraceBackend:
             min_gpu_step_samples=backend_config["min_gpu_step_samples"],
             max_gpu_point_buffer_bytes=backend_config["max_gpu_point_buffer_bytes"],
             prefix_step_count=backend_config["hybrid_prefix_step_count"],
+        )
+    elif gpu_strategy == "OVERLAP_DYNAMIC":
+        overlap_gpu_provider: EpochCompactionCuPyFieldLineTraceProvider
+        if backend_config["overlap_enable_cooperative_kernel"]:
+            overlap_gpu_provider = CooperativeEpochCompactionCuPyFieldLineTraceProvider(
+                epoch_step_count=backend_config["epoch_step_count"],
+                tile_size=backend_config["tile_size"],
+            )
+        else:
+            overlap_gpu_provider = EpochCompactionCuPyFieldLineTraceProvider(
+                epoch_step_count=backend_config["epoch_step_count"],
+                summation_strategy=backend_config["summation_strategy"],
+                tiled_magnet_threshold=backend_config["tiled_magnet_threshold"],
+                tile_size=backend_config["tile_size"],
+            )
+        backend = DynamicOverlapFieldLineTraceBackend(
+            cpu_backend=cpu_backend,
+            gpu_prefix_provider=overlap_gpu_provider,
+            acceleration_mode=acceleration_mode,
+            min_gpu_traces=backend_config["min_gpu_traces"],
+            min_gpu_step_samples=backend_config["min_gpu_step_samples"],
+            max_gpu_point_buffer_bytes=backend_config["max_gpu_point_buffer_bytes"],
+            warmup_prefix_steps=backend_config["overlap_warmup_prefix_steps"],
+            checkpoint_step_count=backend_config["overlap_checkpoint_step_count"],
+            gpu_overlap_min_bucket_traces=backend_config["overlap_min_bucket_traces"],
+            gpu_overlap_max_bucket_spread=backend_config["overlap_max_bucket_spread"],
+            gpu_overlap_sink_finish_score_threshold=backend_config["overlap_sink_finish_score_threshold"],
+            gpu_overlap_long_tail_checkpoint_limit=backend_config["overlap_long_tail_checkpoint_limit"],
+            gpu_overlap_cpu_reserve_threads=backend_config["overlap_cpu_reserve_threads"],
+            gpu_overlap_cpu_assignment_multiplier=backend_config["overlap_cpu_assignment_multiplier"],
+            gpu_overlap_enable_neighbor_priors=backend_config["overlap_enable_neighbor_priors"],
+            gpu_overlap_enable_cooperative_kernel=backend_config["overlap_enable_cooperative_kernel"],
         )
     else:
         backend = AdaptiveFieldLineTraceBackend(

@@ -17,7 +17,9 @@ from magnetic_sandbox.solver.preview_lines import (
     build_positive_pole_sinks,
 )
 from magnetic_sandbox.solver.trace_backend import (
+    CooperativeEpochCompactionCuPyFieldLineTraceProvider,
     CuPyFieldLineTraceProvider,
+    DynamicOverlapFieldLineTraceBackend,
     EpochCompactionCuPyFieldLineTraceProvider,
     FieldLineTraceRequest,
     HybridPrefixFieldLineTraceBackend,
@@ -37,12 +39,14 @@ TRACE_STRATEGY_GPU_TRACE_PARALLEL = "GPU trace-parallel"
 TRACE_STRATEGY_GPU_TILED = "GPU tiled"
 TRACE_STRATEGY_GPU_EPOCH = "GPU epoch"
 TRACE_STRATEGY_GPU_HYBRID = "GPU hybrid"
+TRACE_STRATEGY_GPU_OVERLAP = "GPU overlap dynamic"
 TRACE_STRATEGY_ORDER = (
     TRACE_STRATEGY_CPU,
     TRACE_STRATEGY_GPU_TRACE_PARALLEL,
     TRACE_STRATEGY_GPU_TILED,
     TRACE_STRATEGY_GPU_EPOCH,
     TRACE_STRATEGY_GPU_HYBRID,
+    TRACE_STRATEGY_GPU_OVERLAP,
 )
 DEFAULT_SETTINGS = FieldLineSettings(step_size=0.25, max_steps=96, min_field_strength=0.0)
 DEFAULT_PREVIEW_PARAMETERS = FieldLinePreviewParameters(
@@ -90,12 +94,34 @@ def run_gpu_trace_benchmarks(
         min_gpu_traces=1,
         min_gpu_step_samples=1,
     )
+    overlap_backend = DynamicOverlapFieldLineTraceBackend(
+        cpu_backend=ParallelFieldLineTraceBackend(max_workers=CPU_WORKER_COUNT),
+        gpu_prefix_provider=CooperativeEpochCompactionCuPyFieldLineTraceProvider(),
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+    )
+    overlap_backend = DynamicOverlapFieldLineTraceBackend(
+        cpu_backend=ParallelFieldLineTraceBackend(max_workers=CPU_WORKER_COUNT),
+        gpu_prefix_provider=CooperativeEpochCompactionCuPyFieldLineTraceProvider(),
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+    )
+    overlap_backend = DynamicOverlapFieldLineTraceBackend(
+        cpu_backend=ParallelFieldLineTraceBackend(max_workers=CPU_WORKER_COUNT),
+        gpu_prefix_provider=CooperativeEpochCompactionCuPyFieldLineTraceProvider(),
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+    )
     strategy_runners = (
         (TRACE_STRATEGY_CPU, cpu_backend),
         (TRACE_STRATEGY_GPU_TRACE_PARALLEL, trace_parallel_provider),
         (TRACE_STRATEGY_GPU_TILED, tiled_provider),
         (TRACE_STRATEGY_GPU_EPOCH, epoch_provider),
         (TRACE_STRATEGY_GPU_HYBRID, hybrid_backend),
+        (TRACE_STRATEGY_GPU_OVERLAP, overlap_backend),
     )
     results: list[GPUTraceBenchmarkResult] = []
 
@@ -143,6 +169,7 @@ def run_gpu_trace_benchmarks(
                 results.extend(_annotate_gpu_trace_scenario(scenario_results))
     finally:
         hybrid_backend.shutdown()
+        overlap_backend.shutdown()
         cpu_backend.shutdown()
 
     if report_path is not None:
@@ -189,8 +216,8 @@ def write_gpu_trace_report(
             [
                 f"## {magnet_count} Magnets",
                 "",
-                "| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | GPU Epoch (s) | GPU Hybrid (s) | Fastest | Best Speedup vs CPU | Notes |",
-                "| ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
+                "| Seeds / Magnet | CPU Multicore (s) | GPU Trace-Parallel (s) | GPU Tiled (s) | GPU Epoch (s) | GPU Hybrid (s) | GPU Overlap Dynamic (s) | Fastest | Best Speedup vs CPU | Notes |",
+                "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |",
             ]
         )
         for seeds_per_magnet in SEEDS_PER_MAGNET_COUNTS:
@@ -204,6 +231,7 @@ def write_gpu_trace_report(
             tiled_result = scenario[TRACE_STRATEGY_GPU_TILED]
             epoch_result = scenario[TRACE_STRATEGY_GPU_EPOCH]
             hybrid_result = scenario[TRACE_STRATEGY_GPU_HYBRID]
+            overlap_result = scenario[TRACE_STRATEGY_GPU_OVERLAP]
             fastest_result = min(scenario.values(), key=lambda result: result.runtime_seconds)
             lines.append(
                 "| "
@@ -213,6 +241,7 @@ def write_gpu_trace_report(
                 f"{tiled_result.runtime_seconds:.6f} | "
                 f"{epoch_result.runtime_seconds:.6f} | "
                 f"{hybrid_result.runtime_seconds:.6f} | "
+                f"{overlap_result.runtime_seconds:.6f} | "
                 f"{fastest_result.strategy} | "
                 f"{fastest_result.speedup_vs_cpu:.3f}x | "
                 f"{fastest_result.notes} |"
@@ -234,6 +263,13 @@ def gpu_trace_benchmarks_available() -> str | None:
         min_gpu_traces=1,
         min_gpu_step_samples=1,
     )
+    overlap_backend = DynamicOverlapFieldLineTraceBackend(
+        cpu_backend=ParallelFieldLineTraceBackend(max_workers=CPU_WORKER_COUNT),
+        gpu_prefix_provider=CooperativeEpochCompactionCuPyFieldLineTraceProvider(),
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+    )
     if not trace_parallel_provider.is_available():
         return "CuPy GPU trace provider is unavailable on this host."
     try:
@@ -247,10 +283,12 @@ def gpu_trace_benchmarks_available() -> str | None:
         tiled_provider.trace_field_lines(request)
         epoch_provider.trace_field_lines(request)
         hybrid_backend.trace_field_lines(request)
+        overlap_backend.trace_field_lines(request)
     except Exception as exc:
         return f"CuPy GPU trace benchmark smoke test failed: {exc}"
     finally:
         hybrid_backend.shutdown()
+        overlap_backend.shutdown()
     return None
 
 
@@ -263,6 +301,7 @@ def _annotate_gpu_trace_scenario(
     tiled_result = scenario[TRACE_STRATEGY_GPU_TILED]
     epoch_result = scenario[TRACE_STRATEGY_GPU_EPOCH]
     hybrid_result = scenario[TRACE_STRATEGY_GPU_HYBRID]
+    overlap_result = scenario[TRACE_STRATEGY_GPU_OVERLAP]
     fastest_strategy = min(results, key=lambda result: result.runtime_seconds).strategy
     annotated_results: list[GPUTraceBenchmarkResult] = []
 
@@ -304,6 +343,15 @@ def _annotate_gpu_trace_scenario(
                 notes.append("Hybrid tracing did not yet amortize the GPU prefix overhead on this scenario.")
             if result.runtime_seconds < epoch_result.runtime_seconds * 0.95:
                 notes.append("The CPU tail paid off here by finishing the sparse long tail faster than pure GPU epoch tracing.")
+        elif result.strategy == TRACE_STRATEGY_GPU_OVERLAP:
+            if result.runtime_seconds < cpu_result.runtime_seconds:
+                notes.append("Dynamic overlap beat the CPU once GPU checkpoints and CPU long-tail completion overlapped effectively.")
+            else:
+                notes.append("Dynamic overlap still did not amortize mixed-device rebucketing overhead on this scenario.")
+            if result.runtime_seconds < hybrid_result.runtime_seconds * 0.95:
+                notes.append("Dynamic rebucketing improved on the earlier one-shot hybrid split.")
+            if result.runtime_seconds < epoch_result.runtime_seconds * 0.95:
+                notes.append("Concurrent CPU long-tail completion paid off relative to pure GPU epoch tracing.")
 
         annotated_results.append(
             replace(
@@ -347,6 +395,12 @@ def _breakpoint_summary_lines(results: list[GPUTraceBenchmarkResult]) -> list[st
             magnet_count=magnet_count,
             baseline_strategy=TRACE_STRATEGY_CPU,
         )
+        overlap_breakpoint = _first_breakpoint(
+            results=results,
+            strategy=TRACE_STRATEGY_GPU_OVERLAP,
+            magnet_count=magnet_count,
+            baseline_strategy=TRACE_STRATEGY_CPU,
+        )
         gpu_summary = (
             f"GPU trace-parallel first beat CPU multicore at {gpu_breakpoint} seeds/magnet."
             if gpu_breakpoint is not None
@@ -367,7 +421,14 @@ def _breakpoint_summary_lines(results: list[GPUTraceBenchmarkResult]) -> list[st
             if hybrid_breakpoint is not None
             else "GPU hybrid never beat CPU multicore in the measured seed-count range."
         )
-        lines.append(f"- {magnet_count} magnets: {gpu_summary} {tiled_summary} {epoch_summary} {hybrid_summary}")
+        overlap_summary = (
+            f"GPU overlap dynamic first beat CPU multicore at {overlap_breakpoint} seeds/magnet."
+            if overlap_breakpoint is not None
+            else "GPU overlap dynamic never beat CPU multicore in the measured seed-count range."
+        )
+        lines.append(
+            f"- {magnet_count} magnets: {gpu_summary} {tiled_summary} {epoch_summary} {hybrid_summary} {overlap_summary}"
+        )
     return lines
 
 

@@ -167,6 +167,7 @@ class CachedFieldLineTrace:
     trace_id: FieldLinePreviewTraceId
     seed: Vec3
     direction: int
+    ring_index: int
     raw_points: tuple[Vec3, ...]
     stop_reason: FieldLineTraceStopReason
     sink_hit_point: Vec3 | None = None
@@ -492,6 +493,10 @@ def build_cached_field_line_preview(
                     south_sink_indices=south_sink_indices,
                     north_sink_indices=north_sink_indices,
                 ),
+                source_index=trace_id.source_index,
+                pole=trace_id.pole,
+                ring_index=active_entries[trace_id].ring_index,
+                seed_index=trace_id.seed_index,
             )
             for trace_id in trace_ids_to_extend
         )
@@ -1008,6 +1013,10 @@ def _build_source_pending_traces(
                     seed=placement.seed,
                     direction=1 if chosen_pole == "north" else -1,
                     sink_indices=south_sink_indices if chosen_pole == "north" else north_sink_indices,
+                    source_index=source_index,
+                    pole=chosen_pole,
+                    ring_index=placement.ring_index,
+                    seed_index=seed_index,
                 ),
                 ring_index=placement.ring_index,
             )
@@ -1118,6 +1127,7 @@ def _cache_entry_from_record(
         trace_id=pending_trace.trace_id,
         seed=pending_trace.request_trace.seed,
         direction=pending_trace.request_trace.direction,
+        ring_index=pending_trace.ring_index,
         raw_points=record.raw_points,
         stop_reason=record.stop_reason,
         sink_hit_point=sink_hit_point,
@@ -1139,6 +1149,7 @@ def _merge_cached_trace(
         trace_id=cached_trace.trace_id,
         seed=cached_trace.seed,
         direction=cached_trace.direction,
+        ring_index=cached_trace.ring_index,
         raw_points=new_raw_points,
         stop_reason=extension_record.stop_reason,
         sink_hit_point=(
@@ -1168,6 +1179,7 @@ def _reclip_cached_trace(
         trace_id=cached_trace.trace_id,
         seed=cached_trace.seed,
         direction=cached_trace.direction,
+        ring_index=cached_trace.ring_index,
         raw_points=cached_trace.raw_points,
         stop_reason=cached_trace.stop_reason,
         sink_hit_point=visible_points[-1] if sink_clipped and visible_points else None,

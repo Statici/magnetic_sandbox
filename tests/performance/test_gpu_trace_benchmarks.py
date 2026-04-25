@@ -29,3 +29,4 @@ def test_gpu_trace_benchmarks_generate_report() -> None:
     assert "GPU tiled" in report_text
     assert "GPU epoch" in report_text
     assert "GPU hybrid" in report_text
+    assert "GPU overlap dynamic" in report_text

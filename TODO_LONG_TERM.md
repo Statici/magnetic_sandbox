@@ -30,6 +30,9 @@
 - add cooperative-per-trace or tiled trace-by-magnet kernels for high-magnet-count scenes if the simple trace-parallel kernel stops scaling well
 - replace the current expression-level tiled CuPy stepping stone with a lower-level shared-memory kernel if benchmarks show the present tiled path is not enough
 - add non-CUDA GPU providers behind the same adaptive trace backend so NVIDIA hardware is not the only acceleration path
+- decide later whether any of the explicit `OVERLAP_DYNAMIC` policy should be
+  folded into `AUTO` once the overlap benchmark story is stable enough to stop
+  treating it as an experimental expert strategy
 - add batched GPU field and gradient evaluation paths that can later support force and torque queries without forcing tracing work onto dense field grids
 - add batch force/torque queries for magnetic rigid bodies
 - add shared source/body models so moving magnets can be both emitters and receivers

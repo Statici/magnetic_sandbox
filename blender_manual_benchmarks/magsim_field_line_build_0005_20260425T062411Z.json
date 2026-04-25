@@ -1,0 +1,387 @@
+{
+  "builds": [
+    {
+      "build_id": 5,
+      "diagnostics": {
+        "fallback_request_count": 0,
+        "gpu_available": true,
+        "gpu_dispatch_reason": "Dynamic overlap used GPU warmup/checkpoints and concurrent CPU tails for long-tail survivors.",
+        "gpu_unavailable_reason": null,
+        "provider_name": "CuPyCUDA.Epoch[CuPyCUDA.Cooperative]",
+        "trace_backend": "DynamicOverlapFieldLineTraceBackend",
+        "trace_path": "Overlap Dynamic CPU/GPU"
+      },
+      "dirty_reasons": [
+        "depsgraph:Cube.104"
+      ],
+      "epoch_stats": {
+        "epoch_active_trace_counts": [
+          1024,
+          1024
+        ],
+        "epoch_count": 2,
+        "epoch_survivor_trace_counts": [
+          1024,
+          1024
+        ],
+        "prefix_step_count": 8,
+        "summation_provider_name": "CuPyCUDA.Cooperative"
+      },
+      "overlap_stats": {
+        "bucket_coherence_scores": [
+          0.0
+        ],
+        "bucket_mean_predicted_remaining": [
+          0.0
+        ],
+        "bucket_spread_values": [
+          0.0
+        ],
+        "checkpoint_count": 1,
+        "checkpoint_survivor_counts": [
+          2048,
+          0
+        ],
+        "cooperative_kernel_enabled": true,
+        "cooperative_kernel_usage_count": 64,
+        "cpu_assignment_counts": [
+          2048
+        ],
+        "cpu_finished_counts": [
+          2048
+        ],
+        "cpu_to_gpu_migration_counts": [
+          0
+        ],
+        "cpu_worker_cap": 18,
+        "defer_assignment_counts": [
+          0
+        ],
+        "gpu_assignment_counts": [
+          0
+        ],
+        "gpu_finished_counts": [
+          0
+        ],
+        "gpu_to_cpu_migration_counts": [
+          2048
+        ],
+        "neighbor_priors_enabled": true
+      },
+      "preview_build_stats": {
+        "active_trace_count": 2048,
+        "backend_request_count": 1,
+        "extended_trace_count": 0,
+        "new_trace_count": 2048,
+        "reused_trace_count": 0,
+        "traced_seed_count": 2048
+      },
+      "revision": 5,
+      "scene_summary": {
+        "line_count": 2048,
+        "seed_count": 2048,
+        "source_count": 120,
+        "source_names": [
+          "Cube.001",
+          "Cube.004",
+          "Cube.005",
+          "Cube.006",
+          "Cube.007",
+          "Cube.008",
+          "Cube.191",
+          "Cube.194",
+          "Cube.195",
+          "Cube.196",
+          "Cube.197",
+          "Cube.198",
+          "Cube.002",
+          "Cube.003",
+          "Cube.009",
+          "Cube.010",
+          "Cube.011",
+          "Cube.012",
+          "Cube.013",
+          "Cube.014",
+          "Cube.015",
+          "Cube.016",
+          "Cube.017",
+          "Cube.018",
+          "Cube.019",
+          "Cube.020",
+          "Cube.021",
+          "Cube.022",
+          "Cube.023",
+          "Cube.024",
+          "Cube.025",
+          "Cube.026",
+          "Cube.027",
+          "Cube.028",
+          "Cube.029",
+          "Cube.030",
+          "Cube.031",
+          "Cube.032",
+          "Cube.033",
+          "Cube.034",
+          "Cube.035",
+          "Cube.036",
+          "Cube.037",
+          "Cube.038",
+          "Cube.039",
+          "Cube.040",
+          "Cube.041",
+          "Cube.042",
+          "Cube.043",
+          "Cube.044",
+          "Cube.045",
+          "Cube.046",
+          "Cube.047",
+          "Cube.048",
+          "Cube.049",
+          "Cube.050",
+          "Cube.051",
+          "Cube.052",
+          "Cube.053",
+          "Cube.054",
+          "Cube.055",
+          "Cube.056",
+          "Cube.057",
+          "Cube.058",
+          "Cube.059",
+          "Cube.060",
+          "Cube.061",
+          "Cube.062",
+          "Cube.063",
+          "Cube.064",
+          "Cube.065",
+          "Cube.066",
+          "Cube.067",
+          "Cube.068",
+          "Cube.069",
+          "Cube.070",
+          "Cube.071",
+          "Cube.072",
+          "Cube.073",
+          "Cube.074",
+          "Cube.075",
+          "Cube.076",
+          "Cube.077",
+          "Cube.078",
+          "Cube.079",
+          "Cube.080",
+          "Cube.081",
+          "Cube.082",
+          "Cube.083",
+          "Cube.084",
+          "Cube.085",
+          "Cube.086",
+          "Cube.087",
+          "Cube.088",
+          "Cube.089",
+          "Cube.090",
+          "Cube.091",
+          "Cube.092",
+          "Cube.093",
+          "Cube.094",
+          "Cube.095",
+          "Cube.096",
+          "Cube.097",
+          "Cube.098",
+          "Cube.099",
+          "Cube.100",
+          "Cube.101",
+          "Cube.102",
+          "Cube.103",
+          "Cube.104",
+          "Cube.105",
+          "Cube.106",
+          "Cube.107",
+          "Cube.108",
+          "Cube.109",
+          "Cube.110",
+          "Cube.111",
+          "Cube.112",
+          "Cube.113",
+          "Cube.114"
+        ]
+      },
+      "settings_summary": {
+        "acceleration_mode": "AUTO",
+        "auto_epoch_step_budget_threshold": 32768,
+        "auto_epoch_trace_threshold": 512,
+        "epoch_step_count": 16,
+        "gpu_strategy": "OVERLAP_DYNAMIC",
+        "hybrid_prefix_step_count": 128,
+        "max_gpu_point_buffer_mb": 4096,
+        "max_steps": 512,
+        "min_field_strength": 0.0,
+        "min_gpu_step_samples": 8192,
+        "min_gpu_traces": 128,
+        "overlap_checkpoint_step_count": 16,
+        "overlap_cpu_reserve_threads": 2,
+        "overlap_enable_cooperative_kernel": true,
+        "overlap_enable_neighbor_priors": true,
+        "overlap_long_tail_checkpoint_limit": 4,
+        "overlap_max_bucket_spread": 0.44999998807907104,
+        "overlap_min_bucket_traces": 128,
+        "overlap_sink_finish_score_threshold": 0.75,
+        "overlap_warmup_prefix_steps": 8,
+        "quality_mode": "QUALITY",
+        "seed_count": 2048,
+        "seed_count_mode": "TOTAL",
+        "step_size": 0.25,
+        "summation_strategy": "AUTO",
+        "tile_size": 64,
+        "tiled_magnet_threshold": 64,
+        "trace_poles": "BOTH",
+        "worker_count": 20
+      },
+      "timestamp_utc": "2026-04-25T06:21:39.952434+00:00",
+      "timings_ms": {
+        "backend_selection_ms": 0.0295999925583601,
+        "draw_group_build_ms": 13.89900001231581,
+        "geometry_build_ms": 88.96600001025945,
+        "pending_trace_construction_ms": 40.96060001756996,
+        "preview_total_ms": 59911.32650000509,
+        "preview_trace_backend_ms": 59746.21819995809,
+        "scene_extraction_ms": 1.112300029490143,
+        "seed_sink_generation_ms": 4.208299971651286,
+        "settings_translation_ms": 0.043899985030293465,
+        "total_rebuild_ms": 59930.214400053956,
+        "trace_backend_cpu_ms": 57170.59320001863,
+        "trace_backend_cpu_tail_ms": 57170.59320001863,
+        "trace_backend_gpu_ms": 164.8443000158295,
+        "trace_backend_gpu_prefix_ms": 164.8443000158295,
+        "trace_backend_total_ms": 59734.984799986705,
+        "visibility_refresh_ms": 11.630100023467094
+      },
+      "trace_backend_stats": {
+        "chunk_count": 0,
+        "completed_trace_count": 2048,
+        "cpu_finished_trace_count": 2048,
+        "cpu_request_count": 1,
+        "cpu_sink_trace_count": 2041,
+        "cpu_survivor_trace_count": 2048,
+        "cpu_tail_time_ms": 57170.59320001863,
+        "cpu_trace_time_ms": 57170.59320001863,
+        "fallback_request_count": 0,
+        "gpu_available": true,
+        "gpu_completed_trace_count": 0,
+        "gpu_dispatch_reason": "Dynamic overlap used GPU warmup/checkpoints and concurrent CPU tails for long-tail survivors.",
+        "gpu_finished_trace_count": 0,
+        "gpu_prefix_time_ms": 164.8443000158295,
+        "gpu_request_count": 1,
+        "gpu_sink_trace_count": 0,
+        "gpu_trace_time_ms": 164.8443000158295,
+        "parallel_available": true,
+        "parallel_request_count": 0,
+        "provider_metrics": {
+          "cooperative_kernel_usage_count": 64,
+          "cupy_import_ms": 0.001600012183189392,
+          "device_allocation_ms": 1.7615999677218497,
+          "device_download_bytes": 266240,
+          "device_download_ms": 1.090099976863712,
+          "device_sync_count": 0,
+          "direction_normalize_ms": 3.275900089647621,
+          "dtype_name": "float32",
+          "epoch_active_trace_counts": [
+            1024,
+            1024
+          ],
+          "epoch_count": 2,
+          "epoch_survivor_trace_counts": [
+            1024,
+            1024
+          ],
+          "executed_step_count": 16,
+          "field_sample_call_count": 32,
+          "field_sample_ms": 87.27769990218803,
+          "host_record_build_ms": 30.65009997226298,
+          "integration_update_ms": 6.816199980676174,
+          "midpoint_direction_normalize_ms": 2.568499941844493,
+          "midpoint_field_sample_ms": 0.7848000386729836,
+          "overlap_bucket_coherence_scores": [
+            0.0
+          ],
+          "overlap_bucket_mean_predicted_remaining": [
+            0.0
+          ],
+          "overlap_bucket_spread_values": [
+            0.0
+          ],
+          "overlap_checkpoint_count": 1,
+          "overlap_checkpoint_survivor_counts": [
+            2048,
+            0
+          ],
+          "overlap_cooperative_kernel_enabled": true,
+          "overlap_cpu_assignment_counts": [
+            2048
+          ],
+          "overlap_cpu_finished_trace_counts": [
+            2048
+          ],
+          "overlap_cpu_to_gpu_migration_counts": [
+            0
+          ],
+          "overlap_cpu_worker_cap": 18,
+          "overlap_defer_assignment_counts": [
+            0
+          ],
+          "overlap_gpu_assignment_counts": [
+            0
+          ],
+          "overlap_gpu_finished_trace_counts": [
+            0
+          ],
+          "overlap_gpu_to_cpu_migration_counts": [
+            2048
+          ],
+          "overlap_neighbor_priors_enabled": true,
+          "point_buffer_bytes": 110592,
+          "prefix_step_count": 8,
+          "provider_name": "CuPyCUDA.Epoch[CuPyCUDA.Cooperative]",
+          "sink_cpu_pack_ms": 0.07760000880807638,
+          "sink_group_count": 2,
+          "sink_hit_test_count": 16,
+          "sink_hit_test_ms": 1.1079002870246768,
+          "sink_upload_ms": 0.8158999844454229,
+          "source_count": 120,
+          "source_cpu_pack_ms": 0.15000003622844815,
+          "source_upload_ms": 0.9373000357300043,
+          "summation_provider_name": "CuPyCUDA.Cooperative",
+          "total_trace_time_ms": 164.8008999763988,
+          "trace_count": 2048
+        },
+        "provider_name": "CuPyCUDA.Epoch[CuPyCUDA.Cooperative]",
+        "request_count": 1,
+        "seed_count": 2048,
+        "total_trace_time_ms": 59734.984799986705,
+        "worker_count": 20
+      },
+      "trace_stats": {
+        "mean_raw_step_count": 134.4267578125,
+        "p50_raw_step_count": 123,
+        "p95_raw_step_count": 207,
+        "sink_hit_trace_count": 2041,
+        "stop_reason_counts": {
+          "max_steps": 7,
+          "sink": 2041,
+          "weak_field": 0
+        },
+        "total_raw_step_count": 275306
+      }
+    }
+  ],
+  "environment": {
+    "blender_version": "3.6.2",
+    "platform": "Windows-10-10.0.26200-SP0",
+    "python_executable": "C:\\Program Files\\Blender Foundation\\Blender 3.6\\3.6\\python\\bin\\python.exe",
+    "python_implementation": "CPython",
+    "python_version": "3.10.12"
+  },
+  "export_scope": "selected_build",
+  "exported_at_utc": "2026-04-25T06:24:17.643823+00:00",
+  "history_size": 6,
+  "schema_version": 1,
+  "selected_build_id": 5
+}

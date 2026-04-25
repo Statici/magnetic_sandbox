@@ -292,6 +292,7 @@ milestone.
   - GPU tiled
   - GPU epoch
   - GPU hybrid
+  - GPU overlap dynamic
 - define what metrics matter most for the later true concurrent CPU/GPU split
   decision
 
@@ -301,6 +302,9 @@ milestone.
   visible trace count
 - compare survivor curves rather than relying on fixed ring assumptions
 - isolate when CPU-tail work helps or hurts compared with pure `GPU Epoch`
+- isolate when explicit overlap is actually helping compared with pure GPU
+  execution, especially when overlap-specific checkpoint and bucket metrics are
+  available
 - identify whether the next backend investment should target:
   - true overlap
   - smarter up-front partitioning
@@ -419,3 +423,19 @@ Delete this file after:
   biases AUTO back toward trace-parallel on high-magnet wide-frontier requests
   while reserving epoch compaction for the deeper mid-band cases that actually
   benefited in the exported history.
+- Implemented the first explicit true-overlap experiment as
+  `OVERLAP_DYNAMIC`, with a dynamic GPU warmup, composite trace descriptors,
+  survivor rebucketing, overlap-specific exported metrics, and a benchmarkable
+  explicit UI strategy rather than folding the behavior into `AUTO` early.
+- Added the first cooperative warp-per-trace CuPy provider for overlap-heavy
+  and high-magnet scenes, plus overlap-specific UI controls, benchmark-sweep
+  fields, metrics-panel diagnostics, and export fields.
+- Refreshed the outside-sandbox GPU benchmark report with
+  `GPU overlap dynamic`. In the current uncached matrix it first beats CPU at
+  32 seeds/magnet for 4 magnets, 4 seeds/magnet for 8 magnets, 4
+  seeds/magnet for 20 magnets, and 1 seed/magnet for 32 magnets, while tiled
+  and epoch-only paths still win several heavier uncached scenarios.
+- Immediate next phase-4 focus: use the new overlap metrics and in-Blender
+  benchmark sweep to decide whether the next mixed-backend work should favor
+  better overlap bucketing, broader cooperative-kernel use, smarter
+  partitioning, or later `AUTO` integration for parts of the overlap policy.

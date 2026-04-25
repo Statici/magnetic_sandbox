@@ -41,6 +41,16 @@ from .benchmark_sweep import (
     DEFAULT_BENCHMARK_SUMMATION_STRATEGIES_CSV,
     DEFAULT_BENCHMARK_TILED_MAGNET_THRESHOLDS_CSV,
     DEFAULT_BENCHMARK_TILE_SIZES_CSV,
+    DEFAULT_BENCHMARK_OVERLAP_WARMUP_PREFIX_STEPS_CSV,
+    DEFAULT_BENCHMARK_OVERLAP_CHECKPOINT_STEP_COUNTS_CSV,
+    DEFAULT_BENCHMARK_OVERLAP_MIN_BUCKET_TRACES_CSV,
+    DEFAULT_BENCHMARK_OVERLAP_MAX_BUCKET_SPREAD_CSV,
+    DEFAULT_BENCHMARK_OVERLAP_SINK_FINISH_THRESHOLD_CSV,
+    DEFAULT_BENCHMARK_OVERLAP_LONG_TAIL_LIMIT_CSV,
+    DEFAULT_BENCHMARK_OVERLAP_CPU_RESERVE_THREADS_CSV,
+    DEFAULT_BENCHMARK_OVERLAP_CPU_ASSIGNMENT_MULTIPLIER_CSV,
+    DEFAULT_BENCHMARK_OVERLAP_ENABLE_NEIGHBOR_PRIORS_CSV,
+    DEFAULT_BENCHMARK_OVERLAP_ENABLE_COOPERATIVE_KERNEL_CSV,
     DEFAULT_BENCHMARK_WORKER_COUNTS_CSV,
 )
 from .constants import DEFAULT_DIPOLE_TRANSITION_SCREEN_FRACTION, DEFAULT_FIELD_LINE_COLOR_RGB
@@ -102,6 +112,7 @@ GPU_STRATEGY_MODE_ITEMS = (
     ("TILED", "GPU Tiled", "Force the tiled GPU field-summation strategy"),
     ("EPOCH", "GPU Epoch", "Force the epoch-based GPU tracer with survivor compaction between short batches of steps"),
     ("HYBRID", "GPU Hybrid", "Use a GPU prefix pass and continue only the surviving traces on the CPU"),
+    ("OVERLAP_DYNAMIC", "GPU Overlap Dynamic", "Warm up traces on the GPU, rebucket survivors by composite score, and overlap GPU checkpoints with CPU long-tail completion"),
 )
 
 GPU_SUMMATION_STRATEGY_ITEMS = (
@@ -394,6 +405,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
     )
     field_line_gpu_strategy: EnumProperty(
         name="GPU Strategy",
+        description="Choose the GPU tracing strategy when acceleration is allowed, including explicit overlap experiments",
         items=GPU_STRATEGY_MODE_ITEMS,
         default="AUTO",
         update=_on_field_setting_changed,
@@ -476,6 +488,84 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         soft_max=4096,
         update=_on_field_setting_changed,
     )
+    field_line_gpu_overlap_warmup_prefix_steps: IntProperty(
+        name="Warmup Prefix Steps",
+        description="Initial GPU prefix length before the dynamic overlap scheduler computes per-trace descriptors",
+        default=8,
+        min=1,
+        soft_max=4096,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_overlap_checkpoint_step_count: IntProperty(
+        name="Checkpoint Step Count",
+        description="GPU checkpoint length used before overlap survivors are re-described and rebucketed",
+        default=16,
+        min=1,
+        soft_max=4096,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_overlap_min_bucket_traces: IntProperty(
+        name="Min Bucket Traces",
+        description="Minimum survivor count required before the overlap scheduler treats a GPU bucket as dense/coherent",
+        default=128,
+        min=1,
+        soft_max=65536,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_overlap_max_bucket_spread: FloatProperty(
+        name="Max Bucket Spread",
+        description="Maximum normalized predicted-remaining-work spread allowed for one dense GPU overlap bucket",
+        default=0.45,
+        min=0.0,
+        soft_max=4.0,
+        precision=3,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_overlap_sink_finish_score_threshold: FloatProperty(
+        name="Sink Finish Score",
+        description="Composite finishing-score threshold above which the overlap scheduler prefers to keep survivors on the GPU",
+        default=0.75,
+        min=0.0,
+        soft_max=4.0,
+        precision=3,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_overlap_long_tail_checkpoint_limit: IntProperty(
+        name="Long-Tail Checkpoint Limit",
+        description="How many poor-shrinkage GPU checkpoints a survivor can survive before the overlap scheduler migrates it to CPU",
+        default=4,
+        min=1,
+        soft_max=64,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_overlap_cpu_reserve_threads: IntProperty(
+        name="CPU Reserve Threads",
+        description="How many configured CPU worker slots to hold back when overlap mode is keeping the GPU busy at the same time",
+        default=2,
+        min=0,
+        soft_max=64,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_overlap_cpu_assignment_multiplier: IntProperty(
+        name="CPU Assign Multiplier",
+        description="How many traces per reserved overlap CPU worker may be handed to the CPU at one checkpoint before overflow stays on the GPU side",
+        default=2,
+        min=1,
+        soft_max=64,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_overlap_enable_neighbor_priors: BoolProperty(
+        name="Enable Neighbor Priors",
+        description="Use nearby completed traces from the same source/pole/ring neighborhood as soft priors when overlap mode predicts remaining work",
+        default=True,
+        update=_on_field_setting_changed,
+    )
+    field_line_gpu_overlap_enable_cooperative_kernel: BoolProperty(
+        name="Enable Cooperative Kernel",
+        description="Use the warp-per-trace cooperative GPU field-summation kernel for overlap mode when available",
+        default=True,
+        update=_on_field_setting_changed,
+    )
     field_line_benchmark_quality_modes_csv: StringProperty(
         name="Quality Modes",
         description="Comma-separated quality modes for the benchmark sweep; valid values: FAST, BALANCED, QUALITY",
@@ -503,7 +593,7 @@ class MagneticSandboxSceneProperties(PropertyGroup):
     )
     field_line_benchmark_gpu_strategies_csv: StringProperty(
         name="GPU Strategies",
-        description="Comma-separated GPU strategy values used for forced-GPU benchmark cases; valid values: AUTO, TRACE_PARALLEL, TILED, EPOCH, HYBRID",
+        description="Comma-separated GPU strategy values used for forced-GPU benchmark cases; valid values: AUTO, TRACE_PARALLEL, TILED, EPOCH, HYBRID, OVERLAP_DYNAMIC",
         default=DEFAULT_BENCHMARK_GPU_STRATEGIES_CSV,
     )
     field_line_benchmark_worker_counts_csv: StringProperty(
@@ -560,6 +650,56 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         name="Hybrid Prefix Step Counts",
         description="Comma-separated GPU prefix-step counts used by GPU Hybrid benchmark cases",
         default=DEFAULT_BENCHMARK_HYBRID_PREFIX_STEP_COUNTS_CSV,
+    )
+    field_line_benchmark_overlap_warmup_prefix_steps_csv: StringProperty(
+        name="Overlap Warmup Prefix Steps",
+        description="Comma-separated warmup prefix lengths used by GPU Overlap Dynamic benchmark cases",
+        default=DEFAULT_BENCHMARK_OVERLAP_WARMUP_PREFIX_STEPS_CSV,
+    )
+    field_line_benchmark_overlap_checkpoint_step_counts_csv: StringProperty(
+        name="Overlap Checkpoint Step Counts",
+        description="Comma-separated checkpoint lengths used by GPU Overlap Dynamic benchmark cases",
+        default=DEFAULT_BENCHMARK_OVERLAP_CHECKPOINT_STEP_COUNTS_CSV,
+    )
+    field_line_benchmark_overlap_min_bucket_traces_csv: StringProperty(
+        name="Overlap Min Bucket Traces",
+        description="Comma-separated minimum dense-bucket sizes used by GPU Overlap Dynamic benchmark cases",
+        default=DEFAULT_BENCHMARK_OVERLAP_MIN_BUCKET_TRACES_CSV,
+    )
+    field_line_benchmark_overlap_max_bucket_spread_csv: StringProperty(
+        name="Overlap Max Bucket Spread",
+        description="Comma-separated maximum normalized bucket-spread values used by GPU Overlap Dynamic benchmark cases",
+        default=DEFAULT_BENCHMARK_OVERLAP_MAX_BUCKET_SPREAD_CSV,
+    )
+    field_line_benchmark_overlap_sink_finish_thresholds_csv: StringProperty(
+        name="Overlap Sink Finish Thresholds",
+        description="Comma-separated finishing-score thresholds used by GPU Overlap Dynamic benchmark cases",
+        default=DEFAULT_BENCHMARK_OVERLAP_SINK_FINISH_THRESHOLD_CSV,
+    )
+    field_line_benchmark_overlap_long_tail_limits_csv: StringProperty(
+        name="Overlap Long Tail Limits",
+        description="Comma-separated poor-shrinkage checkpoint limits used by GPU Overlap Dynamic benchmark cases",
+        default=DEFAULT_BENCHMARK_OVERLAP_LONG_TAIL_LIMIT_CSV,
+    )
+    field_line_benchmark_overlap_cpu_reserve_threads_csv: StringProperty(
+        name="Overlap CPU Reserve Threads",
+        description="Comma-separated CPU reserve-thread counts used by GPU Overlap Dynamic benchmark cases",
+        default=DEFAULT_BENCHMARK_OVERLAP_CPU_RESERVE_THREADS_CSV,
+    )
+    field_line_benchmark_overlap_cpu_assignment_multipliers_csv: StringProperty(
+        name="Overlap CPU Assign Multipliers",
+        description="Comma-separated traces-per-worker multipliers used to cap CPU handoff volume for GPU Overlap Dynamic benchmark cases",
+        default=DEFAULT_BENCHMARK_OVERLAP_CPU_ASSIGNMENT_MULTIPLIER_CSV,
+    )
+    field_line_benchmark_overlap_enable_neighbor_priors_csv: StringProperty(
+        name="Overlap Enable Neighbor Priors",
+        description="Comma-separated TRUE/FALSE values controlling neighborhood priors for GPU Overlap Dynamic benchmark cases",
+        default=DEFAULT_BENCHMARK_OVERLAP_ENABLE_NEIGHBOR_PRIORS_CSV,
+    )
+    field_line_benchmark_overlap_enable_cooperative_kernel_csv: StringProperty(
+        name="Overlap Enable Cooperative Kernel",
+        description="Comma-separated TRUE/FALSE values controlling the cooperative GPU field kernel for GPU Overlap Dynamic benchmark cases",
+        default=DEFAULT_BENCHMARK_OVERLAP_ENABLE_COOPERATIVE_KERNEL_CSV,
     )
     dipole_transition_screen_fraction: FloatProperty(
         name="Dipole LOD Threshold",

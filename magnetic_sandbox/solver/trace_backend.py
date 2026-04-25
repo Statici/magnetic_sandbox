@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any, Protocol
@@ -60,6 +60,10 @@ class FieldLineTraceSeed:
     seed: Vec3
     direction: int = 1
     sink_indices: tuple[int, ...] | None = None
+    source_index: int | None = None
+    pole: str | None = None
+    ring_index: int | None = None
+    seed_index: int | None = None
 
 
 @dataclass(frozen=True)
@@ -188,11 +192,86 @@ class _PartialFieldLineTraceRecord:
     finished: bool
 
 
+@dataclass(frozen=True)
+class _OverlapTraceDescriptor:
+    """Scheduling features derived from one partially traced survivor."""
+
+    trace_index: int
+    current_step_count: int
+    remaining_step_budget: int
+    mean_turn_angle: float
+    turn_angle_variance: float
+    field_magnitude: float
+    field_magnitude_trend: float
+    curvature_estimate: float
+    sink_approach_score: float
+    current_sink_distance: float
+    predicted_remaining_steps: float
+    source_index: int | None
+    pole: str | None
+    ring_index: int | None
+    seed_index: int | None
+    neighborhood_prior_steps: float | None
+    neighborhood_span: int
+
+
+@dataclass
+class _DynamicOverlapTraceState:
+    """Mutable per-trace state for the dynamic CPU/GPU overlap scheduler."""
+
+    trace: FieldLineTraceSeed
+    raw_points: tuple[Vec3, ...]
+    visible_points: tuple[Vec3, ...]
+    remaining_steps: int
+    stop_reason: FieldLineTraceStopReason | None = None
+    finished: bool = False
+    poor_shrinkage_count: int = 0
+    last_assignment: str | None = None
+    checkpoint_count: int = 0
+
+    @property
+    def current_seed(self) -> Vec3:
+        return self.raw_points[-1]
+
+    @property
+    def current_step_count(self) -> int:
+        return max(0, len(self.raw_points) - 1)
+
+
+@dataclass(frozen=True)
+class _BucketedOverlapAssignments:
+    """Partitioned survivors for one overlap checkpoint."""
+
+    gpu_finishing: tuple[int, ...] = ()
+    gpu_dense: tuple[int, ...] = ()
+    cpu_sparse_long_tail: tuple[int, ...] = ()
+    defer_rebucket: tuple[int, ...] = ()
+    gpu_dense_spread: float = 0.0
+    gpu_dense_mean_predicted_remaining: float = 0.0
+
+
+@dataclass(frozen=True)
+class _LimitedOverlapAssignments:
+    """Checkpoint assignments after capping CPU long-tail handoff volume."""
+
+    gpu_indices: tuple[int, ...] = ()
+    cpu_indices: tuple[int, ...] = ()
+    cpu_candidate_count: int = 0
+    cpu_overflow_to_gpu_count: int = 0
+    gpu_finishing_count: int = 0
+    gpu_dense_count: int = 0
+    no_gpu_dense_bucket: bool = False
+
+
 _TRACE_STOP_REASON_MAX_STEPS = 0
 _TRACE_STOP_REASON_SINK = 1
 
 _CUDA_TRACE_KERNEL_THREADS = 256
+_CUDA_COOPERATIVE_BLOCK_THREADS = 128
+_CUDA_COOPERATIVE_WARP_SIZE = 32
+_CUDA_COOPERATIVE_TRACES_PER_BLOCK = _CUDA_COOPERATIVE_BLOCK_THREADS // _CUDA_COOPERATIVE_WARP_SIZE
 _CUDA_FIELD_KERNEL_CACHE: dict[tuple[str, str], Any] = {}
+_CUDA_COOPERATIVE_FIELD_KERNEL_CACHE: dict[tuple[str, str, int], Any] = {}
 _CUDA_SINK_KERNEL_CACHE: dict[tuple[str, str], Any] = {}
 
 
@@ -842,6 +921,436 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
         self._cpu_sink_trace_count += _count_sink_traces(result.traces)
         self._total_trace_time_ms += (perf_counter() - request_start) * 1000.0
         return result
+
+
+class DynamicOverlapFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
+    """Dynamically rebalance survivors between GPU checkpoints and CPU tails."""
+
+    def __init__(
+        self,
+        cpu_backend: FieldLineTraceBackend,
+        gpu_prefix_provider,
+        acceleration_mode: str = "AUTO",
+        min_gpu_traces: int = 128,
+        min_gpu_step_samples: int = 8_192,
+        max_gpu_point_buffer_bytes: int = 768 * 1024 * 1024,
+        warmup_prefix_steps: int = 8,
+        checkpoint_step_count: int = 16,
+        gpu_overlap_min_bucket_traces: int = 128,
+        gpu_overlap_max_bucket_spread: float = 0.45,
+        gpu_overlap_sink_finish_score_threshold: float = 0.75,
+        gpu_overlap_long_tail_checkpoint_limit: int = 4,
+        gpu_overlap_cpu_reserve_threads: int = 2,
+        gpu_overlap_cpu_assignment_multiplier: int = 2,
+        gpu_overlap_enable_neighbor_priors: bool = True,
+        gpu_overlap_enable_cooperative_kernel: bool = True,
+        overlap_cpu_backend: FieldLineTraceBackend | None = None,
+    ) -> None:
+        super().__init__(
+            cpu_backend=cpu_backend,
+            gpu_provider=gpu_prefix_provider,
+            acceleration_mode=acceleration_mode,
+            min_gpu_traces=min_gpu_traces,
+            min_gpu_step_samples=min_gpu_step_samples,
+            max_gpu_point_buffer_bytes=max_gpu_point_buffer_bytes,
+        )
+        self.gpu_prefix_provider = gpu_prefix_provider
+        self.warmup_prefix_steps = max(1, int(warmup_prefix_steps))
+        self.checkpoint_step_count = max(1, int(checkpoint_step_count))
+        self.gpu_overlap_min_bucket_traces = max(1, int(gpu_overlap_min_bucket_traces))
+        self.gpu_overlap_max_bucket_spread = max(0.0, float(gpu_overlap_max_bucket_spread))
+        self.gpu_overlap_sink_finish_score_threshold = float(gpu_overlap_sink_finish_score_threshold)
+        self.gpu_overlap_long_tail_checkpoint_limit = max(1, int(gpu_overlap_long_tail_checkpoint_limit))
+        self.gpu_overlap_cpu_reserve_threads = max(0, int(gpu_overlap_cpu_reserve_threads))
+        self.gpu_overlap_cpu_assignment_multiplier = max(1, int(gpu_overlap_cpu_assignment_multiplier))
+        self.gpu_overlap_enable_neighbor_priors = bool(gpu_overlap_enable_neighbor_priors)
+        self.gpu_overlap_enable_cooperative_kernel = bool(gpu_overlap_enable_cooperative_kernel)
+        self.overlap_cpu_backend = overlap_cpu_backend or self._derive_overlap_cpu_backend(
+            cpu_backend=cpu_backend,
+            reserve_threads=self.gpu_overlap_cpu_reserve_threads,
+        )
+
+    def shutdown(self) -> None:
+        super().shutdown()
+        if self.overlap_cpu_backend is self.cpu_backend:
+            return
+        shutdown = getattr(self.overlap_cpu_backend, "shutdown", None)
+        if callable(shutdown):
+            shutdown()
+
+    def reset_debug_stats(self) -> None:
+        super().reset_debug_stats()
+        if self.overlap_cpu_backend is self.cpu_backend:
+            return
+        reset_overlap_stats = getattr(self.overlap_cpu_backend, "reset_debug_stats", None)
+        if callable(reset_overlap_stats):
+            reset_overlap_stats()
+
+    def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
+        seed_count = len(request.traces)
+        request_start = perf_counter()
+        self._request_count += 1
+        self._seed_count += seed_count
+
+        if seed_count == 0:
+            return FieldLineTraceResult(traces=())
+
+        should_use_gpu, dispatch_reason = self._should_use_gpu(request)
+        self._gpu_dispatch_reason = dispatch_reason
+        if should_use_gpu:
+            try:
+                result = self._trace_with_dynamic_overlap(request, request_start=request_start)
+                self._completed_trace_count += len(result.traces)
+                self._total_trace_time_ms += (perf_counter() - request_start) * 1000.0
+                return result
+            except Exception:
+                self._gpu_failed = True
+                self._gpu_failure_reason = _format_exception_message()
+                self._gpu_dispatch_reason = f"GPU error; fell back to CPU. {self._gpu_failure_reason}"
+                self._fallback_request_count += 1
+
+        self._cpu_request_count += 1
+        cpu_start = perf_counter()
+        result = self.cpu_backend.trace_field_lines(request)
+        cpu_elapsed_ms = (perf_counter() - cpu_start) * 1000.0
+        self._cpu_trace_time_ms += cpu_elapsed_ms
+        self._cpu_finished_trace_count += len(result.traces)
+        self._cpu_sink_trace_count += _count_sink_traces(result.traces)
+        self._completed_trace_count += len(result.traces)
+        self._total_trace_time_ms += (perf_counter() - request_start) * 1000.0
+        return result
+
+    def _trace_with_dynamic_overlap(
+        self,
+        request: FieldLineTraceRequest,
+        *,
+        request_start: float,
+    ) -> FieldLineTraceResult:
+        warmup_prefix_steps = min(self.warmup_prefix_steps, max(0, request.settings.max_steps))
+        overlap_metrics: dict[str, Any] = {
+            "overlap_checkpoint_count": 0,
+            "overlap_checkpoint_survivor_counts": (),
+            "overlap_warmup_trace_count": len(request.traces),
+            "overlap_warmup_finished_trace_count": 0,
+            "overlap_warmup_survivor_trace_count": 0,
+            "overlap_gpu_assignment_counts": (),
+            "overlap_cpu_assignment_counts": (),
+            "overlap_defer_assignment_counts": (),
+            "overlap_gpu_finishing_assignment_counts": (),
+            "overlap_gpu_dense_assignment_counts": (),
+            "overlap_cpu_candidate_counts": (),
+            "overlap_cpu_overflow_to_gpu_counts": (),
+            "overlap_no_gpu_dense_bucket_flags": (),
+            "overlap_post_warmup_gpu_assignment_count": 0,
+            "overlap_post_warmup_cpu_assignment_count": 0,
+            "overlap_gpu_finished_trace_counts": (),
+            "overlap_cpu_finished_trace_counts": (),
+            "overlap_gpu_to_cpu_migration_counts": (),
+            "overlap_cpu_to_gpu_migration_counts": (),
+            "overlap_bucket_spread_values": (),
+            "overlap_bucket_mean_predicted_remaining": (),
+            "overlap_bucket_coherence_scores": (),
+            "overlap_cpu_worker_cap": int(self._overlap_cpu_worker_cap()),
+            "overlap_cpu_assignment_multiplier": self.gpu_overlap_cpu_assignment_multiplier,
+            "overlap_neighbor_priors_enabled": self.gpu_overlap_enable_neighbor_priors,
+            "overlap_cooperative_kernel_enabled": self.gpu_overlap_enable_cooperative_kernel,
+            "cooperative_kernel_usage_count": 0,
+        }
+        states: list[_DynamicOverlapTraceState | None] = [None] * len(request.traces)
+        warmup_start = perf_counter()
+        prefix_records = self.gpu_prefix_provider.trace_field_lines_prefix(
+            request,
+            prefix_step_count=warmup_prefix_steps,
+        )
+        warmup_elapsed_ms = (perf_counter() - warmup_start) * 1000.0
+        self._gpu_request_count += 1
+        self._gpu_trace_time_ms += warmup_elapsed_ms
+        self._gpu_prefix_time_ms += warmup_elapsed_ms
+        get_provider_metrics = getattr(self.gpu_prefix_provider, "get_last_trace_metrics", None)
+        if callable(get_provider_metrics):
+            latest_metrics = dict(get_provider_metrics())
+            self._provider_metrics = _merge_provider_metrics(
+                self._provider_metrics,
+                latest_metrics,
+            )
+            overlap_metrics["cooperative_kernel_usage_count"] = int(
+                overlap_metrics.get("cooperative_kernel_usage_count", 0)
+            ) + int(latest_metrics.get("cooperative_kernel_usage_count", 0) or 0)
+
+        for trace_index, (trace, prefix_record) in enumerate(zip(request.traces, prefix_records, strict=True)):
+            if prefix_record.finished:
+                final_record = FieldLineTraceRecord(
+                    raw_points=prefix_record.raw_points,
+                    visible_points=prefix_record.visible_points,
+                    stop_reason=prefix_record.stop_reason,
+                )
+                states[trace_index] = _DynamicOverlapTraceState(
+                    trace=trace,
+                    raw_points=final_record.raw_points,
+                    visible_points=final_record.visible_points,
+                    remaining_steps=0,
+                    stop_reason=final_record.stop_reason,
+                    finished=True,
+                    last_assignment="GPU_WARMUP",
+                )
+                self._gpu_finished_trace_count += 1
+                if final_record.stop_reason == FieldLineTraceStopReason.SINK:
+                    self._gpu_sink_trace_count += 1
+                self._gpu_completed_trace_count += 1
+                continue
+
+            remaining_steps = max(0, request.settings.max_steps - max(0, len(prefix_record.raw_points) - 1))
+            states[trace_index] = _DynamicOverlapTraceState(
+                trace=trace,
+                raw_points=prefix_record.raw_points,
+                visible_points=prefix_record.visible_points,
+                remaining_steps=remaining_steps,
+                finished=False,
+                last_assignment="GPU_WARMUP",
+                checkpoint_count=1 if warmup_prefix_steps > 0 else 0,
+            )
+
+        survivor_indices = tuple(
+            trace_index
+            for trace_index, state in enumerate(states)
+            if state is not None and not state.finished and state.remaining_steps > 0
+        )
+        overlap_metrics["overlap_checkpoint_survivor_counts"] = tuple(
+            list(overlap_metrics["overlap_checkpoint_survivor_counts"]) + [len(survivor_indices)]
+        )
+        overlap_metrics["overlap_warmup_finished_trace_count"] = self._gpu_finished_trace_count
+        overlap_metrics["overlap_warmup_survivor_trace_count"] = len(survivor_indices)
+        checkpoint_index = 0
+
+        while survivor_indices:
+            checkpoint_index += 1
+            descriptors = _build_overlap_descriptors(
+                survivor_indices=survivor_indices,
+                states=states,
+                request=request,
+                use_neighbor_priors=self.gpu_overlap_enable_neighbor_priors,
+            )
+            assignments = _bucket_overlap_descriptors(
+                descriptors=descriptors,
+                states=states,
+                min_bucket_traces=self.gpu_overlap_min_bucket_traces,
+                max_bucket_spread=self.gpu_overlap_max_bucket_spread,
+                sink_finish_score_threshold=self.gpu_overlap_sink_finish_score_threshold,
+                checkpoint_step_count=self.checkpoint_step_count,
+                long_tail_checkpoint_limit=self.gpu_overlap_long_tail_checkpoint_limit,
+            )
+            limited_assignments = _limit_cpu_overlap_assignments(
+                assignments=assignments,
+                descriptors=descriptors,
+                states=states,
+                cpu_assignment_cap=self._overlap_cpu_assignment_cap(),
+            )
+            gpu_indices = limited_assignments.gpu_indices
+            cpu_indices = limited_assignments.cpu_indices
+            overlap_metrics["overlap_checkpoint_count"] = checkpoint_index
+            overlap_metrics["overlap_gpu_assignment_counts"] = tuple(
+                list(overlap_metrics["overlap_gpu_assignment_counts"]) + [len(gpu_indices)]
+            )
+            overlap_metrics["overlap_cpu_assignment_counts"] = tuple(
+                list(overlap_metrics["overlap_cpu_assignment_counts"]) + [len(cpu_indices)]
+            )
+            overlap_metrics["overlap_defer_assignment_counts"] = tuple(
+                list(overlap_metrics["overlap_defer_assignment_counts"]) + [len(assignments.defer_rebucket)]
+            )
+            overlap_metrics["overlap_gpu_finishing_assignment_counts"] = tuple(
+                list(overlap_metrics["overlap_gpu_finishing_assignment_counts"])
+                + [limited_assignments.gpu_finishing_count]
+            )
+            overlap_metrics["overlap_gpu_dense_assignment_counts"] = tuple(
+                list(overlap_metrics["overlap_gpu_dense_assignment_counts"])
+                + [limited_assignments.gpu_dense_count]
+            )
+            overlap_metrics["overlap_cpu_candidate_counts"] = tuple(
+                list(overlap_metrics["overlap_cpu_candidate_counts"])
+                + [limited_assignments.cpu_candidate_count]
+            )
+            overlap_metrics["overlap_cpu_overflow_to_gpu_counts"] = tuple(
+                list(overlap_metrics["overlap_cpu_overflow_to_gpu_counts"])
+                + [limited_assignments.cpu_overflow_to_gpu_count]
+            )
+            overlap_metrics["overlap_no_gpu_dense_bucket_flags"] = tuple(
+                list(overlap_metrics["overlap_no_gpu_dense_bucket_flags"])
+                + [1 if limited_assignments.no_gpu_dense_bucket else 0]
+            )
+            if checkpoint_index == 1:
+                overlap_metrics["overlap_post_warmup_gpu_assignment_count"] = len(gpu_indices)
+                overlap_metrics["overlap_post_warmup_cpu_assignment_count"] = len(cpu_indices)
+            self._cpu_survivor_trace_count += len(cpu_indices)
+            overlap_metrics["overlap_bucket_spread_values"] = tuple(
+                list(overlap_metrics["overlap_bucket_spread_values"]) + [assignments.gpu_dense_spread]
+            )
+            overlap_metrics["overlap_bucket_mean_predicted_remaining"] = tuple(
+                list(overlap_metrics["overlap_bucket_mean_predicted_remaining"])
+                + [assignments.gpu_dense_mean_predicted_remaining]
+            )
+            coherence_score = 0.0 if assignments.gpu_dense_spread <= 0.0 else max(
+                0.0,
+                1.0 - min(1.0, assignments.gpu_dense_spread),
+            )
+            overlap_metrics["overlap_bucket_coherence_scores"] = tuple(
+                list(overlap_metrics["overlap_bucket_coherence_scores"]) + [coherence_score]
+            )
+
+            gpu_to_cpu_migrations = 0
+            cpu_to_gpu_migrations = 0
+            for trace_index in cpu_indices:
+                state = states[trace_index]
+                assert state is not None
+                if state.last_assignment and state.last_assignment.startswith("GPU"):
+                    gpu_to_cpu_migrations += 1
+            for trace_index in gpu_indices:
+                state = states[trace_index]
+                assert state is not None
+                if state.last_assignment == "CPU":
+                    cpu_to_gpu_migrations += 1
+            overlap_metrics["overlap_gpu_to_cpu_migration_counts"] = tuple(
+                list(overlap_metrics["overlap_gpu_to_cpu_migration_counts"]) + [gpu_to_cpu_migrations]
+            )
+            overlap_metrics["overlap_cpu_to_gpu_migration_counts"] = tuple(
+                list(overlap_metrics["overlap_cpu_to_gpu_migration_counts"]) + [cpu_to_gpu_migrations]
+            )
+
+            cpu_future = None
+            executor: ThreadPoolExecutor | None = None
+            cpu_group: tuple[int, ...] = ()
+            if cpu_indices:
+                cpu_group = tuple(cpu_indices)
+                grouped_cpu_indices = _group_overlap_indices_by_step_limit(
+                    states,
+                    cpu_group,
+                    requested_step_limit=None,
+                )
+                self._cpu_request_count += len(grouped_cpu_indices)
+                executor = ThreadPoolExecutor(max_workers=1)
+                cpu_trace_start = perf_counter()
+                cpu_future = executor.submit(
+                    _trace_overlap_cpu_groups,
+                    self.overlap_cpu_backend,
+                    request,
+                    states,
+                    grouped_cpu_indices,
+                )
+            else:
+                cpu_trace_start = 0.0
+
+            gpu_finished_count = 0
+            if gpu_indices:
+                for step_limit, grouped_gpu_indices in _group_overlap_indices_by_step_limit(
+                    states,
+                    tuple(gpu_indices),
+                    requested_step_limit=self.checkpoint_step_count,
+                ).items():
+                    gpu_request = _build_overlap_group_request(
+                        request=request,
+                        states=states,
+                        trace_indices=grouped_gpu_indices,
+                        step_limit=step_limit,
+                    )
+                    gpu_trace_start = perf_counter()
+                    partial_gpu_result = self.gpu_prefix_provider.trace_field_lines_prefix(
+                        gpu_request,
+                        prefix_step_count=step_limit,
+                    )
+                    gpu_elapsed_ms = (perf_counter() - gpu_trace_start) * 1000.0
+                    self._gpu_request_count += 1
+                    self._gpu_trace_time_ms += gpu_elapsed_ms
+                    self._gpu_prefix_time_ms += gpu_elapsed_ms
+                    if callable(get_provider_metrics):
+                        latest_metrics = dict(get_provider_metrics())
+                        self._provider_metrics = _merge_provider_metrics(
+                            self._provider_metrics,
+                            latest_metrics,
+                        )
+                        overlap_metrics["cooperative_kernel_usage_count"] = int(
+                            overlap_metrics.get("cooperative_kernel_usage_count", 0)
+                        ) + int(latest_metrics.get("cooperative_kernel_usage_count", 0) or 0)
+                    finished_in_group = _merge_overlap_gpu_prefix_records(
+                        states=states,
+                        trace_indices=grouped_gpu_indices,
+                        partial_records=partial_gpu_result,
+                        poor_shrinkage_limit=self.gpu_overlap_long_tail_checkpoint_limit,
+                    )
+                    gpu_finished_count += finished_in_group
+                    self._gpu_finished_trace_count += finished_in_group
+                    self._gpu_completed_trace_count += finished_in_group
+                    self._gpu_sink_trace_count += sum(
+                        1
+                        for partial_record in partial_gpu_result
+                        if partial_record.finished and partial_record.stop_reason == FieldLineTraceStopReason.SINK
+                    )
+
+            cpu_finished_count = 0
+            if cpu_future is not None:
+                assert executor is not None
+                cpu_groups = cpu_future.result()
+                cpu_elapsed_ms = (perf_counter() - cpu_trace_start) * 1000.0
+                self._cpu_trace_time_ms += cpu_elapsed_ms
+                self._cpu_tail_time_ms += cpu_elapsed_ms
+                for grouped_cpu_indices, cpu_result in cpu_groups:
+                    cpu_finished_in_group = _merge_overlap_cpu_results(
+                        states=states,
+                        trace_indices=grouped_cpu_indices,
+                        cpu_result=cpu_result,
+                    )
+                    cpu_finished_count += cpu_finished_in_group
+                    self._cpu_finished_trace_count += cpu_finished_in_group
+                    self._cpu_sink_trace_count += _count_sink_traces(cpu_result.traces)
+                executor.shutdown(wait=True)
+
+            overlap_metrics["overlap_gpu_finished_trace_counts"] = tuple(
+                list(overlap_metrics["overlap_gpu_finished_trace_counts"]) + [gpu_finished_count]
+            )
+            overlap_metrics["overlap_cpu_finished_trace_counts"] = tuple(
+                list(overlap_metrics["overlap_cpu_finished_trace_counts"]) + [cpu_finished_count]
+            )
+            survivor_indices = tuple(
+                trace_index
+                for trace_index, state in enumerate(states)
+                if state is not None and not state.finished and state.remaining_steps > 0
+            )
+            overlap_metrics["overlap_checkpoint_survivor_counts"] = tuple(
+                list(overlap_metrics["overlap_checkpoint_survivor_counts"]) + [len(survivor_indices)]
+            )
+
+        self._provider_metrics = _merge_provider_metrics(self._provider_metrics, overlap_metrics)
+        self._gpu_dispatch_reason = (
+            "Dynamic overlap used GPU warmup/checkpoints and concurrent CPU tails for long-tail survivors."
+        )
+        final_records = tuple(
+            _final_record_from_overlap_state(state)
+            for state in states
+            if state is not None
+        )
+        return FieldLineTraceResult(traces=final_records)
+
+    def _derive_overlap_cpu_backend(
+        self,
+        *,
+        cpu_backend: FieldLineTraceBackend,
+        reserve_threads: int,
+    ) -> FieldLineTraceBackend:
+        if not isinstance(cpu_backend, ParallelFieldLineTraceBackend):
+            return cpu_backend
+        configured_workers = max(1, int(cpu_backend.max_workers))
+        if configured_workers <= 2:
+            overlap_workers = 1
+        else:
+            overlap_workers = max(1, configured_workers - max(0, reserve_threads))
+        return ParallelFieldLineTraceBackend(
+            max_workers=overlap_workers,
+            chunk_size=cpu_backend.chunk_size,
+        )
+
+    def _overlap_cpu_worker_cap(self) -> int:
+        return int(getattr(self.overlap_cpu_backend, "max_workers", 1))
+
+    def _overlap_cpu_assignment_cap(self) -> int:
+        return max(1, self._overlap_cpu_worker_cap() * self.gpu_overlap_cpu_assignment_multiplier)
 
 
 class _BaseCuPyFieldLineTraceProvider:
@@ -1705,6 +2214,24 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
         )
 
 
+class CooperativeEpochCompactionCuPyFieldLineTraceProvider(EpochCompactionCuPyFieldLineTraceProvider):
+    """Epoch provider that uses a warp-per-trace cooperative field kernel."""
+
+    provider_name = "CuPyCUDA.Epoch[CuPyCUDA.Cooperative]"
+
+    def _sample_field(self, cupy, points, packed_sources: _PackedDipoleSources, soften_radius: float, dtype):
+        self._last_summation_provider_name = "CuPyCUDA.Cooperative"
+        self._increment_metric("cooperative_kernel_usage_count")
+        return _sample_field_cooperative_impl(
+            cupy,
+            points=points,
+            packed_sources=packed_sources,
+            soften_radius=soften_radius,
+            dtype=dtype,
+            tile_size=self.tile_size,
+        )
+
+
 class CuPyFieldLineTraceProvider:
     """Auto-select between the available CuPy GPU trace strategies."""
 
@@ -1842,6 +2369,475 @@ class CuPyFieldLineTraceProvider:
     def _is_high_magnet_scene(self, source_count: int) -> bool:
         return source_count >= max(64, self.tiled_magnet_threshold)
 
+
+def _build_overlap_group_request(
+    request: FieldLineTraceRequest,
+    states: list[_DynamicOverlapTraceState | None],
+    trace_indices: tuple[int, ...],
+    *,
+    step_limit: int,
+) -> FieldLineTraceRequest:
+    settings = FieldLineSettings(
+        step_size=request.settings.step_size,
+        max_steps=max(0, int(step_limit)),
+        min_field_strength=request.settings.min_field_strength,
+        integrator=request.settings.integrator,
+    )
+    traces = []
+    for trace_index in trace_indices:
+        state = states[trace_index]
+        assert state is not None
+        traces.append(
+            FieldLineTraceSeed(
+                seed=state.current_seed,
+                direction=state.trace.direction,
+                sink_indices=state.trace.sink_indices,
+                source_index=state.trace.source_index,
+                pole=state.trace.pole,
+                ring_index=state.trace.ring_index,
+                seed_index=state.trace.seed_index,
+            )
+        )
+    return FieldLineTraceRequest(
+        traces=tuple(traces),
+        sources=request.sources,
+        settings=settings,
+        options=request.options,
+        sinks=request.sinks,
+    )
+
+
+def _group_overlap_indices_by_step_limit(
+    states: list[_DynamicOverlapTraceState | None],
+    trace_indices: tuple[int, ...],
+    *,
+    requested_step_limit: int | None,
+) -> dict[int, tuple[int, ...]]:
+    grouped: dict[int, list[int]] = {}
+    for trace_index in trace_indices:
+        state = states[trace_index]
+        assert state is not None
+        step_limit = state.remaining_steps if requested_step_limit is None else min(state.remaining_steps, requested_step_limit)
+        if step_limit <= 0:
+            continue
+        grouped.setdefault(int(step_limit), []).append(trace_index)
+    return {step_limit: tuple(indices) for step_limit, indices in grouped.items()}
+
+
+def _append_trace_points(
+    existing_points: tuple[Vec3, ...],
+    appended_points: tuple[Vec3, ...],
+) -> tuple[Vec3, ...]:
+    if not appended_points:
+        return existing_points
+    if not existing_points:
+        return appended_points
+    if len(appended_points) <= 1:
+        return existing_points
+    return existing_points + appended_points[1:]
+
+
+def _merge_overlap_gpu_prefix_records(
+    *,
+    states: list[_DynamicOverlapTraceState | None],
+    trace_indices: tuple[int, ...],
+    partial_records: tuple[_PartialFieldLineTraceRecord, ...],
+    poor_shrinkage_limit: int,
+) -> int:
+    survivor_count = 0
+    finished_count = 0
+    initial_count = max(1, len(trace_indices))
+    for trace_index, partial_record in zip(trace_indices, partial_records, strict=True):
+        state = states[trace_index]
+        assert state is not None
+        step_advance = max(0, len(partial_record.raw_points) - 1)
+        state.raw_points = _append_trace_points(state.raw_points, partial_record.raw_points)
+        state.visible_points = _append_trace_points(state.visible_points, partial_record.visible_points)
+        state.remaining_steps = max(0, state.remaining_steps - step_advance)
+        state.checkpoint_count += 1
+        state.last_assignment = "GPU"
+        if partial_record.finished or state.remaining_steps <= 0:
+            state.finished = True
+            state.stop_reason = (
+                partial_record.stop_reason
+                if partial_record.finished
+                else FieldLineTraceStopReason.MAX_STEPS
+            )
+            finished_count += 1
+            continue
+        survivor_count += 1
+
+    poor_shrinkage = survivor_count / float(initial_count) >= 0.85
+    for trace_index in trace_indices:
+        state = states[trace_index]
+        assert state is not None
+        if state.finished:
+            continue
+        if poor_shrinkage:
+            state.poor_shrinkage_count = min(
+                poor_shrinkage_limit,
+                state.poor_shrinkage_count + 1,
+            )
+        else:
+            state.poor_shrinkage_count = 0
+    return finished_count
+
+
+def _merge_overlap_cpu_results(
+    *,
+    states: list[_DynamicOverlapTraceState | None],
+    trace_indices: tuple[int, ...],
+    cpu_result: FieldLineTraceResult,
+) -> int:
+    finished_count = 0
+    for trace_index, tail_record in zip(trace_indices, cpu_result.traces, strict=True):
+        state = states[trace_index]
+        assert state is not None
+        prefix_record = _PartialFieldLineTraceRecord(
+            raw_points=state.raw_points,
+            visible_points=state.visible_points,
+            stop_reason=FieldLineTraceStopReason.MAX_STEPS,
+            finished=False,
+        )
+        merged_record = _merge_prefix_and_tail_trace_records(prefix_record, tail_record)
+        state.raw_points = merged_record.raw_points
+        state.visible_points = merged_record.visible_points
+        state.remaining_steps = 0
+        state.finished = True
+        state.stop_reason = merged_record.stop_reason
+        state.last_assignment = "CPU"
+        finished_count += 1
+    return finished_count
+
+
+def _trace_overlap_cpu_groups(
+    cpu_backend: FieldLineTraceBackend,
+    request: FieldLineTraceRequest,
+    states: list[_DynamicOverlapTraceState | None],
+    grouped_indices: dict[int, tuple[int, ...]],
+) -> tuple[tuple[tuple[int, ...], FieldLineTraceResult], ...]:
+    results: list[tuple[tuple[int, ...], FieldLineTraceResult]] = []
+    for step_limit, trace_indices in grouped_indices.items():
+        cpu_request = _build_overlap_group_request(
+            request=request,
+            states=states,
+            trace_indices=trace_indices,
+            step_limit=step_limit,
+        )
+        results.append((trace_indices, cpu_backend.trace_field_lines(cpu_request)))
+    return tuple(results)
+
+
+def _final_record_from_overlap_state(state: _DynamicOverlapTraceState) -> FieldLineTraceRecord:
+    return FieldLineTraceRecord(
+        raw_points=state.raw_points,
+        visible_points=state.visible_points,
+        stop_reason=state.stop_reason or FieldLineTraceStopReason.MAX_STEPS,
+    )
+
+
+def _nearest_sink_distance(point: Vec3, sinks: tuple[FieldLineSink, ...]) -> float:
+    if not sinks:
+        return float("inf")
+    best_distance = float("inf")
+    for sink in sinks:
+        offset = subtract(point, sink.center)
+        distance = max(0.0, math.sqrt(dot(offset, offset)) - sink.radius)
+        if distance < best_distance:
+            best_distance = distance
+    return best_distance
+
+
+def _turn_angle_stats(raw_points: tuple[Vec3, ...], sample_window: int = 4) -> tuple[float, float]:
+    if len(raw_points) < 3:
+        return 0.0, 0.0
+    segment_vectors = [
+        subtract(end, start)
+        for start, end in zip(raw_points[:-1], raw_points[1:], strict=True)
+        if dot(subtract(end, start), subtract(end, start)) > 1.0e-18
+    ]
+    if len(segment_vectors) < 2:
+        return 0.0, 0.0
+    angles: list[float] = []
+    recent_vectors = segment_vectors[-(sample_window + 1) :]
+    for previous, current in zip(recent_vectors[:-1], recent_vectors[1:], strict=True):
+        prev_length_sq = dot(previous, previous)
+        curr_length_sq = dot(current, current)
+        if prev_length_sq <= 1.0e-18 or curr_length_sq <= 1.0e-18:
+            continue
+        cosine = dot(previous, current) / math.sqrt(prev_length_sq * curr_length_sq)
+        cosine = max(-1.0, min(1.0, cosine))
+        angles.append(math.acos(cosine))
+    if not angles:
+        return 0.0, 0.0
+    mean_angle = sum(angles) / len(angles)
+    variance = sum((angle - mean_angle) ** 2 for angle in angles) / len(angles)
+    return mean_angle, variance
+
+
+def _neighborhood_prior_steps(
+    *,
+    states: list[_DynamicOverlapTraceState | None],
+    state: _DynamicOverlapTraceState,
+) -> tuple[float | None, int]:
+    if state.trace.source_index is None or state.trace.pole is None or state.trace.ring_index is None or state.trace.seed_index is None:
+        return None, 0
+    prior_steps: list[float] = []
+    neighbor_offsets = (-1, 1)
+    for candidate in states:
+        if candidate is None or not candidate.finished:
+            continue
+        if candidate.trace.source_index != state.trace.source_index:
+            continue
+        if candidate.trace.pole != state.trace.pole:
+            continue
+        if candidate.trace.ring_index != state.trace.ring_index:
+            continue
+        if candidate.trace.seed_index is None:
+            continue
+        if candidate.trace.seed_index - state.trace.seed_index not in neighbor_offsets:
+            continue
+        prior_steps.append(float(candidate.current_step_count))
+    if not prior_steps:
+        return None, 0
+    return (sum(prior_steps) / len(prior_steps), len(prior_steps))
+
+
+def _build_overlap_descriptors(
+    *,
+    survivor_indices: tuple[int, ...],
+    states: list[_DynamicOverlapTraceState | None],
+    request: FieldLineTraceRequest,
+    use_neighbor_priors: bool,
+) -> tuple[_OverlapTraceDescriptor, ...]:
+    descriptors: list[_OverlapTraceDescriptor] = []
+    soften_radius = request.options.soften_radius
+    for trace_index in survivor_indices:
+        state = states[trace_index]
+        assert state is not None
+        mean_turn_angle, turn_angle_variance = _turn_angle_stats(state.raw_points)
+        recent_step_length = 0.0
+        if len(state.raw_points) >= 2:
+            last_segment = subtract(state.raw_points[-1], state.raw_points[-2])
+            recent_step_length = max(1.0e-9, math.sqrt(dot(last_segment, last_segment)))
+        curvature_estimate = 0.0 if recent_step_length <= 0.0 else mean_turn_angle / recent_step_length
+
+        current_field = aggregate_dipole_field_at_point(
+            state.current_seed,
+            request.sources,
+            soften_radius=soften_radius,
+        )
+        current_field_magnitude = math.sqrt(dot(current_field, current_field))
+        previous_field_magnitude = current_field_magnitude
+        if len(state.raw_points) >= 2:
+            previous_field = aggregate_dipole_field_at_point(
+                state.raw_points[-2],
+                request.sources,
+                soften_radius=soften_radius,
+            )
+            previous_field_magnitude = math.sqrt(dot(previous_field, previous_field))
+        field_magnitude_trend = current_field_magnitude - previous_field_magnitude
+
+        active_sinks = _resolve_trace_sinks(request.sinks, state.trace.sink_indices)
+        current_sink_distance = _nearest_sink_distance(state.current_seed, active_sinks)
+        previous_sink_distance = current_sink_distance
+        if len(state.raw_points) >= 2:
+            previous_sink_distance = _nearest_sink_distance(state.raw_points[-2], active_sinks)
+        sink_approach_score = 0.0
+        if math.isfinite(current_sink_distance) and recent_step_length > 1.0e-9:
+            sink_approach_score = max(
+                -1.0,
+                min(1.0, (previous_sink_distance - current_sink_distance) / recent_step_length),
+            )
+
+        neighborhood_prior_steps = None
+        neighborhood_span = 0
+        if use_neighbor_priors:
+            neighborhood_prior_steps, neighborhood_span = _neighborhood_prior_steps(
+                states=states,
+                state=state,
+            )
+
+        predicted_remaining_steps = max(1.0, min(float(state.remaining_steps), float(state.remaining_steps) * 0.55))
+        if sink_approach_score > 0.0:
+            predicted_remaining_steps *= max(0.2, 1.0 - 0.65 * sink_approach_score)
+        if curvature_estimate > 0.1:
+            predicted_remaining_steps *= max(0.25, 1.0 - min(0.75, curvature_estimate))
+        if field_magnitude_trend > 0.0:
+            predicted_remaining_steps *= 0.9
+        if neighborhood_prior_steps is not None:
+            predicted_remaining_steps = (
+                0.65 * predicted_remaining_steps
+                + 0.35 * max(1.0, neighborhood_prior_steps - state.current_step_count)
+            )
+
+        descriptors.append(
+            _OverlapTraceDescriptor(
+                trace_index=trace_index,
+                current_step_count=state.current_step_count,
+                remaining_step_budget=state.remaining_steps,
+                mean_turn_angle=mean_turn_angle,
+                turn_angle_variance=turn_angle_variance,
+                field_magnitude=current_field_magnitude,
+                field_magnitude_trend=field_magnitude_trend,
+                curvature_estimate=curvature_estimate,
+                sink_approach_score=sink_approach_score,
+                current_sink_distance=current_sink_distance,
+                predicted_remaining_steps=min(float(state.remaining_steps), predicted_remaining_steps),
+                source_index=state.trace.source_index,
+                pole=state.trace.pole,
+                ring_index=state.trace.ring_index,
+                seed_index=state.trace.seed_index,
+                neighborhood_prior_steps=neighborhood_prior_steps,
+                neighborhood_span=neighborhood_span,
+            )
+        )
+    return tuple(descriptors)
+
+
+def _bucket_overlap_descriptors(
+    *,
+    descriptors: tuple[_OverlapTraceDescriptor, ...],
+    states: list[_DynamicOverlapTraceState | None],
+    min_bucket_traces: int,
+    max_bucket_spread: float,
+    sink_finish_score_threshold: float,
+    checkpoint_step_count: int,
+    long_tail_checkpoint_limit: int,
+) -> _BucketedOverlapAssignments:
+    if not descriptors:
+        return _BucketedOverlapAssignments()
+
+    gpu_finishing: list[int] = []
+    cpu_sparse_long_tail: list[int] = []
+    remaining: list[_OverlapTraceDescriptor] = []
+    for descriptor in descriptors:
+        finishing_score = (
+            descriptor.sink_approach_score * 1.35
+            + min(1.0, descriptor.curvature_estimate) * 0.6
+            + (0.25 if descriptor.field_magnitude_trend > 0.0 else 0.0)
+            + (0.15 if descriptor.neighborhood_prior_steps is not None else 0.0)
+        )
+        state = states[descriptor.trace_index]
+        assert state is not None
+        if (
+            finishing_score >= sink_finish_score_threshold
+            and descriptor.predicted_remaining_steps <= checkpoint_step_count * 2
+        ):
+            gpu_finishing.append(descriptor.trace_index)
+            continue
+        if (
+            state.poor_shrinkage_count >= long_tail_checkpoint_limit
+            or (
+                descriptor.predicted_remaining_steps >= checkpoint_step_count * 4
+                and (
+                    descriptor.turn_angle_variance > 0.18
+                    or descriptor.mean_turn_angle < 0.05
+                    or len(descriptors) < min_bucket_traces
+                )
+            )
+        ):
+            cpu_sparse_long_tail.append(descriptor.trace_index)
+            continue
+        remaining.append(descriptor)
+
+    gpu_dense: list[int] = []
+    defer_rebucket: list[int] = []
+    gpu_dense_spread = 0.0
+    gpu_dense_mean_predicted_remaining = 0.0
+    if remaining:
+        if len(remaining) < min_bucket_traces:
+            defer_rebucket = [descriptor.trace_index for descriptor in remaining]
+        else:
+            sorted_remaining = sorted(remaining, key=lambda descriptor: descriptor.predicted_remaining_steps)
+            median_predicted = sorted_remaining[len(sorted_remaining) // 2].predicted_remaining_steps
+            dense_candidates = [
+                descriptor
+                for descriptor in sorted_remaining
+                if abs(descriptor.predicted_remaining_steps - median_predicted)
+                / max(1.0, median_predicted)
+                <= max_bucket_spread
+            ]
+            if len(dense_candidates) >= min_bucket_traces:
+                gpu_dense = [descriptor.trace_index for descriptor in dense_candidates]
+                predicted_values = [descriptor.predicted_remaining_steps for descriptor in dense_candidates]
+                gpu_dense_mean_predicted_remaining = sum(predicted_values) / len(predicted_values)
+                gpu_dense_spread = (
+                    (max(predicted_values) - min(predicted_values))
+                    / max(1.0, gpu_dense_mean_predicted_remaining)
+                )
+                dense_trace_ids = set(gpu_dense)
+                defer_rebucket = [
+                    descriptor.trace_index
+                    for descriptor in sorted_remaining
+                    if descriptor.trace_index not in dense_trace_ids
+                ]
+            else:
+                defer_rebucket = [descriptor.trace_index for descriptor in sorted_remaining]
+
+    return _BucketedOverlapAssignments(
+        gpu_finishing=tuple(gpu_finishing),
+        gpu_dense=tuple(gpu_dense),
+        cpu_sparse_long_tail=tuple(cpu_sparse_long_tail),
+        defer_rebucket=tuple(defer_rebucket),
+        gpu_dense_spread=gpu_dense_spread,
+        gpu_dense_mean_predicted_remaining=gpu_dense_mean_predicted_remaining,
+    )
+
+
+def _limit_cpu_overlap_assignments(
+    *,
+    assignments: _BucketedOverlapAssignments,
+    descriptors: tuple[_OverlapTraceDescriptor, ...],
+    states: list[_DynamicOverlapTraceState | None],
+    cpu_assignment_cap: int,
+) -> _LimitedOverlapAssignments:
+    """Cap CPU long-tail handoff volume and send overflow back through the GPU side for now."""
+
+    cpu_candidates = tuple(assignments.cpu_sparse_long_tail)
+    if cpu_assignment_cap <= 0 or len(cpu_candidates) <= cpu_assignment_cap:
+        return _LimitedOverlapAssignments(
+            gpu_indices=assignments.gpu_finishing + assignments.gpu_dense + assignments.defer_rebucket,
+            cpu_indices=cpu_candidates,
+            cpu_candidate_count=len(cpu_candidates),
+            cpu_overflow_to_gpu_count=0,
+            gpu_finishing_count=len(assignments.gpu_finishing),
+            gpu_dense_count=len(assignments.gpu_dense),
+            no_gpu_dense_bucket=(len(assignments.gpu_dense) == 0),
+        )
+
+    descriptor_map = {descriptor.trace_index: descriptor for descriptor in descriptors}
+
+    def cpu_priority(trace_index: int) -> tuple[float, float, float, int]:
+        descriptor = descriptor_map[trace_index]
+        state = states[trace_index]
+        assert state is not None
+        return (
+            float(state.poor_shrinkage_count),
+            float(descriptor.predicted_remaining_steps),
+            float(descriptor.turn_angle_variance),
+            -trace_index,
+        )
+
+    sorted_candidates = sorted(cpu_candidates, key=cpu_priority, reverse=True)
+    kept_cpu = tuple(sorted_candidates[:cpu_assignment_cap])
+    overflow_to_gpu = tuple(sorted_candidates[cpu_assignment_cap:])
+    return _LimitedOverlapAssignments(
+        gpu_indices=(
+            assignments.gpu_finishing
+            + assignments.gpu_dense
+            + assignments.defer_rebucket
+            + overflow_to_gpu
+        ),
+        cpu_indices=kept_cpu,
+        cpu_candidate_count=len(cpu_candidates),
+        cpu_overflow_to_gpu_count=len(overflow_to_gpu),
+        gpu_finishing_count=len(assignments.gpu_finishing),
+        gpu_dense_count=len(assignments.gpu_dense),
+        no_gpu_dense_bucket=(len(assignments.gpu_dense) == 0),
+    )
+
+
 def _sample_field_trace_parallel_impl(
     cupy,
     points,
@@ -1892,6 +2888,57 @@ def _sample_field_tiled_impl(
             out=total,
         )
     return total
+
+
+def _sample_field_cooperative_impl(
+    cupy,
+    *,
+    points,
+    packed_sources: _PackedDipoleSources,
+    soften_radius: float,
+    dtype,
+    tile_size: int,
+):
+    point_count = int(points.shape[0])
+    source_count = int(packed_sources.position_x.size)
+    if point_count == 0 or source_count == 0:
+        return cupy.zeros((point_count, 3), dtype=dtype)
+
+    out = cupy.zeros((point_count, 3), dtype=dtype)
+    kernel = _dipole_field_cooperative_kernel(
+        cupy,
+        getattr(dtype, "__name__", str(dtype)),
+        max(32, int(tile_size)),
+    )
+    blocks = (point_count + _CUDA_COOPERATIVE_TRACES_PER_BLOCK - 1) // _CUDA_COOPERATIVE_TRACES_PER_BLOCK
+    point_count_arg = numpy.int32(point_count)
+    source_count_arg = numpy.int32(source_count)
+    tile_size_arg = numpy.int32(max(32, int(tile_size)))
+    soften_radius_squared = float(soften_radius * soften_radius)
+    soften_radius_arg = (
+        numpy.float32(soften_radius_squared)
+        if getattr(dtype, "__name__", str(dtype)) == "float32"
+        else numpy.float64(soften_radius_squared)
+    )
+    kernel(
+        (blocks,),
+        (_CUDA_COOPERATIVE_BLOCK_THREADS,),
+        (
+            points,
+            point_count_arg,
+            packed_sources.position_x,
+            packed_sources.position_y,
+            packed_sources.position_z,
+            packed_sources.moment_x,
+            packed_sources.moment_y,
+            packed_sources.moment_z,
+            source_count_arg,
+            tile_size_arg,
+            soften_radius_arg,
+            out,
+        ),
+    )
+    return out
 
 
 def _sample_field_raw_impl(
@@ -2007,6 +3054,122 @@ def _dipole_field_kernel(cupy, dtype_name: str):
         options = ("--std=c++11", "--use_fast_math")
     kernel = cupy.RawKernel(code, kernel_name, options=options)
     _CUDA_FIELD_KERNEL_CACHE[cache_key] = kernel
+    return kernel
+
+
+def _dipole_field_cooperative_kernel(cupy, dtype_name: str, tile_size: int):
+    cache_key = (dtype_name, cupy.__name__, tile_size)
+    kernel = _CUDA_COOPERATIVE_FIELD_KERNEL_CACHE.get(cache_key)
+    if kernel is not None:
+        return kernel
+
+    scalar = "float" if dtype_name == "float32" else "double"
+    scalar_suffix = "f" if scalar == "float" else ""
+    rsqrt_expr = "rsqrtf(radius_squared)" if scalar == "float" else "(1.0 / sqrt(radius_squared))"
+    kernel_name = f"dipole_field_cooperative_{dtype_name}_{tile_size}"
+    code = f"""
+    extern "C" __global__
+    void {kernel_name}(
+        const {scalar}* points,
+        const int point_count,
+        const {scalar}* position_x,
+        const {scalar}* position_y,
+        const {scalar}* position_z,
+        const {scalar}* moment_x,
+        const {scalar}* moment_y,
+        const {scalar}* moment_z,
+        const int source_count,
+        const int tile_size,
+        const {scalar} soften_radius_squared,
+        {scalar}* out
+    ) {{
+        const int warp_index = threadIdx.x / {_CUDA_COOPERATIVE_WARP_SIZE};
+        const int lane_index = threadIdx.x & ({_CUDA_COOPERATIVE_WARP_SIZE} - 1);
+        const int point_index = blockIdx.x * {_CUDA_COOPERATIVE_TRACES_PER_BLOCK} + warp_index;
+        if (point_index >= point_count) {{
+            return;
+        }}
+
+        __shared__ {scalar} shared_pos_x[{tile_size}];
+        __shared__ {scalar} shared_pos_y[{tile_size}];
+        __shared__ {scalar} shared_pos_z[{tile_size}];
+        __shared__ {scalar} shared_moment_x[{tile_size}];
+        __shared__ {scalar} shared_moment_y[{tile_size}];
+        __shared__ {scalar} shared_moment_z[{tile_size}];
+
+        const {scalar} point_x = points[point_index * 3];
+        const {scalar} point_y = points[point_index * 3 + 1];
+        const {scalar} point_z = points[point_index * 3 + 2];
+        {scalar} total_x = ({scalar})0.0{scalar_suffix};
+        {scalar} total_y = ({scalar})0.0{scalar_suffix};
+        {scalar} total_z = ({scalar})0.0{scalar_suffix};
+
+        for (int tile_start = 0; tile_start < source_count; tile_start += tile_size) {{
+            const int active_tile_size = min(tile_size, source_count - tile_start);
+            for (int load_index = threadIdx.x; load_index < active_tile_size; load_index += blockDim.x) {{
+                shared_pos_x[load_index] = position_x[tile_start + load_index];
+                shared_pos_y[load_index] = position_y[tile_start + load_index];
+                shared_pos_z[load_index] = position_z[tile_start + load_index];
+                shared_moment_x[load_index] = moment_x[tile_start + load_index];
+                shared_moment_y[load_index] = moment_y[tile_start + load_index];
+                shared_moment_z[load_index] = moment_z[tile_start + load_index];
+            }}
+            __syncthreads();
+
+            {scalar} partial_x = ({scalar})0.0{scalar_suffix};
+            {scalar} partial_y = ({scalar})0.0{scalar_suffix};
+            {scalar} partial_z = ({scalar})0.0{scalar_suffix};
+            for (int source_local_index = lane_index; source_local_index < active_tile_size; source_local_index += {_CUDA_COOPERATIVE_WARP_SIZE}) {{
+                const {scalar} dx = point_x - shared_pos_x[source_local_index];
+                const {scalar} dy = point_y - shared_pos_y[source_local_index];
+                const {scalar} dz = point_z - shared_pos_z[source_local_index];
+                {scalar} radius_squared = dx * dx + dy * dy + dz * dz;
+                radius_squared = radius_squared > soften_radius_squared ? radius_squared : soften_radius_squared;
+                const {scalar} inv_radius = {rsqrt_expr};
+                const {scalar} inv_radius_squared = inv_radius * inv_radius;
+                const {scalar} inv_radius_cubed = inv_radius * inv_radius_squared;
+                const {scalar} inv_radius_fifth = inv_radius_cubed * inv_radius_squared;
+                const {scalar} moment_dot_radius =
+                    shared_moment_x[source_local_index] * dx +
+                    shared_moment_y[source_local_index] * dy +
+                    shared_moment_z[source_local_index] * dz;
+                const {scalar} common = ({scalar})3.0{scalar_suffix} * moment_dot_radius * inv_radius_fifth;
+                partial_x += ({scalar}){MU0_OVER_4PI}{scalar_suffix} * (
+                    common * dx - shared_moment_x[source_local_index] * inv_radius_cubed
+                );
+                partial_y += ({scalar}){MU0_OVER_4PI}{scalar_suffix} * (
+                    common * dy - shared_moment_y[source_local_index] * inv_radius_cubed
+                );
+                partial_z += ({scalar}){MU0_OVER_4PI}{scalar_suffix} * (
+                    common * dz - shared_moment_z[source_local_index] * inv_radius_cubed
+                );
+            }}
+
+            for (int offset = {_CUDA_COOPERATIVE_WARP_SIZE} / 2; offset > 0; offset >>= 1) {{
+                partial_x += __shfl_down_sync(0xffffffff, partial_x, offset);
+                partial_y += __shfl_down_sync(0xffffffff, partial_y, offset);
+                partial_z += __shfl_down_sync(0xffffffff, partial_z, offset);
+            }}
+            if (lane_index == 0) {{
+                total_x += partial_x;
+                total_y += partial_y;
+                total_z += partial_z;
+            }}
+            __syncthreads();
+        }}
+
+        if (lane_index == 0) {{
+            out[point_index * 3] = total_x;
+            out[point_index * 3 + 1] = total_y;
+            out[point_index * 3 + 2] = total_z;
+        }}
+    }}
+    """
+    options = ("--std=c++11",)
+    if scalar == "float":
+        options = ("--std=c++11", "--use_fast_math")
+    kernel = cupy.RawKernel(code, kernel_name, options=options)
+    _CUDA_COOPERATIVE_FIELD_KERNEL_CACHE[cache_key] = kernel
     return kernel
 
 

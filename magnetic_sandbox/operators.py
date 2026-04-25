@@ -103,6 +103,33 @@ METRIC_TOOLTIPS = {
     "device_sync_ms": "Time spent waiting on explicit synchronization points. After the sync-removal pass this should stay near zero unless another provider stage forces a host/device barrier.",
     "device_download_ms": "Time spent copying device-side trace buffers back to host-side arrays after GPU tracing finished.",
     "host_record_build_ms": "CPU time spent rebuilding Python trace-record tuples from the downloaded host arrays after GPU work completed.",
+    "overlap_checkpoint_count": "How many dynamic overlap checkpoints were executed after the initial GPU warmup prefix.",
+    "overlap_checkpoint_survivor_counts": "How many unfinished traces remained after each dynamic overlap checkpoint.",
+    "overlap_warmup_trace_count": "How many traces entered the initial GPU warmup prefix before any rebucketing happened.",
+    "overlap_warmup_finished_trace_count": "How many traces finished during the initial GPU warmup prefix before post-warmup ownership was decided.",
+    "overlap_warmup_survivor_trace_count": "How many traces survived the GPU warmup prefix and still needed a checkpoint ownership decision.",
+    "overlap_post_warmup_gpu_assignment_count": "How many survivors stayed on the GPU side immediately after the first warmup rebucketing pass.",
+    "overlap_post_warmup_cpu_assignment_count": "How many survivors were handed to the CPU side immediately after the first warmup rebucketing pass.",
+    "overlap_gpu_assignment_counts": "How many survivors the overlap scheduler assigned to GPU work at each checkpoint.",
+    "overlap_cpu_assignment_counts": "How many survivors the overlap scheduler assigned to CPU long-tail completion at each checkpoint.",
+    "overlap_defer_assignment_counts": "How many survivors were left in the defer/rebucket group at each checkpoint because neither CPU nor dense-GPU assignment was clearly better.",
+    "overlap_gpu_finishing_assignment_counts": "How many traces the overlap scheduler classified as likely-to-finish-soon GPU work at each checkpoint.",
+    "overlap_gpu_dense_assignment_counts": "How many traces were placed into the dense coherent GPU bucket at each checkpoint.",
+    "overlap_cpu_candidate_counts": "How many traces were initially classified as CPU long-tail candidates before the CPU handoff cap was applied.",
+    "overlap_cpu_overflow_to_gpu_counts": "How many CPU long-tail candidates were pushed back to the GPU side because the per-checkpoint CPU handoff cap was reached.",
+    "overlap_no_gpu_dense_bucket_flags": "Per-checkpoint 1/0 flags indicating whether no dense GPU bucket was formed at all for that checkpoint.",
+    "overlap_gpu_finished_trace_counts": "How many traces finished on the GPU during each overlap checkpoint.",
+    "overlap_cpu_finished_trace_counts": "How many traces finished on the CPU during each overlap checkpoint.",
+    "overlap_gpu_to_cpu_migration_counts": "How many traces migrated from GPU ownership to CPU ownership at each overlap checkpoint.",
+    "overlap_cpu_to_gpu_migration_counts": "How many traces migrated from CPU ownership back to GPU ownership at each overlap checkpoint.",
+    "overlap_bucket_spread_values": "Normalized spread of predicted remaining work inside the dense GPU overlap bucket for each checkpoint.",
+    "overlap_bucket_mean_predicted_remaining": "Average predicted remaining-step budget inside the dense GPU overlap bucket for each checkpoint.",
+    "overlap_bucket_coherence_scores": "Coarse coherence score derived from the dense GPU bucket's predicted-work spread; higher is more coherent.",
+    "overlap_cpu_worker_cap": "How many CPU worker slots the overlap scheduler actually allowed itself to use while the GPU was active.",
+    "overlap_cpu_assignment_multiplier": "How many traces per overlap CPU worker may be handed to the CPU at a checkpoint before overflow stays on the GPU side.",
+    "overlap_neighbor_priors_enabled": "Whether the overlap scheduler used nearby completed traces from the same source/pole/ring neighborhood as soft priors.",
+    "overlap_cooperative_kernel_enabled": "Whether the overlap scheduler used the warp-per-trace cooperative GPU field kernel.",
+    "cooperative_kernel_usage_count": "How many GPU field-sample batches were executed through the cooperative warp-per-trace kernel.",
 }
 
 
@@ -156,6 +183,56 @@ def _benchmark_raw_values(scene_settings) -> dict[str, str]:
             "field_line_benchmark_hybrid_prefix_step_counts_csv",
             "",
         ),
+        "overlap_warmup_prefix_steps": getattr(
+            scene_settings,
+            "field_line_benchmark_overlap_warmup_prefix_steps_csv",
+            "",
+        ),
+        "overlap_checkpoint_step_counts": getattr(
+            scene_settings,
+            "field_line_benchmark_overlap_checkpoint_step_counts_csv",
+            "",
+        ),
+        "overlap_min_bucket_traces": getattr(
+            scene_settings,
+            "field_line_benchmark_overlap_min_bucket_traces_csv",
+            "",
+        ),
+        "overlap_max_bucket_spread": getattr(
+            scene_settings,
+            "field_line_benchmark_overlap_max_bucket_spread_csv",
+            "",
+        ),
+        "overlap_sink_finish_thresholds": getattr(
+            scene_settings,
+            "field_line_benchmark_overlap_sink_finish_thresholds_csv",
+            "",
+        ),
+        "overlap_long_tail_limits": getattr(
+            scene_settings,
+            "field_line_benchmark_overlap_long_tail_limits_csv",
+            "",
+        ),
+        "overlap_cpu_reserve_threads": getattr(
+            scene_settings,
+            "field_line_benchmark_overlap_cpu_reserve_threads_csv",
+            "",
+        ),
+        "overlap_cpu_assignment_multipliers": getattr(
+            scene_settings,
+            "field_line_benchmark_overlap_cpu_assignment_multipliers_csv",
+            "",
+        ),
+        "overlap_enable_neighbor_priors": getattr(
+            scene_settings,
+            "field_line_benchmark_overlap_enable_neighbor_priors_csv",
+            "",
+        ),
+        "overlap_enable_cooperative_kernel": getattr(
+            scene_settings,
+            "field_line_benchmark_overlap_enable_cooperative_kernel_csv",
+            "",
+        ),
     }
 
 
@@ -187,13 +264,37 @@ def _benchmark_baseline_values(scene_settings) -> dict[str, object]:
         "field_line_gpu_hybrid_prefix_step_count": int(
             getattr(scene_settings, "field_line_gpu_hybrid_prefix_step_count", 16)
         ),
+        "field_line_gpu_overlap_warmup_prefix_steps": int(
+            getattr(scene_settings, "field_line_gpu_overlap_warmup_prefix_steps", 8)
+        ),
+        "field_line_gpu_overlap_checkpoint_step_count": int(
+            getattr(scene_settings, "field_line_gpu_overlap_checkpoint_step_count", 16)
+        ),
+        "field_line_gpu_overlap_min_bucket_traces": int(
+            getattr(scene_settings, "field_line_gpu_overlap_min_bucket_traces", 128)
+        ),
+        "field_line_gpu_overlap_max_bucket_spread": float(
+            getattr(scene_settings, "field_line_gpu_overlap_max_bucket_spread", 0.45)
+        ),
+        "field_line_gpu_overlap_sink_finish_score_threshold": float(
+            getattr(scene_settings, "field_line_gpu_overlap_sink_finish_score_threshold", 0.75)
+        ),
+        "field_line_gpu_overlap_long_tail_checkpoint_limit": int(
+            getattr(scene_settings, "field_line_gpu_overlap_long_tail_checkpoint_limit", 4)
+        ),
+        "field_line_gpu_overlap_cpu_reserve_threads": int(
+            getattr(scene_settings, "field_line_gpu_overlap_cpu_reserve_threads", 2)
+        ),
+        "field_line_gpu_overlap_cpu_assignment_multiplier": int(
+            getattr(scene_settings, "field_line_gpu_overlap_cpu_assignment_multiplier", 2)
+        ),
+        "field_line_gpu_overlap_enable_neighbor_priors": bool(
+            getattr(scene_settings, "field_line_gpu_overlap_enable_neighbor_priors", True)
+        ),
+        "field_line_gpu_overlap_enable_cooperative_kernel": bool(
+            getattr(scene_settings, "field_line_gpu_overlap_enable_cooperative_kernel", True)
+        ),
     }
-
-
-def _apply_benchmark_case(scene_settings, values: dict[str, object]) -> None:
-    """Apply one benchmark case to the current scene settings."""
-    for key, value in values.items():
-        setattr(scene_settings, key, value)
 
 
 class MAGNETIC_SANDBOX_OT_mark_active_as_magnet(Operator):
@@ -335,21 +436,21 @@ class MAGNETIC_SANDBOX_OT_run_benchmark_tests(Operator):
 
         try:
             for index, case in enumerate(cases, start=1):
-                _apply_benchmark_case(scene_settings, case.values)
                 state.invalidate_field_line_preview_cache()
                 state.clear_dirty()
                 state.mark_dirty(f"benchmark:{index:03d}:{case.label}")
-                rebuild_field_line_preview(scene)
+                rebuild_field_line_preview(scene, scene_settings_override=case.values)
                 if window_manager is not None:
                     window_manager.progress_update(index)
         finally:
+            state.clear_dirty()
             if window_manager is not None:
                 window_manager.progress_end()
 
         request_field_line_redraw(context)
         self.report(
             {"INFO"},
-            f"Ran {len(cases)} benchmark build(s) on the current scene and replaced the in-memory history with those results.",
+            f"Ran {len(cases)} benchmark build(s) with temporary benchmark-only overrides and replaced the in-memory history with those results.",
         )
         return {"FINISHED"}
 

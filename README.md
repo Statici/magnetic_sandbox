@@ -99,7 +99,7 @@ removed once its work has been folded back into the normal project docs.
   - central register/unregister orchestration
 - [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
   - scene-level and object-level Blender properties
-  - includes optional acceleration-mode and GPU-strategy selection for field-line tracing, including the hybrid GPU-prefix/CPU-tail path
+  - includes optional acceleration-mode and GPU-strategy selection for field-line tracing, including `HYBRID` and the newer `OVERLAP_DYNAMIC` mixed CPU/GPU path
 - [magnetic_sandbox/operators.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/operators.py)
   - user actions like tagging magnets, refreshing the field, and exporting performance history
 - [magnetic_sandbox/benchmark_sweep.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/benchmark_sweep.py)
@@ -120,7 +120,7 @@ removed once its work has been folded back into the normal project docs.
   - accelerated field-line tracing should use a separate backend API that accepts complete trace jobs and returns completed traces
 - [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
   - backend-neutral complete-trace API for field-line jobs
-  - includes the direct Python reference tracer, the worker-process parallel CPU backend, the adaptive CPU/GPU dispatch backend, the hybrid GPU-prefix/CPU-tail backend, and the current optional CuPy/CUDA providers for trace-parallel, tiled, and epoch-compacted GPU tracing
+  - includes the direct Python reference tracer, the worker-process parallel CPU backend, the adaptive CPU/GPU dispatch backend, the hybrid GPU-prefix/CPU-tail backend, the newer dynamic overlap backend, and the current optional CuPy/CUDA providers for trace-parallel, tiled, epoch-compacted, and cooperative warp-per-trace GPU tracing
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - viewport drawing for the current field-line preview
   - chooses the current trace backend and worker count from scene settings
@@ -196,8 +196,10 @@ As of the current prototype:
 - the preview builder now submits one complete trace request to a dedicated trace backend, with per-trace direction and sink selection
 - field-line tracing can use multiple worker processes, with the worker count exposed in the Blender UI as `Worker Threads`
 - the preview now has an `Acceleration` mode that can stay on CPU, choose automatically, or prefer the optional GPU provider for uncached trace work
-- the current CUDA path can auto-select between trace-parallel, tiled, and epoch-compacted GPU providers without changing the higher-level trace backend seam, and the UI can now also force a hybrid GPU-prefix/CPU-tail backend for debugging
+- the current CUDA path can auto-select between trace-parallel, tiled, and epoch-compacted GPU providers without changing the higher-level trace backend seam, and the UI can now also force either the older hybrid GPU-prefix/CPU-tail backend or the newer dynamic overlap backend for mixed CPU/GPU experiments
 - the current GPU providers now default to `float32`, use lower-level rsqrt-based CuPy raw kernels for dipole field summation and sink-hit testing, and no longer terminate traces just because the sampled field became weak
+- the overlap strategy can now warm traces on GPU, compute composite per-trace descriptors, rebucket survivors, and run GPU checkpoints concurrently with CPU long-tail completion while preserving per-trace ownership
+- the overlap path can optionally use a cooperative warp-per-trace GPU summation provider that splits magnet work across warp lanes and reduces one field vector per trace in registers
 - north-side seeds trace toward south-side sinks, and south-side seeds trace in reverse toward north-side sinks when those poles are enabled
 - north and south seed rings each have their own angle control, with south-side seeds automatically staggered off-angle from the north-side rings
 - the `Max Seeds` control can now be interpreted either as one scene-wide budget or as a per-magnet budget
@@ -211,6 +213,7 @@ As of the current prototype:
 - the result is drawn directly in the viewport using Blender's GPU polyline shader, with separate draw groups for per-pole and per-ring trace colors
 - the field-line panel now also shows a last-build debug readout so it is easier to tell whether a rebuild reused cache, traced on CPU, or actually dispatched uncached work to a GPU provider
 - the metrics panel now also exposes provider-side GPU staging detail, including CuPy import/context time, source and sink packing/upload time, device allocation, field sampling, direction normalization, sink-hit testing, explicit sync wait, device download, and host record rebuilding
+- the metrics panel now also exposes overlap-specific checkpoint, bucket, migration, and cooperative-kernel counters so mixed CPU/GPU behavior can be tuned from Blender instead of inferred from totals alone
 - the `Magnetics` UI is now split into dedicated visualization, magnet, performance, and metrics sections, with nested performance and metrics subsections so the growing tuning surface does not collapse back into one long panel
 - seed offset, north/south seed angles, sink offset, and sink radius are now exposed as scene-level tuning controls
 - seed rings now support configurable inner/outer radii and a max-seeds-per-ring control
@@ -222,8 +225,8 @@ This means the current preview is useful for proving interaction, update flow, a
 - seed placement is still a heuristic ring-based distribution
 - sink placement is heuristic and will still need tuning
 - performance scales poorly with high object counts because every sample sums every source
-- the current optional GPU path still traces direct dipole fields, but the corrected outside-sandbox uncached benchmark report is more conservative than the broken intermediate run: in the current matrix, `GPU Epoch` first beats the 20-worker CPU baseline at 20 magnets and 20 seeds/magnet, while `GPU trace-parallel` first beats CPU at 32 magnets and 20 seeds/magnet
-- the latest outside-sandbox multicore trace benchmark rerun now shows a flatter host-side scaling story on the current code: 8 workers are currently best at 1 and 32 magnets, 1 worker is best at 4 magnets, and 16 workers are best at 8 magnets on this machine
+- the current optional GPU path still traces direct dipole fields, but the refreshed outside-sandbox uncached benchmark report now shows a more nuanced strategy story: `GPU overlap dynamic` first beats CPU at 4 seeds/magnet for 4 magnets, at 1 seed/magnet for 8 magnets, at 32 seeds/magnet for 20 magnets, and at 1 seed/magnet for 32 magnets, while tiled and epoch-only GPU paths still win several heavier uncached cases
+- the latest outside-sandbox multicore trace benchmark rerun now shows another mixed host-side scaling story on the current code: 20 workers are best at 1 and 32 magnets, while 4 workers are best at 4 and 8 magnets on this machine
 - the field-line debug box now also reports the GPU dispatch reason, which makes it much easier to tell apart cache reuse, AUTO staying on CPU, and genuine GPU fallback after an error
 - the uncached GPU comparison report now lives in [magsim_gpu_trace_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_gpu_trace_perf_tests.md)
 - the latest incremental preview cache benchmark still reflects isolated rebuild cost rather than warmup cost: identical rebuilds are about 3.1 ms, max-step reductions are about 4.9 ms, a one-seed increase in the 192-seed benchmark is about 6.1 ms and traces only that one new seed, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
@@ -240,12 +243,13 @@ Based on current testing, the most likely next improvements are:
 - use the new selected-build and full-history performance export to drive the
   phase-4 analysis workflow before deeper CPU/GPU split changes
 - use the new in-Blender benchmark sweep harness to gather comparable CPU/AUTO/GPU histories from representative scene layouts before tightening automatic dispatch rules
+- use the new overlap metrics and benchmark fields to compare `OVERLAP_DYNAMIC` against forced `TRACE_PARALLEL`, `TILED`, and `EPOCH` on representative cached scenes before broadening `AUTO`
 - improve seeding so lines are more likely to connect between distant magnets
 - add clutter-reduction rules before simply increasing seed count
 - use the new batched field-evaluation seam for regular non-tracing sampled-field workloads
 - tune the unified all-traces request path so it recovers more of the old small-scene performance while preserving the restored large-scene multicore scaling seen in the unsandboxed rerun
 - compare the uncached GPU benchmark report against real cached incremental Blender workloads before moving the auto-dispatch thresholds much
-- if more GPU work is justified after the new float32/raw-kernel pass, move next toward true concurrent CPU/GPU split execution, smarter survivor partitioning, or more aggressive sink culling rather than more minor threshold tuning
+- if more GPU work is justified after the new overlap/cooperative pass, move next toward better overlap bucketing, broader cooperative-kernel use, smarter survivor partitioning, or more aggressive sink culling rather than more minor threshold tuning
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
 - keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 

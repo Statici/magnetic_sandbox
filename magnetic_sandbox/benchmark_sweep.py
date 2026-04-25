@@ -26,15 +26,16 @@ from typing import Any, Iterable
 
 QUALITY_MODE_VALUES = ("FAST", "BALANCED", "QUALITY")
 ACCELERATION_MODE_VALUES = ("AUTO", "CPU_ONLY", "GPU_PREFERRED")
-GPU_STRATEGY_VALUES = ("AUTO", "TRACE_PARALLEL", "TILED", "EPOCH", "HYBRID")
+GPU_STRATEGY_VALUES = ("AUTO", "TRACE_PARALLEL", "TILED", "EPOCH", "HYBRID", "OVERLAP_DYNAMIC")
 SUMMATION_STRATEGY_VALUES = ("AUTO", "TRACE_PARALLEL", "TILED")
+BOOLEAN_CSV_VALUES = ("TRUE", "FALSE")
 
 DEFAULT_BENCHMARK_QUALITY_MODES_CSV = "BALANCED"
 DEFAULT_BENCHMARK_MAX_SEEDS_CSV = "48"
 DEFAULT_BENCHMARK_MAX_STEPS_CSV = "96"
 DEFAULT_BENCHMARK_STEP_SIZES_CSV = "0.25"
 DEFAULT_BENCHMARK_ACCELERATION_MODES_CSV = "CPU_ONLY,AUTO,GPU_PREFERRED"
-DEFAULT_BENCHMARK_GPU_STRATEGIES_CSV = "AUTO,TRACE_PARALLEL,TILED,EPOCH,HYBRID"
+DEFAULT_BENCHMARK_GPU_STRATEGIES_CSV = "AUTO,TRACE_PARALLEL,TILED,EPOCH,HYBRID,OVERLAP_DYNAMIC"
 DEFAULT_BENCHMARK_WORKER_COUNTS_CSV = "1,4,8,16,20"
 DEFAULT_BENCHMARK_MIN_GPU_TRACES_CSV = "1024"
 DEFAULT_BENCHMARK_MIN_GPU_STEP_SAMPLES_CSV = "8192"
@@ -46,6 +47,16 @@ DEFAULT_BENCHMARK_SUMMATION_STRATEGIES_CSV = "AUTO"
 DEFAULT_BENCHMARK_TILED_MAGNET_THRESHOLDS_CSV = "32"
 DEFAULT_BENCHMARK_TILE_SIZES_CSV = "64"
 DEFAULT_BENCHMARK_HYBRID_PREFIX_STEP_COUNTS_CSV = "8,16,32,64"
+DEFAULT_BENCHMARK_OVERLAP_WARMUP_PREFIX_STEPS_CSV = "8"
+DEFAULT_BENCHMARK_OVERLAP_CHECKPOINT_STEP_COUNTS_CSV = "16"
+DEFAULT_BENCHMARK_OVERLAP_MIN_BUCKET_TRACES_CSV = "128"
+DEFAULT_BENCHMARK_OVERLAP_MAX_BUCKET_SPREAD_CSV = "0.45"
+DEFAULT_BENCHMARK_OVERLAP_SINK_FINISH_THRESHOLD_CSV = "0.75"
+DEFAULT_BENCHMARK_OVERLAP_LONG_TAIL_LIMIT_CSV = "4"
+DEFAULT_BENCHMARK_OVERLAP_CPU_RESERVE_THREADS_CSV = "2"
+DEFAULT_BENCHMARK_OVERLAP_CPU_ASSIGNMENT_MULTIPLIER_CSV = "2"
+DEFAULT_BENCHMARK_OVERLAP_ENABLE_NEIGHBOR_PRIORS_CSV = "TRUE"
+DEFAULT_BENCHMARK_OVERLAP_ENABLE_COOPERATIVE_KERNEL_CSV = "TRUE"
 
 
 @dataclass(frozen=True)
@@ -77,6 +88,16 @@ class BenchmarkSweepConfig:
     tiled_magnet_thresholds: tuple[int, ...]
     tile_sizes: tuple[int, ...]
     hybrid_prefix_step_counts: tuple[int, ...]
+    overlap_warmup_prefix_steps: tuple[int, ...]
+    overlap_checkpoint_step_counts: tuple[int, ...]
+    overlap_min_bucket_traces: tuple[int, ...]
+    overlap_max_bucket_spread: tuple[float, ...]
+    overlap_sink_finish_thresholds: tuple[float, ...]
+    overlap_long_tail_limits: tuple[int, ...]
+    overlap_cpu_reserve_threads: tuple[int, ...]
+    overlap_cpu_assignment_multipliers: tuple[int, ...]
+    overlap_enable_neighbor_priors: tuple[bool, ...]
+    overlap_enable_cooperative_kernel: tuple[bool, ...]
 
 
 def parse_benchmark_sweep_config(raw_values: dict[str, str]) -> BenchmarkSweepConfig:
@@ -170,6 +191,56 @@ def parse_benchmark_sweep_config(raw_values: dict[str, str]) -> BenchmarkSweepCo
             raw_values.get("hybrid_prefix_step_counts", ""),
             default=(8, 16, 32, 64),
             field_name="Hybrid Prefix Step Counts",
+        ),
+        overlap_warmup_prefix_steps=_parse_int_csv(
+            raw_values.get("overlap_warmup_prefix_steps", ""),
+            default=(8,),
+            field_name="Overlap Warmup Prefix Steps",
+        ),
+        overlap_checkpoint_step_counts=_parse_int_csv(
+            raw_values.get("overlap_checkpoint_step_counts", ""),
+            default=(16,),
+            field_name="Overlap Checkpoint Step Counts",
+        ),
+        overlap_min_bucket_traces=_parse_int_csv(
+            raw_values.get("overlap_min_bucket_traces", ""),
+            default=(128,),
+            field_name="Overlap Min Bucket Traces",
+        ),
+        overlap_max_bucket_spread=_parse_float_csv(
+            raw_values.get("overlap_max_bucket_spread", ""),
+            default=(0.45,),
+            field_name="Overlap Max Bucket Spread",
+        ),
+        overlap_sink_finish_thresholds=_parse_float_csv(
+            raw_values.get("overlap_sink_finish_thresholds", ""),
+            default=(0.75,),
+            field_name="Overlap Sink Finish Thresholds",
+        ),
+        overlap_long_tail_limits=_parse_int_csv(
+            raw_values.get("overlap_long_tail_limits", ""),
+            default=(4,),
+            field_name="Overlap Long Tail Limits",
+        ),
+        overlap_cpu_reserve_threads=_parse_int_csv(
+            raw_values.get("overlap_cpu_reserve_threads", ""),
+            default=(2,),
+            field_name="Overlap CPU Reserve Threads",
+        ),
+        overlap_cpu_assignment_multipliers=_parse_int_csv(
+            raw_values.get("overlap_cpu_assignment_multipliers", ""),
+            default=(2,),
+            field_name="Overlap CPU Assignment Multipliers",
+        ),
+        overlap_enable_neighbor_priors=_parse_bool_csv(
+            raw_values.get("overlap_enable_neighbor_priors", ""),
+            default=(True,),
+            field_name="Overlap Enable Neighbor Priors",
+        ),
+        overlap_enable_cooperative_kernel=_parse_bool_csv(
+            raw_values.get("overlap_enable_cooperative_kernel", ""),
+            default=(True,),
+            field_name="Overlap Enable Cooperative Kernel",
         ),
     )
 
@@ -372,6 +443,88 @@ def _add_performance_cases(
                     field_line_gpu_summation_strategy=strategy,
                 )
 
+        if "OVERLAP_DYNAMIC" in config.gpu_strategies:
+            for warmup_steps in config.overlap_warmup_prefix_steps:
+                add_case(
+                    base_values,
+                    f"{label_prefix}gpu_overlap:warmup={warmup_steps}",
+                    field_line_acceleration_mode="GPU_PREFERRED",
+                    field_line_gpu_strategy="OVERLAP_DYNAMIC",
+                    field_line_gpu_overlap_warmup_prefix_steps=warmup_steps,
+                )
+            for checkpoint_steps in config.overlap_checkpoint_step_counts:
+                add_case(
+                    base_values,
+                    f"{label_prefix}gpu_overlap:checkpoint={checkpoint_steps}",
+                    field_line_acceleration_mode="GPU_PREFERRED",
+                    field_line_gpu_strategy="OVERLAP_DYNAMIC",
+                    field_line_gpu_overlap_checkpoint_step_count=checkpoint_steps,
+                )
+            for value in config.overlap_min_bucket_traces:
+                add_case(
+                    base_values,
+                    f"{label_prefix}gpu_overlap:min_bucket_traces={value}",
+                    field_line_acceleration_mode="GPU_PREFERRED",
+                    field_line_gpu_strategy="OVERLAP_DYNAMIC",
+                    field_line_gpu_overlap_min_bucket_traces=value,
+                )
+            for value in config.overlap_max_bucket_spread:
+                add_case(
+                    base_values,
+                    f"{label_prefix}gpu_overlap:max_bucket_spread={_format_number(value)}",
+                    field_line_acceleration_mode="GPU_PREFERRED",
+                    field_line_gpu_strategy="OVERLAP_DYNAMIC",
+                    field_line_gpu_overlap_max_bucket_spread=value,
+                )
+            for value in config.overlap_sink_finish_thresholds:
+                add_case(
+                    base_values,
+                    f"{label_prefix}gpu_overlap:sink_finish={_format_number(value)}",
+                    field_line_acceleration_mode="GPU_PREFERRED",
+                    field_line_gpu_strategy="OVERLAP_DYNAMIC",
+                    field_line_gpu_overlap_sink_finish_score_threshold=value,
+                )
+            for value in config.overlap_long_tail_limits:
+                add_case(
+                    base_values,
+                    f"{label_prefix}gpu_overlap:long_tail_limit={value}",
+                    field_line_acceleration_mode="GPU_PREFERRED",
+                    field_line_gpu_strategy="OVERLAP_DYNAMIC",
+                    field_line_gpu_overlap_long_tail_checkpoint_limit=value,
+                )
+            for value in config.overlap_cpu_reserve_threads:
+                add_case(
+                    base_values,
+                    f"{label_prefix}gpu_overlap:cpu_reserve={value}",
+                    field_line_acceleration_mode="GPU_PREFERRED",
+                    field_line_gpu_strategy="OVERLAP_DYNAMIC",
+                    field_line_gpu_overlap_cpu_reserve_threads=value,
+                )
+            for value in config.overlap_cpu_assignment_multipliers:
+                add_case(
+                    base_values,
+                    f"{label_prefix}gpu_overlap:cpu_assign_mult={value}",
+                    field_line_acceleration_mode="GPU_PREFERRED",
+                    field_line_gpu_strategy="OVERLAP_DYNAMIC",
+                    field_line_gpu_overlap_cpu_assignment_multiplier=value,
+                )
+            for enabled in config.overlap_enable_neighbor_priors:
+                add_case(
+                    base_values,
+                    f"{label_prefix}gpu_overlap:neighbor_priors={str(enabled).lower()}",
+                    field_line_acceleration_mode="GPU_PREFERRED",
+                    field_line_gpu_strategy="OVERLAP_DYNAMIC",
+                    field_line_gpu_overlap_enable_neighbor_priors=enabled,
+                )
+            for enabled in config.overlap_enable_cooperative_kernel:
+                add_case(
+                    base_values,
+                    f"{label_prefix}gpu_overlap:cooperative={str(enabled).lower()}",
+                    field_line_acceleration_mode="GPU_PREFERRED",
+                    field_line_gpu_strategy="OVERLAP_DYNAMIC",
+                    field_line_gpu_overlap_enable_cooperative_kernel=enabled,
+                )
+
 
 def _parse_enum_csv(
     raw_value: str,
@@ -392,6 +545,27 @@ def _parse_enum_csv(
             allowed_label = ", ".join(allowed.values())
             raise ValueError(f"{field_name} contains '{token}', expected one of: {allowed_label}.")
         parsed.append(allowed[key])
+    return _dedupe(parsed)
+
+
+def _parse_bool_csv(
+    raw_value: str,
+    *,
+    default: tuple[bool, ...],
+    field_name: str,
+) -> tuple[bool, ...]:
+    tokens = _split_csv(raw_value)
+    if not tokens:
+        return _dedupe(default)
+
+    parsed: list[bool] = []
+    for token in tokens:
+        normalized = token.upper()
+        if normalized not in BOOLEAN_CSV_VALUES:
+            raise ValueError(
+                f"{field_name} contains '{token}', expected comma-separated TRUE/FALSE values."
+            )
+        parsed.append(normalized == "TRUE")
     return _dedupe(parsed)
 
 

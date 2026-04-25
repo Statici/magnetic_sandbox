@@ -24,6 +24,16 @@ def _baseline_values() -> dict[str, object]:
         "field_line_gpu_tiled_magnet_threshold": 32,
         "field_line_gpu_tile_size": 64,
         "field_line_gpu_hybrid_prefix_step_count": 16,
+        "field_line_gpu_overlap_warmup_prefix_steps": 8,
+        "field_line_gpu_overlap_checkpoint_step_count": 16,
+        "field_line_gpu_overlap_min_bucket_traces": 128,
+        "field_line_gpu_overlap_max_bucket_spread": 0.45,
+        "field_line_gpu_overlap_sink_finish_score_threshold": 0.75,
+        "field_line_gpu_overlap_long_tail_checkpoint_limit": 4,
+        "field_line_gpu_overlap_cpu_reserve_threads": 2,
+        "field_line_gpu_overlap_cpu_assignment_multiplier": 2,
+        "field_line_gpu_overlap_enable_neighbor_priors": True,
+        "field_line_gpu_overlap_enable_cooperative_kernel": True,
     }
 
 
@@ -35,10 +45,13 @@ def test_parse_benchmark_sweep_config_uses_defaults_for_blank_fields() -> None:
     assert config.max_steps == (96,)
     assert config.step_sizes == (0.25,)
     assert config.acceleration_modes == ("CPU_ONLY", "AUTO", "GPU_PREFERRED")
-    assert config.gpu_strategies == ("AUTO", "TRACE_PARALLEL", "TILED", "EPOCH", "HYBRID")
+    assert config.gpu_strategies == ("AUTO", "TRACE_PARALLEL", "TILED", "EPOCH", "HYBRID", "OVERLAP_DYNAMIC")
     assert config.worker_counts == (1, 4, 8, 16, 20)
     assert config.epoch_step_counts == (4, 8, 16, 32)
     assert config.hybrid_prefix_step_counts == (8, 16, 32, 64)
+    assert config.overlap_warmup_prefix_steps == (8,)
+    assert config.overlap_cpu_assignment_multipliers == (2,)
+    assert config.overlap_enable_cooperative_kernel == (True,)
 
 
 def test_parse_benchmark_sweep_config_rejects_unknown_enum_values() -> None:
@@ -66,7 +79,7 @@ def test_build_benchmark_sweep_cases_generates_practical_strategy_sweeps() -> No
         max_steps=(96, 192),
         step_sizes=(0.25, 0.5),
         acceleration_modes=("CPU_ONLY", "AUTO", "GPU_PREFERRED"),
-        gpu_strategies=("AUTO", "EPOCH", "HYBRID"),
+        gpu_strategies=("AUTO", "EPOCH", "HYBRID", "OVERLAP_DYNAMIC"),
         worker_counts=(1, 4),
         min_gpu_traces=(1024, 2048),
         min_gpu_step_samples=(8192,),
@@ -78,6 +91,16 @@ def test_build_benchmark_sweep_cases_generates_practical_strategy_sweeps() -> No
         tiled_magnet_thresholds=(32,),
         tile_sizes=(64, 96),
         hybrid_prefix_step_counts=(8, 16),
+        overlap_warmup_prefix_steps=(8,),
+        overlap_checkpoint_step_counts=(16,),
+        overlap_min_bucket_traces=(128,),
+        overlap_max_bucket_spread=(0.45,),
+        overlap_sink_finish_thresholds=(0.75,),
+        overlap_long_tail_limits=(4,),
+        overlap_cpu_reserve_threads=(2,),
+        overlap_cpu_assignment_multipliers=(3,),
+        overlap_enable_neighbor_priors=(True,),
+        overlap_enable_cooperative_kernel=(True,),
     )
 
     cases = build_benchmark_sweep_cases(_baseline_values(), config)
@@ -99,6 +122,8 @@ def test_build_benchmark_sweep_cases_generates_practical_strategy_sweeps() -> No
     assert "gpu_preferred:hybrid" in labels
     assert "gpu_hybrid:prefix_steps=8" in labels
     assert "gpu_hybrid:epoch_steps=4" in labels
+    assert "gpu_preferred:overlap_dynamic" in labels
+    assert "gpu_overlap:cpu_assign_mult=3" in labels
 
 
 def test_build_benchmark_sweep_cases_dedupes_identical_cases() -> None:
@@ -120,6 +145,16 @@ def test_build_benchmark_sweep_cases_dedupes_identical_cases() -> None:
         tiled_magnet_thresholds=(32,),
         tile_sizes=(64,),
         hybrid_prefix_step_counts=(16,),
+        overlap_warmup_prefix_steps=(8,),
+        overlap_checkpoint_step_counts=(16,),
+        overlap_min_bucket_traces=(128,),
+        overlap_max_bucket_spread=(0.45,),
+        overlap_sink_finish_thresholds=(0.75,),
+        overlap_long_tail_limits=(4,),
+        overlap_cpu_reserve_threads=(2,),
+        overlap_cpu_assignment_multipliers=(2,),
+        overlap_enable_neighbor_priors=(True,),
+        overlap_enable_cooperative_kernel=(True,),
     )
 
     cases = build_benchmark_sweep_cases(_baseline_values(), config)

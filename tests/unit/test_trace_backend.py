@@ -9,6 +9,7 @@ from magnetic_sandbox.solver.trace_backend import (
     AdaptiveFieldLineTraceBackend,
     CuPyFieldLineTraceProvider,
     DirectFieldLineTraceBackend,
+    DynamicOverlapFieldLineTraceBackend,
     EpochCompactionCuPyFieldLineTraceProvider,
     FieldLineSink,
     FieldLineTraceRecord,
@@ -17,6 +18,11 @@ from magnetic_sandbox.solver.trace_backend import (
     FieldLineTraceSeed,
     HybridPrefixFieldLineTraceBackend,
     ParallelFieldLineTraceBackend,
+    _DynamicOverlapTraceState,
+    _limit_cpu_overlap_assignments,
+    _OverlapTraceDescriptor,
+    _bucket_overlap_descriptors,
+    _build_overlap_descriptors,
 )
 
 
@@ -793,3 +799,326 @@ def test_trace_parallel_cupy_provider_matches_direct_backend_when_available() ->
             for cpu_component, gpu_component in zip(cpu_point, gpu_point, strict=True)
         )
         assert max_delta < 1.0e-4
+
+
+def test_overlap_descriptor_uses_same_neighborhood_completed_traces_as_priors() -> None:
+    request = FieldLineTraceRequest(
+        traces=(
+            FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1, source_index=0, pole="north", ring_index=0, seed_index=0),
+            FieldLineTraceSeed(seed=(0.2, 0.0, 0.0), direction=1, source_index=0, pole="north", ring_index=0, seed_index=1),
+            FieldLineTraceSeed(seed=(0.4, 0.0, 0.0), direction=1, source_index=0, pole="north", ring_index=1, seed_index=2),
+        ),
+        sources=(make_source(),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=12, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(FieldLineSink(center=(-0.7, 0.0, 0.0), radius=0.35, source_name="south"),),
+    )
+    states = [
+        _DynamicOverlapTraceState(
+            trace=request.traces[0],
+            raw_points=((0.0, 0.0, 0.0), (-0.1, 0.0, 0.0), (-0.2, 0.0, 0.0), (-0.3, 0.0, 0.0), (-0.4, 0.0, 0.0)),
+            visible_points=((0.0, 0.0, 0.0), (-0.1, 0.0, 0.0), (-0.2, 0.0, 0.0), (-0.3, 0.0, 0.0), (-0.4, 0.0, 0.0)),
+            remaining_steps=0,
+            stop_reason=FieldLineTraceStopReason.SINK,
+            finished=True,
+        ),
+        _DynamicOverlapTraceState(
+            trace=request.traces[1],
+            raw_points=((0.2, 0.0, 0.0), (0.15, 0.05, 0.0), (0.1, 0.1, 0.0)),
+            visible_points=((0.2, 0.0, 0.0), (0.15, 0.05, 0.0), (0.1, 0.1, 0.0)),
+            remaining_steps=8,
+        ),
+        _DynamicOverlapTraceState(
+            trace=request.traces[2],
+            raw_points=((0.4, 0.0, 0.0), (0.35, 0.0, 0.0), (0.3, 0.0, 0.0), (0.25, 0.0, 0.0), (0.2, 0.0, 0.0), (0.15, 0.0, 0.0), (0.1, 0.0, 0.0)),
+            visible_points=((0.4, 0.0, 0.0), (0.35, 0.0, 0.0), (0.3, 0.0, 0.0), (0.25, 0.0, 0.0), (0.2, 0.0, 0.0), (0.15, 0.0, 0.0), (0.1, 0.0, 0.0)),
+            remaining_steps=0,
+            stop_reason=FieldLineTraceStopReason.SINK,
+            finished=True,
+        ),
+    ]
+
+    descriptors = _build_overlap_descriptors(
+        survivor_indices=(1,),
+        states=states,
+        request=request,
+        use_neighbor_priors=True,
+    )
+
+    assert len(descriptors) == 1
+    assert descriptors[0].neighborhood_span == 1
+    assert descriptors[0].neighborhood_prior_steps == pytest.approx(4.0)
+
+
+def test_overlap_bucket_assignment_separates_finishing_dense_and_cpu_long_tail() -> None:
+    states = [
+        _DynamicOverlapTraceState(trace=FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1), raw_points=((0.0, 0.0, 0.0),), visible_points=((0.0, 0.0, 0.0),), remaining_steps=8),
+        _DynamicOverlapTraceState(trace=FieldLineTraceSeed(seed=(1.0, 0.0, 0.0), direction=1), raw_points=((1.0, 0.0, 0.0),), visible_points=((1.0, 0.0, 0.0),), remaining_steps=64, poor_shrinkage_count=4),
+        _DynamicOverlapTraceState(trace=FieldLineTraceSeed(seed=(2.0, 0.0, 0.0), direction=1), raw_points=((2.0, 0.0, 0.0),), visible_points=((2.0, 0.0, 0.0),), remaining_steps=32),
+        _DynamicOverlapTraceState(trace=FieldLineTraceSeed(seed=(3.0, 0.0, 0.0), direction=1), raw_points=((3.0, 0.0, 0.0),), visible_points=((3.0, 0.0, 0.0),), remaining_steps=32),
+    ]
+    descriptors = (
+        _OverlapTraceDescriptor(
+            trace_index=0,
+            current_step_count=8,
+            remaining_step_budget=8,
+            mean_turn_angle=0.3,
+            turn_angle_variance=0.02,
+            field_magnitude=1.0,
+            field_magnitude_trend=0.1,
+            curvature_estimate=0.6,
+            sink_approach_score=0.9,
+            current_sink_distance=0.2,
+            predicted_remaining_steps=6.0,
+            source_index=0,
+            pole="north",
+            ring_index=0,
+            seed_index=0,
+            neighborhood_prior_steps=None,
+            neighborhood_span=0,
+        ),
+        _OverlapTraceDescriptor(
+            trace_index=1,
+            current_step_count=16,
+            remaining_step_budget=64,
+            mean_turn_angle=0.01,
+            turn_angle_variance=0.25,
+            field_magnitude=0.1,
+            field_magnitude_trend=-0.05,
+            curvature_estimate=0.02,
+            sink_approach_score=-0.1,
+            current_sink_distance=5.0,
+            predicted_remaining_steps=80.0,
+            source_index=0,
+            pole="north",
+            ring_index=0,
+            seed_index=1,
+            neighborhood_prior_steps=None,
+            neighborhood_span=0,
+        ),
+        _OverlapTraceDescriptor(
+            trace_index=2,
+            current_step_count=12,
+            remaining_step_budget=32,
+            mean_turn_angle=0.08,
+            turn_angle_variance=0.02,
+            field_magnitude=0.4,
+            field_magnitude_trend=0.0,
+            curvature_estimate=0.08,
+            sink_approach_score=0.1,
+            current_sink_distance=2.0,
+            predicted_remaining_steps=18.0,
+            source_index=0,
+            pole="north",
+            ring_index=0,
+            seed_index=2,
+            neighborhood_prior_steps=None,
+            neighborhood_span=0,
+        ),
+        _OverlapTraceDescriptor(
+            trace_index=3,
+            current_step_count=13,
+            remaining_step_budget=32,
+            mean_turn_angle=0.09,
+            turn_angle_variance=0.02,
+            field_magnitude=0.45,
+            field_magnitude_trend=0.0,
+            curvature_estimate=0.09,
+            sink_approach_score=0.1,
+            current_sink_distance=2.1,
+            predicted_remaining_steps=19.0,
+            source_index=0,
+            pole="north",
+            ring_index=0,
+            seed_index=3,
+            neighborhood_prior_steps=None,
+            neighborhood_span=0,
+        ),
+    )
+
+    assignments = _bucket_overlap_descriptors(
+        descriptors=descriptors,
+        states=states,
+        min_bucket_traces=2,
+        max_bucket_spread=0.2,
+        sink_finish_score_threshold=0.75,
+        checkpoint_step_count=16,
+        long_tail_checkpoint_limit=4,
+    )
+
+    assert assignments.gpu_finishing == (0,)
+    assert assignments.cpu_sparse_long_tail == (1,)
+    assert assignments.gpu_dense == (2, 3)
+    assert assignments.defer_rebucket == ()
+
+
+def test_dynamic_overlap_backend_reserves_cpu_headroom_for_overlap_workers() -> None:
+    cpu_backend = ParallelFieldLineTraceBackend(max_workers=6)
+    backend = DynamicOverlapFieldLineTraceBackend(
+        cpu_backend=cpu_backend,
+        gpu_prefix_provider=FakeHybridPrefixProvider(),
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+        gpu_overlap_cpu_reserve_threads=2,
+    )
+    try:
+        assert getattr(backend.overlap_cpu_backend, "max_workers", None) == 4
+    finally:
+        backend.shutdown()
+
+    small_cpu_backend = ParallelFieldLineTraceBackend(max_workers=2)
+    small_backend = DynamicOverlapFieldLineTraceBackend(
+        cpu_backend=small_cpu_backend,
+        gpu_prefix_provider=FakeHybridPrefixProvider(),
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+        gpu_overlap_cpu_reserve_threads=2,
+    )
+    try:
+        assert getattr(small_backend.overlap_cpu_backend, "max_workers", None) == 1
+    finally:
+        small_backend.shutdown()
+
+
+def test_dynamic_overlap_backend_executes_without_overlap_metric_name_errors() -> None:
+    cpu_backend = FakeHybridCpuTailBackend()
+    gpu_prefix_provider = FakeHybridPrefixProvider()
+    backend = DynamicOverlapFieldLineTraceBackend(
+        cpu_backend=cpu_backend,
+        gpu_prefix_provider=gpu_prefix_provider,
+        acceleration_mode="GPU_PREFERRED",
+        min_gpu_traces=1,
+        min_gpu_step_samples=1,
+        warmup_prefix_steps=2,
+        checkpoint_step_count=2,
+    )
+    request = FieldLineTraceRequest(
+        traces=(
+            FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1),
+            FieldLineTraceSeed(seed=(1.0, 0.0, 0.0), direction=1),
+        ),
+        sources=(make_source(),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(),
+    )
+
+    try:
+        result = backend.trace_field_lines(request)
+        stats = backend.get_debug_stats()
+    finally:
+        backend.shutdown()
+
+    assert len(result.traces) == 2
+    assert len(gpu_prefix_provider.requests) >= 1
+    assert stats.gpu_request_count >= 1
+    assert stats.provider_metrics["overlap_warmup_trace_count"] == 2
+
+
+def test_limit_cpu_overlap_assignments_caps_cpu_handoff_and_keeps_overflow_on_gpu() -> None:
+    states = [
+        _DynamicOverlapTraceState(
+            trace=FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1),
+            raw_points=((0.0, 0.0, 0.0),),
+            visible_points=((0.0, 0.0, 0.0),),
+            remaining_steps=64,
+            poor_shrinkage_count=4,
+        ),
+        _DynamicOverlapTraceState(
+            trace=FieldLineTraceSeed(seed=(1.0, 0.0, 0.0), direction=1),
+            raw_points=((1.0, 0.0, 0.0),),
+            visible_points=((1.0, 0.0, 0.0),),
+            remaining_steps=64,
+            poor_shrinkage_count=3,
+        ),
+        _DynamicOverlapTraceState(
+            trace=FieldLineTraceSeed(seed=(2.0, 0.0, 0.0), direction=1),
+            raw_points=((2.0, 0.0, 0.0),),
+            visible_points=((2.0, 0.0, 0.0),),
+            remaining_steps=64,
+            poor_shrinkage_count=2,
+        ),
+    ]
+    descriptors = (
+        _OverlapTraceDescriptor(
+            trace_index=0,
+            current_step_count=8,
+            remaining_step_budget=64,
+            mean_turn_angle=0.01,
+            turn_angle_variance=0.25,
+            field_magnitude=0.1,
+            field_magnitude_trend=-0.05,
+            curvature_estimate=0.02,
+            sink_approach_score=-0.1,
+            current_sink_distance=5.0,
+            predicted_remaining_steps=80.0,
+            source_index=0,
+            pole="north",
+            ring_index=0,
+            seed_index=0,
+            neighborhood_prior_steps=None,
+            neighborhood_span=0,
+        ),
+        _OverlapTraceDescriptor(
+            trace_index=1,
+            current_step_count=8,
+            remaining_step_budget=64,
+            mean_turn_angle=0.01,
+            turn_angle_variance=0.22,
+            field_magnitude=0.1,
+            field_magnitude_trend=-0.05,
+            curvature_estimate=0.02,
+            sink_approach_score=-0.1,
+            current_sink_distance=5.0,
+            predicted_remaining_steps=70.0,
+            source_index=0,
+            pole="north",
+            ring_index=0,
+            seed_index=1,
+            neighborhood_prior_steps=None,
+            neighborhood_span=0,
+        ),
+        _OverlapTraceDescriptor(
+            trace_index=2,
+            current_step_count=8,
+            remaining_step_budget=64,
+            mean_turn_angle=0.01,
+            turn_angle_variance=0.2,
+            field_magnitude=0.1,
+            field_magnitude_trend=-0.05,
+            curvature_estimate=0.02,
+            sink_approach_score=-0.1,
+            current_sink_distance=5.0,
+            predicted_remaining_steps=65.0,
+            source_index=0,
+            pole="north",
+            ring_index=0,
+            seed_index=2,
+            neighborhood_prior_steps=None,
+            neighborhood_span=0,
+        ),
+    )
+    assignments = _bucket_overlap_descriptors(
+        descriptors=descriptors,
+        states=states,
+        min_bucket_traces=4,
+        max_bucket_spread=0.2,
+        sink_finish_score_threshold=0.75,
+        checkpoint_step_count=16,
+        long_tail_checkpoint_limit=4,
+    )
+
+    limited = _limit_cpu_overlap_assignments(
+        assignments=assignments,
+        descriptors=descriptors,
+        states=states,
+        cpu_assignment_cap=2,
+    )
+
+    assert limited.cpu_candidate_count == 3
+    assert limited.cpu_indices == (0, 1)
+    assert limited.cpu_overflow_to_gpu_count == 1
+    assert limited.gpu_indices == (2,)
+    assert limited.no_gpu_dense_bucket is True

@@ -11,6 +11,9 @@
 - use the new in-Blender benchmark sweep harness to gather paired CPU/AUTO/GPU
   histories from representative magnet layouts before changing more dispatch
   rules
+- use the new overlap metrics and benchmark fields to compare
+  `OVERLAP_DYNAMIC` against forced `TRACE_PARALLEL`, `TILED`, and `EPOCH`
+  on representative cached scenes before broadening `AUTO`
 - use the new provider-stage GPU timings to identify whether bridge-regime
   latency is currently dominated by CuPy import/context, source/sink packing,
   upload, allocation, sync waits, download, or Python host-record rebuilding
@@ -21,9 +24,12 @@
 - Tune sink placement so termination feels natural across different source sizes and separations
 - Compare the new outside-sandbox GPU benchmark data against real Blender interaction patterns so the next GPU work targets the right bottleneck
 - Use the corrected float32/raw-kernel GPU path plus the in-Blender benchmark sweep to decide where `AUTO`, `EPOCH`, and `HYBRID` should actually split in realistic cached scenes
+- Use the new dynamic overlap backend plus overlap checkpoint metrics to decide
+  where explicit mixed CPU/GPU execution actually helps and where epoch-only or
+  tiled GPU paths are still the better choice
 - Re-run the 120-magnet Blender benchmark after the new high-magnet `AUTO`
   retune and compare the updated auto choices against forced
-  `TRACE_PARALLEL` and forced `EPOCH`
+  `TRACE_PARALLEL`, forced `EPOCH`, and `OVERLAP_DYNAMIC`
 - Use the new last-build debug readout in Blender to confirm when interactive edits are really exercising GPU work versus just hitting the raw-trace cache
 - Decide what the second GPU provider path should look like so the adaptive backend is not CUDA-only in long-term shape
 - Make sure the next solver API work is shaped for future force/torque queries, not just field-line rendering
@@ -54,6 +60,12 @@
 - the CuPy path now has both trace-parallel and tiled field-summation providers behind the same adaptive backend seam
 - the CuPy path now also has an epoch-compaction provider that keeps a dense active frontier between short batches of GPU steps
 - the first hybrid GPU-prefix/CPU-tail backend now exists as a separate strategy for testing mixed CPU/GPU execution
+- the first true overlap mixed backend now exists as an explicit `OVERLAP_DYNAMIC`
+  strategy that warms traces on GPU, computes composite descriptors, and
+  overlaps GPU checkpoints with CPU long-tail completion
+- the first cooperative warp-per-trace GPU provider now exists for overlap-heavy
+  and high-magnet scenes, with warp-lane magnet splitting and register-space
+  vector reduction
 - the first unrestricted CuPy smoke test now matches the CPU trace reference to floating-point noise on this machine
 - the first multicore trace performance report now exists in [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
 - the regenerated outside-sandbox multicore trace report now shows the latest adaptive-backend build still scaling well, with 8 workers currently best at 1 magnet and 16 workers currently best at 4, 8, and effectively 32 magnets on this machine
@@ -68,6 +80,11 @@
   badly underperforming and `AUTO` over-preferring tiled/epoch GPU modes, so
   the auto selector is now retuned to prefer trace-parallel for high-magnet
   wide-frontier scenes and keep epoch compaction for deeper mid-band requests
+- the refreshed uncached GPU comparison report now includes
+  `GPU overlap dynamic`, which first beats CPU at 4 seeds/magnet for 4
+  magnets, 1 seed/magnet for 8 magnets, 32 seeds/magnet for 20 magnets, and 1
+  seed/magnet for 32 magnets, while still leaving tiled or epoch-only GPU
+  paths as the best options in several heavier uncached cases
 - compatible field-line previews now cache raw trace steps by stable logical trace id so max-step, seed-count, and sink changes can reuse or extend existing traces instead of retracing whole lines
 - source-affecting scene properties now explicitly invalidate the preview, and the depsgraph handler is filtered down to source-object transform and geometry changes
 - the incremental preview cache benchmark report now shows isolated rebuild timings, with cache hits around 3.1 ms, max-step reductions around 4.9 ms, and a one-seed increase in the 192-seed case around 6.1 ms
@@ -86,6 +103,9 @@
 - phase 4 is now in progress: the metrics panel also includes a benchmark
   sweep harness that runs repeated cold rebuilds from CSV-defined
   performance-setting lists on the current scene
+- phase 4 now also includes overlap-focused tuning support: overlap settings are
+  exposed in the UI, overlap build records export checkpoint and migration
+  metrics, and the benchmark sweep can now vary overlap-specific knobs
 
 ## Recommended V1 Scope
 
@@ -103,6 +123,9 @@
 - Decide which first regular non-tracing sampled-field hot path should be moved behind the batch field-evaluation seam
 - Decide which cache-aware dispatch inputs matter most for GPU selection after the current benchmark pass: trace count, max-step upper bounds, magnet count, ring-layout heuristics, or measured survivor prefixes
 - Decide whether the next GPU investment should be true concurrent CPU/GPU split execution, smarter survivor partitioning after the epoch pass, more aggressive sink culling, or some mix of them now that the lower-level field kernels are in place
+- Decide how `OVERLAP_DYNAMIC` should evolve after the first milestone: better
+  bucketing heuristics, broader cooperative-kernel use, or eventual `AUTO`
+  integration once the crossover story is clearer
 - Decide how provider selection should work once there is more than one GPU backend family available
 - Decide whether benchmark-run metadata should later become a first-class
   exported field beyond the current `benchmark:*` dirty-reason labels
@@ -122,7 +145,13 @@
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
 - Keep the adaptive CPU/GPU dispatch thresholds conservative until cached incremental benchmarks show a strong reason to move them
 - Compare `AUTO`, forced `EPOCH`, and forced `HYBRID` in representative cached Blender scenes before changing dispatch defaults again
+- Compare `OVERLAP_DYNAMIC` against forced `TRACE_PARALLEL`, forced `TILED`,
+  and forced `EPOCH` in representative cached Blender scenes before deciding
+  whether any part of the overlap policy belongs in `AUTO`
 - Decide whether the current tiled provider should stay as-is, gain shared-memory reuse later, or eventually be folded into a more explicit high-magnet kernel family
+- Decide whether the cooperative warp-per-trace provider should remain overlap-only
+  for now or also become a first-class standalone GPU strategy once its
+  crossover story is better measured
 - Preserve the existing raw-trace cache semantics so GPU work is requested only for truly new or extensible traces, not for already cached visible polylines
 
 ## Near-Term Testing Tasks
@@ -138,6 +167,9 @@
 - Add more benchmark scene families beyond the current circular stress arrangement
 - Add cache-aware GPU-vs-CPU benchmark cases that vary both uncached trace counts and magnet counts so dispatch thresholds are based on incremental work instead of total visible traces
 - Extend the GPU benchmark matrix with larger scenes once the next kernel iteration lands so trace-parallel vs tiled vs future kernels can be compared on the same report
+- Add follow-up overlap scheduler tests for descriptor updates, checkpoint
+  migrations, and cooperative-kernel correctness on real CuPy execution if the
+  overlap policy grows more dynamic
 - Add unrestricted GPU smoke/regression coverage that exercises the real CuPy provider instead of only mock dispatch tests
 - Add a Blender-side smoke test for field-line preview rebuild and draw registration
 

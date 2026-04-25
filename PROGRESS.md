@@ -21,6 +21,8 @@ The repository now contains:
 - an adaptive complete-trace backend that can keep small or high-magnet uncached jobs on the CPU while routing larger trace-heavy uncached jobs to an optional GPU provider
 - a first hybrid backend that runs a short GPU prefix and hands only the surviving traces to the CPU tail
 - optional CUDA/CuPy trace providers behind that adaptive backend, including trace-parallel, tiled, and epoch-compacted GPU strategies
+- an explicit `OVERLAP_DYNAMIC` backend that warms traces on the GPU, computes composite per-trace descriptors, rebuckets survivors, and overlaps GPU checkpoints with CPU long-tail completion
+- a first cooperative warp-per-trace GPU field-summation provider for overlap-heavy and high-magnet scenes
 - lower-level float32 CuPy raw-kernel hot paths for direct dipole summation and sink-hit testing, plus sync-light GPU tracing loops that no longer stop on weak-field checks
 - a GPU polyline viewport drawing path for field lines
 - a temporary four-phase milestone plan for UI restructuring, runtime metrics,
@@ -29,10 +31,11 @@ The repository now contains:
 - a structured field-line build-record history in runtime state, with selected-build foundations for later panel navigation and export
 - coarse preview-build timing buckets, active-trace raw-step summaries, and backend/provider timing diagnostics threaded through the current preview snapshot and debug box
 - a split `Magnetics` UI with dedicated visualization, magnet, performance, and metrics panels, plus nested collapsible performance/metrics subsections and build-history navigation
-- advanced dispatch, GPU Auto, GPU Epoch, and Hybrid tuning controls now exposed in Blender and wired through backend construction instead of staying at hardcoded defaults
+- advanced dispatch, GPU Auto, GPU Epoch, Hybrid, and GPU Overlap tuning controls now exposed in Blender and wired through backend construction instead of staying at hardcoded defaults
 - versioned JSON export for either the selected build or the full in-memory build history, directly from the metrics panel
 - an in-Blender benchmark sweep section that can run repeated cold rebuilds across CSV-defined performance-setting lists on the current magnet layout
 - a deeper GPU provider timing breakdown that splits hidden CuPy-provider latency into pack/upload/allocation/compute/download/host-marshaling stages, with those details now visible in both the metrics panel and exported build records
+- overlap-specific metrics and export fields for checkpoint survivors, bucket assignments, device migrations, reserved CPU worker count, and cooperative-kernel usage
 - unit-test and Blender-smoke-test scaffolding
 - benchmark scene descriptions plus multicore, GPU trace, and incremental-cache benchmark reports
 
@@ -59,6 +62,8 @@ The repository now contains:
 - Debug visibility matters for GPU tuning because cache hits and CPU fallbacks can otherwise look like "the GPU path is active" from the UI even when no uncached GPU work actually ran
 - The next GPU step after direct and tiled sampling is now an epoch-based provider that shrinks the active frontier between short batches of steps instead of rescanning the full request width every step
 - The first hybrid backend should use measured survivor state from a GPU prefix, not guessed ring behavior, before deciding what work the CPU needs to finish
+- The first true CPU/GPU overlap pass should live in a separate explicit strategy rather than hiding inside `AUTO` or replacing the earlier hybrid path outright
+- The overlap scheduler should treat curvature change as a rescheduling signal, not a physical stop condition, and should use a composite descriptor rather than curvature alone
 - The first GPU implementation should stay optional and provider-backed so CUDA can be the first accelerator without hard-coding the architecture to NVIDIA-only paths
 - Weak-field termination is no longer part of the trace behavior; traces now run until they hit a sink or exhaust their step budget, and the GPU path keeps field magnitudes only for future visualization-oriented use rather than as a stop condition
 - The preview can now trace from north poles, south poles, or both, with north seeds following the field toward south sinks and south seeds tracing in reverse toward north sinks when enabled
@@ -95,7 +100,7 @@ The repository now contains:
 - Seed rings need their own source-local orientation signature so rotations that move seeds can invalidate geometry without falsely invalidating the underlying field cache
 - The biggest post-cache regression turned out to be a redundant full-scene sink reclip on cold builds, not the worker trace backend itself
 - The refreshed incremental preview cache benchmark still shows the cache layer doing the intended work after the rotation-aware seed update: identical rebuilds take about 3.1 ms, max-step reductions about 4.9 ms, a one-seed increase in the 192-seed case about 6.1 ms, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
-- The most recent outside-sandbox multicore trace rerun on the current code now shows a flatter CPU scaling story: 8 workers are best at 1 and 32 magnets, 1 worker is best at 4 magnets, and 16 workers are best at 8 magnets on this machine
+- The most recent outside-sandbox multicore trace rerun on the current code still shows a mixed CPU scaling story: 20 workers are best at 1 and 32 magnets, while 4 workers are best at 4 and 8 magnets on this machine
 - For GPU planning, the real hot path is the uncached incremental trace work requested on a rebuild, not the full visible trace set already covered by the raw-trace cache
 - The actual extra steps a trace will need cannot be known before tracing, so dispatch planning should use max-possible extension bounds plus ring/layout heuristics rather than pretending those true lengths are available up front
 - A single GPU mapping is unlikely to fit every scene shape: high-trace / modest-magnet jobs suit trace-parallel kernels, while lower-trace / high-magnet jobs may need cooperative-per-trace or tiled trace-by-magnet kernels instead
@@ -108,6 +113,7 @@ The repository now contains:
 - Removing per-step weak-field checks and scalar `.item()` reductions eliminated the earlier sync-heavy bridge behavior; the next GPU decisions should be driven more by realistic cached Blender workloads and backend split policy than by low-level CuPy expression cleanup
 - A raw-kernel scalar-argument packing bug briefly produced impossible GPU trace paths; the fix now has direct CPU-vs-GPU regression coverage on real CuPy execution so future kernel refactors are less likely to slip through benchmark-only validation
 - The first large in-Blender 120-magnet benchmark history shows the current `HYBRID` path is not competitive, and it also shows that `AUTO` was over-preferring tiled/epoch GPU modes; the selector is now retuned to bias back toward trace-parallel in high-magnet wide-frontier scenes while reserving epoch compaction for deeper mid-band requests
+- The refreshed uncached GPU benchmark matrix now includes `GPU overlap dynamic`: it first beats CPU at 4 seeds/magnet for 4 magnets, at 1 seed/magnet for 8 magnets, at 32 seeds/magnet for 20 magnets, and at 1 seed/magnet for 32 magnets, while still leaving tiled or epoch-only GPU paths as the best options in several heavier uncached scenarios
 - Performance export is best built on the runtime history model itself so Blender save operators stay thin and the JSON schema can be unit-tested without depending on Blender imports
 - A practical phase-4 tuning loop benefits from generating benchmark histories inside Blender itself so one fixed scene arrangement can be swept across CPU/GPU settings without hand-running every rebuild
 
@@ -164,12 +170,19 @@ UI/performance instrumentation and tuning workflow:
 - phase 4 is now in progress: the metrics panel also includes a benchmark
   sweep harness so CSV-defined performance-setting lists can generate clean
   benchmark histories for export and later analysis
+- phase 4 now also includes overlap-focused tuning support: the Blender UI
+  exposes explicit overlap controls, exported build records carry overlap
+  checkpoint and migration metrics, and the benchmark sweep can vary those
+  overlap-specific knobs directly
 - the exported provider metrics and metrics panel now also break GPU-provider
   time down into CuPy import/context, source/sink packing and upload, device
   allocation, field sampling, sink-hit testing, explicit device sync waits,
   device download, and host record construction so CPU-vs-GPU bridge latency
   can be analyzed directly instead of only through one opaque GPU-time bucket
-- next: use those exported benchmark histories to choose the next backend step
+- next: use those exported benchmark histories to choose whether the next mixed
+  CPU/GPU investment should tune explicit overlap behavior, broaden the
+  cooperative kernel beyond overlap, or only later fold any of that policy
+  into `AUTO`
 - use the collected metrics to decide whether the next backend step after this
   milestone should be true overlap, smarter up-front partitioning, lower-level
   field summation, or some mix of them

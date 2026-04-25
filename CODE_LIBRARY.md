@@ -55,8 +55,9 @@ retired.
     - includes field-line tracing controls plus seed/sink placement controls
     - now includes a `field_line_worker_count` control for complete trace jobs
     - now includes a `field_line_acceleration_mode` control so uncached trace work can stay on CPU, choose automatically, or prefer the optional GPU backend
-    - now includes a `field_line_gpu_strategy` control so GPU work can auto-select or force the trace-parallel/tiled/epoch/hybrid path
-    - now includes advanced dispatch, GPU Auto, GPU Epoch, and Hybrid tuning controls so the current backend thresholds no longer stay hardcoded in the UI layer
+    - now includes a `field_line_gpu_strategy` control so GPU work can auto-select or force the trace-parallel/tiled/epoch/hybrid/overlap path
+    - now includes advanced dispatch, GPU Auto, GPU Epoch, Hybrid, and GPU Overlap tuning controls so the current backend thresholds no longer stay hardcoded in the UI layer
+    - overlap controls now also include a per-checkpoint CPU handoff multiplier so long-tail routing cannot dump an entire survivor frontier onto CPU in one checkpoint
     - now includes CSV-backed benchmark sweep fields for both trace-workload variants (`Max Seeds`, `Max Steps`, `Step Size`, quality) and CPU/AUTO/GPU performance runs on the current scene layout
     - seed controls now include max-seed budget mode, north/south/both pole selection, offset, radius start/end, north/south seed angles, ring distribution mode, max seeds per ring, explicit ring count, and per-ring style data
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings
@@ -66,14 +67,15 @@ retired.
   - `unregister_properties()`: removes attached property groups
 - [magnetic_sandbox/operators.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/operators.py)
   - `_request_preview_refresh()`: marks preview dirty and optionally rebuilds
-  - `_benchmark_raw_values()`, `_benchmark_baseline_values()`, `_apply_benchmark_case()`: small helpers for the in-Blender benchmark sweep operator
+  - `_benchmark_raw_values()`, `_benchmark_baseline_values()`: small helpers for the in-Blender benchmark sweep operator
   - `MAGNETIC_SANDBOX_OT_mark_active_as_magnet`: tags the active object as a source
   - `MAGNETIC_SANDBOX_OT_unmark_active_as_magnet`: removes source tagging
   - `MAGNETIC_SANDBOX_OT_refresh_field`: manual cold-rebuild operator that clears the preview trace cache before rebuilding
   - `MAGNETIC_SANDBOX_OT_metric_help`: tooltip-backed no-op operator used to attach hover explanations to performance metrics rows
     - now also documents the provider-stage GPU timing keys used to explain hidden CuPy-provider latency, including the newer direction-normalization rows after weak-field termination was removed
+    - now also documents overlap warmup, checkpoint, bucket, migration, CPU-cap, CPU-overflow, and cooperative-kernel usage metrics
   - `MAGNETIC_SANDBOX_OT_select_previous_build` / `MAGNETIC_SANDBOX_OT_select_next_build`: navigate the in-memory performance-history selection without rebuilding the field
-  - `MAGNETIC_SANDBOX_OT_run_benchmark_tests`: clears transient build history and runs a CSV-defined series of cold rebuilds on the current scene
+  - `MAGNETIC_SANDBOX_OT_run_benchmark_tests`: clears transient build history and runs a CSV-defined series of cold rebuilds on the current scene using temporary benchmark-only setting overrides instead of mutating the live UI properties
   - `MAGNETIC_SANDBOX_OT_export_selected_build` / `MAGNETIC_SANDBOX_OT_export_build_history`: Blender file-export operators for the selected build record or the full in-memory history
 - [magnetic_sandbox/panels.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/panels.py)
   - `VIEW3D_PT_magnetic_sandbox`: top-level shell panel in the `Magnetics` sidebar
@@ -82,21 +84,23 @@ retired.
   - `VIEW3D_PT_magnetic_sandbox_visualization_seed_sink_settings`: seed and sink settings subsection
   - `VIEW3D_PT_magnetic_sandbox_visualization_ring_styles`: ring styles subsection
   - `VIEW3D_PT_magnetic_sandbox_active_object`: magnet controls section for the active object
-  - `VIEW3D_PT_magnetic_sandbox_performance`: performance settings parent panel, with nested dispatch/GPU Auto/GPU Epoch/Hybrid subsections
+  - `VIEW3D_PT_magnetic_sandbox_performance`: performance settings parent panel, with nested dispatch/GPU Auto/GPU Epoch/Hybrid/GPU Overlap subsections
   - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with build-history navigation plus export buttons for the selected build or full history
   - `VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider`: detailed GPU provider staging metrics for pack/upload/allocation/compute/download/host-marshaling analysis
     - now shows direction-normalization timings instead of the old weak-field mask timings
+  - `VIEW3D_PT_magnetic_sandbox_metrics_overlap_stats`: overlap-focused metrics for checkpoint survivors, bucket assignments, device migrations, CPU worker reservation, and cooperative-kernel usage
   - `VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep`: benchmark harness subpanel for CSV-defined cold rebuild sweeps on the current scene
 - [magnetic_sandbox/benchmark_sweep.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/benchmark_sweep.py)
   - `BenchmarkSweepConfig`: parsed benchmark CSV settings from the Blender UI
   - `BenchmarkSweepCase`: one labeled benchmark case with concrete scene-setting overrides
   - `parse_benchmark_sweep_config()`: validates and deduplicates comma-separated benchmark lists
-  - `build_benchmark_sweep_cases()`: expands workload-side variants (`quality`, `Max Seeds`, `Max Steps`, `Step Size`) and then applies practical CPU/AUTO/GPU sweeps to each without a full unbounded Cartesian explosion
+  - `build_benchmark_sweep_cases()`: expands workload-side variants (`quality`, `Max Seeds`, `Max Steps`, `Step Size`) and then applies practical CPU/AUTO/GPU sweeps, including overlap-specific tuning lists, to each without a full unbounded Cartesian explosion
 - [magnetic_sandbox/handlers.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/handlers.py)
   - `magnetic_sandbox_load_post()`: clears transient preview state on file load
   - `magnetic_sandbox_depsgraph_update_post()`: marks preview dirty only for relevant source-object transform and geometry changes
 - [magnetic_sandbox/runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/runtime.py)
   - `FieldLinePreviewBuildRecord`: structured runtime record for one preview rebuild, used as the foundation for later history navigation and export
+    - now also includes `overlap_stats` for warmup, checkpoint, bucket, migration, CPU handoff cap, and cooperative-kernel metrics
   - `RuntimeState`: transient dirty flags, preview snapshot cache, trace-cache state, trace-backend instance cache, and recent field-line build history
   - `invalidate_field_line_preview_cache()`: clears the reusable preview snapshot/trace cache without dropping recorded build-history entries
   - `build_field_line_export_payload()` / `serialize_field_line_export_payload()`: reusable versioned JSON export helpers for build-history data
@@ -150,9 +154,12 @@ retired.
   - `ParallelFieldLineTraceBackend`: worker-process backend for multicore complete-trace execution
   - `AdaptiveFieldLineTraceBackend`: cache-aware dispatch backend that keeps complete trace requests on CPU or routes them to an optional GPU provider based on acceleration mode and conservative request heuristics
   - `HybridPrefixFieldLineTraceBackend`: hybrid backend that runs a short GPU prefix, then continues only surviving traces on the CPU and stitches the results together
+  - `DynamicOverlapFieldLineTraceBackend`: mixed CPU/GPU backend that warms traces on GPU, computes composite descriptors, rebuckets survivors, overlaps GPU checkpoints with CPU long-tail work, and records overlap metrics for UI/export
+    - now also caps per-checkpoint CPU long-tail handoff volume and keeps overflow traces on the GPU side until later checkpoints
   - `TraceParallelCuPyFieldLineTraceProvider`: CuPy strategy that sums every magnet against every active trace directly
   - `TiledCuPyFieldLineTraceProvider`: CuPy strategy that accumulates magnet contributions in source tiles for higher-magnet-count requests
   - `EpochCompactionCuPyFieldLineTraceProvider`: CuPy strategy that traces in short epochs and compacts surviving traces between epochs while still choosing direct or tiled summation internally
+  - `CooperativeEpochCompactionCuPyFieldLineTraceProvider`: epoch provider variant that uses a cooperative warp-per-trace field-summation kernel for overlap-heavy or high-magnet scenes
   - `CuPyFieldLineTraceProvider`: auto-selecting CuPy strategy wrapper used by the adaptive backend
     - now keeps provider-side timing/count/byte metrics for hidden GPU-call stages and reports metrics from the actual last-selected concrete provider instead of re-guessing by provider name
     - now defaults to `float32` and sits on top of lower-level rsqrt-based raw kernels for dipole field summation and sink-hit testing instead of the earlier expression-heavy CuPy path
@@ -169,6 +176,7 @@ retired.
   - `FieldLinePreviewTraceStats`: active-trace raw-step and stop-reason summary for the current preview
   - `FieldLinePreviewTraceId`: stable logical trace id used to cache traces independently of floating-point seed keys
   - `FieldLinePreviewTraceCache`: stable-id raw trace, visible polyline, and flattened-geometry cache for compatible preview rebuilds
+  - cached preview trace entries now preserve source/pole/ring metadata so later overlap scheduling can use the same logical trace identity for neighborhood-aware heuristics
   - `FieldLineSink`: heuristic sink sphere used for early field-line termination
   - `build_cached_field_line_preview()`: incremental preview builder that appends new seed traces, extends reusable traces, selectively retraces only moved seeds on compatible layout changes, reuses compatible geometry prefixes, and now also returns grouped draw colors for the viewport
   - `build_field_line_preview_geometry()`: one-shot wrapper around the cached preview builder
@@ -197,7 +205,7 @@ retired.
   - `rebuild_field_line_preview()`: rebuilds the current preview snapshot, records a structured build-history entry, and preserves grouped GPU batches when both the cached geometry object and draw groups are unchanged
   - `build_field_line_settings()`: translates scene settings into solver settings
   - `build_field_line_preview_parameters()`: translates scene settings into seed/sink heuristics, including pole selection, seed-budget mode, and ring-style entries
-  - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings, now including the advanced dispatch/GPU Auto/GPU Epoch/Hybrid tuning controls
+  - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings, now including the advanced dispatch/GPU Auto/GPU Epoch/Hybrid/GPU Overlap tuning controls
   - `request_field_line_redraw()`: tags all 3D viewports for redraw
 
 ## Tests And Benchmarks
@@ -211,6 +219,7 @@ retired.
 - [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
   - unit tests for the complete-trace backend seam, preview integration, and phase-1 backend timing/provider metrics
   - now also includes a real CuPy-vs-direct-backend regression check that compares actual GPU-traced raw points against the CPU reference when GPU execution is available
+  - now also includes overlap descriptor, bucket-assignment, and overlap CPU worker-reservation coverage
 - [tests/unit/test_runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_runtime.py)
   - unit tests for the phase-1 runtime build-history foundation plus the phase-3 JSON export schema and serialization helpers
 - [tests/unit/test_benchmark_sweep.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_benchmark_sweep.py)
@@ -235,6 +244,7 @@ retired.
   - writes the current report to [magsim_multicore_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_multicore_perf_tests.md)
 - [benchmarks/gpu_trace.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/gpu_trace.py)
   - reusable helpers for uncached CPU-vs-GPU trace benchmarks built from real preview-style trace requests
+  - now benchmarks `GPU overlap dynamic` alongside trace-parallel, tiled, epoch, hybrid, and CPU baselines
   - writes the current report to [magsim_gpu_trace_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_gpu_trace_perf_tests.md)
 - [benchmarks/incremental_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/incremental_preview_cache.py)
   - reusable helpers for benchmarking cache-hit and incremental preview rebuild cases

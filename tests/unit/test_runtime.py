@@ -14,6 +14,7 @@ def test_runtime_state_appends_and_selects_latest_build_record() -> None:
         trace_backend_stats={"backend_name": "ParallelFieldLineTraceBackend"},
         trace_stats={"total_raw_step_count": 20},
         epoch_stats={},
+        overlap_stats={},
     )
 
     assert record.build_id == 1
@@ -35,6 +36,7 @@ def test_runtime_state_history_navigation_moves_across_records() -> None:
             trace_backend_stats={},
             trace_stats={},
             epoch_stats={},
+            overlap_stats={},
         )
 
     assert state.selected_field_line_build is not None
@@ -62,6 +64,7 @@ def test_runtime_state_history_limit_discards_oldest_records() -> None:
             trace_backend_stats={},
             trace_stats={},
             epoch_stats={},
+            overlap_stats={},
         )
 
     assert [record.build_id for record in state.field_line_build_history] == [2, 3]
@@ -80,6 +83,7 @@ def test_runtime_state_clear_all_resets_build_history() -> None:
         trace_backend_stats={},
         trace_stats={},
         epoch_stats={},
+        overlap_stats={},
     )
 
     state.clear_all()
@@ -102,6 +106,7 @@ def test_runtime_state_can_invalidate_preview_cache_without_dropping_history() -
         trace_backend_stats={},
         trace_stats={},
         epoch_stats={},
+        overlap_stats={},
     )
 
     state.invalidate_field_line_preview_cache()
@@ -123,6 +128,7 @@ def test_runtime_state_can_build_selected_build_export_payload() -> None:
             trace_backend_stats={"cpu_request_count": index + 2},
             trace_stats={"total_raw_step_count": 20 + index},
             epoch_stats={"epoch_count": index},
+            overlap_stats={"checkpoint_count": index},
         )
 
     state.select_previous_field_line_build()
@@ -140,6 +146,7 @@ def test_runtime_state_can_build_selected_build_export_payload() -> None:
     assert len(payload["builds"]) == 1
     assert payload["builds"][0]["build_id"] == 1
     assert payload["builds"][0]["diagnostics"]["trace_path"] == "path-0"
+    assert payload["builds"][0]["overlap_stats"]["checkpoint_count"] == 0
 
 
 def test_runtime_state_can_build_full_history_export_payload() -> None:
@@ -154,6 +161,7 @@ def test_runtime_state_can_build_full_history_export_payload() -> None:
             trace_backend_stats={},
             trace_stats={},
             epoch_stats={},
+            overlap_stats={},
         )
 
     payload = state.build_field_line_export_payload(selected_only=False)
@@ -175,6 +183,7 @@ def test_runtime_export_payload_serialization_round_trips_as_json() -> None:
         trace_backend_stats={"cpu_request_count": 1},
         trace_stats={"total_raw_step_count": 20},
         epoch_stats={},
+        overlap_stats={},
     )
 
     serialized = serialize_field_line_export_payload(

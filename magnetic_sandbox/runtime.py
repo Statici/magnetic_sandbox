@@ -85,6 +85,7 @@ class FieldLinePreviewBuildRecord:
     trace_backend_stats: dict[str, Any] = field(default_factory=dict)
     trace_stats: dict[str, Any] = field(default_factory=dict)
     epoch_stats: dict[str, Any] = field(default_factory=dict)
+    overlap_stats: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-friendly view of this record."""
@@ -101,6 +102,7 @@ class FieldLinePreviewBuildRecord:
             "trace_backend_stats": dict(self.trace_backend_stats),
             "trace_stats": dict(self.trace_stats),
             "epoch_stats": dict(self.epoch_stats),
+            "overlap_stats": dict(self.overlap_stats),
         }
 
 
@@ -184,6 +186,7 @@ class RuntimeState:
         trace_backend_stats: dict[str, Any],
         trace_stats: dict[str, Any],
         epoch_stats: dict[str, Any],
+        overlap_stats: dict[str, Any],
     ) -> FieldLinePreviewBuildRecord:
         """Append one build-history entry and select it."""
         record = FieldLinePreviewBuildRecord(
@@ -199,6 +202,7 @@ class RuntimeState:
             trace_backend_stats=dict(trace_backend_stats),
             trace_stats=dict(trace_stats),
             epoch_stats=dict(epoch_stats),
+            overlap_stats=dict(overlap_stats),
         )
         self._next_field_line_build_id += 1
         self.field_line_build_history.append(record)

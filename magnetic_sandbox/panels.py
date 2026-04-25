@@ -406,6 +406,37 @@ class VIEW3D_PT_magnetic_sandbox_performance_hybrid(Panel):
         gpu_controls.prop(scene_settings, "field_line_gpu_hybrid_prefix_step_count")
 
 
+class VIEW3D_PT_magnetic_sandbox_performance_overlap(Panel):
+    """Controls for the dynamic CPU/GPU overlap scheduler."""
+
+    bl_label = "GPU Overlap"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_performance_overlap"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_performance"
+    bl_order = 35
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.use_property_split = True
+        gpu_controls = layout.column()
+        gpu_controls.enabled = scene_settings.field_line_acceleration_mode != "CPU_ONLY"
+        gpu_controls.prop(scene_settings, "field_line_gpu_overlap_warmup_prefix_steps")
+        gpu_controls.prop(scene_settings, "field_line_gpu_overlap_checkpoint_step_count")
+        gpu_controls.prop(scene_settings, "field_line_gpu_overlap_min_bucket_traces")
+        gpu_controls.prop(scene_settings, "field_line_gpu_overlap_max_bucket_spread")
+        gpu_controls.prop(scene_settings, "field_line_gpu_overlap_sink_finish_score_threshold")
+        gpu_controls.prop(scene_settings, "field_line_gpu_overlap_long_tail_checkpoint_limit")
+        gpu_controls.prop(scene_settings, "field_line_gpu_overlap_cpu_reserve_threads")
+        gpu_controls.prop(scene_settings, "field_line_gpu_overlap_cpu_assignment_multiplier")
+        gpu_controls.prop(scene_settings, "field_line_gpu_overlap_enable_neighbor_priors")
+        gpu_controls.prop(scene_settings, "field_line_gpu_overlap_enable_cooperative_kernel")
+
+
 class VIEW3D_PT_magnetic_sandbox_metrics(Panel):
     """Summary view of the selected field-line build record."""
 
@@ -806,6 +837,106 @@ class VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider(_MetricsSubpanel):
         )
 
 
+class VIEW3D_PT_magnetic_sandbox_metrics_overlap_stats(_MetricsSubpanel):
+    """Dynamic overlap scheduling metrics for the selected build record."""
+
+    bl_label = "Overlap Statistics"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_metrics_overlap_stats"
+    bl_order = 46
+
+    def draw(self, context: bpy.types.Context) -> None:
+        del context
+        layout = self.layout
+        record = _selected_build_record()
+        if record is None:
+            _draw_no_build_message(layout)
+            return
+
+        overlap_stats = getattr(record, "overlap_stats", {}) or {}
+        if int(overlap_stats.get("checkpoint_count", 0) or 0) <= 0:
+            layout.label(text="No dynamic overlap metrics were recorded for this build.")
+            return
+
+        layout.use_property_split = True
+        _draw_metric_row(layout, "Checkpoint Count", overlap_stats.get("checkpoint_count", 0), "overlap_checkpoint_count")
+        _draw_metric_row(layout, "CPU Worker Cap", overlap_stats.get("cpu_worker_cap", 0), "overlap_cpu_worker_cap")
+        _draw_metric_row(
+            layout,
+            "Warmup Traces",
+            overlap_stats.get("warmup_trace_count", 0),
+            "overlap_warmup_trace_count",
+        )
+        _draw_metric_row(
+            layout,
+            "Warmup Finished",
+            overlap_stats.get("warmup_finished_trace_count", 0),
+            "overlap_warmup_finished_trace_count",
+        )
+        _draw_metric_row(
+            layout,
+            "Warmup Survivors",
+            overlap_stats.get("warmup_survivor_trace_count", 0),
+            "overlap_warmup_survivor_trace_count",
+        )
+        _draw_metric_row(
+            layout,
+            "Post-Warmup GPU",
+            overlap_stats.get("post_warmup_gpu_assignment_count", 0),
+            "overlap_post_warmup_gpu_assignment_count",
+        )
+        _draw_metric_row(
+            layout,
+            "Post-Warmup CPU",
+            overlap_stats.get("post_warmup_cpu_assignment_count", 0),
+            "overlap_post_warmup_cpu_assignment_count",
+        )
+        _draw_metric_row(
+            layout,
+            "CPU Assign Multiplier",
+            overlap_stats.get("cpu_assignment_multiplier", 0),
+            "overlap_cpu_assignment_multiplier",
+        )
+        _draw_metric_row(
+            layout,
+            "Neighbor Priors",
+            "Enabled" if overlap_stats.get("neighbor_priors_enabled") else "Disabled",
+            "overlap_neighbor_priors_enabled",
+        )
+        _draw_metric_row(
+            layout,
+            "Cooperative Kernel",
+            "Enabled" if overlap_stats.get("cooperative_kernel_enabled") else "Disabled",
+            "overlap_cooperative_kernel_enabled",
+        )
+        _draw_metric_row(
+            layout,
+            "Cooperative Uses",
+            overlap_stats.get("cooperative_kernel_usage_count", 0),
+            "cooperative_kernel_usage_count",
+        )
+        for label, key, tooltip in (
+            ("Checkpoint Survivors", "checkpoint_survivor_counts", "overlap_checkpoint_survivor_counts"),
+            ("GPU Assignments", "gpu_assignment_counts", "overlap_gpu_assignment_counts"),
+            ("CPU Assignments", "cpu_assignment_counts", "overlap_cpu_assignment_counts"),
+            ("Deferred", "defer_assignment_counts", "overlap_defer_assignment_counts"),
+            ("GPU Finishing", "gpu_finishing_assignment_counts", "overlap_gpu_finishing_assignment_counts"),
+            ("GPU Dense", "gpu_dense_assignment_counts", "overlap_gpu_dense_assignment_counts"),
+            ("CPU Candidates", "cpu_candidate_counts", "overlap_cpu_candidate_counts"),
+            ("CPU Overflow->GPU", "cpu_overflow_to_gpu_counts", "overlap_cpu_overflow_to_gpu_counts"),
+            ("No Dense Bucket", "no_gpu_dense_bucket_flags", "overlap_no_gpu_dense_bucket_flags"),
+            ("GPU Finished", "gpu_finished_counts", "overlap_gpu_finished_trace_counts"),
+            ("CPU Finished", "cpu_finished_counts", "overlap_cpu_finished_trace_counts"),
+            ("GPU->CPU", "gpu_to_cpu_migration_counts", "overlap_gpu_to_cpu_migration_counts"),
+            ("CPU->GPU", "cpu_to_gpu_migration_counts", "overlap_cpu_to_gpu_migration_counts"),
+            ("Bucket Spread", "bucket_spread_values", "overlap_bucket_spread_values"),
+            ("Bucket Remaining", "bucket_mean_predicted_remaining", "overlap_bucket_mean_predicted_remaining"),
+            ("Bucket Coherence", "bucket_coherence_scores", "overlap_bucket_coherence_scores"),
+        ):
+            values = ", ".join(str(value) for value in overlap_stats.get(key, ()) or ())
+            if values:
+                _draw_metric_row(layout, label, values, tooltip)
+
+
 class VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep(Panel):
     """Manual benchmark harness for repeated cold rebuilds on the current scene."""
 
@@ -862,6 +993,16 @@ class VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep(Panel):
         gpu_box.prop(scene_settings, "field_line_benchmark_tiled_magnet_thresholds_csv")
         gpu_box.prop(scene_settings, "field_line_benchmark_tile_sizes_csv")
         gpu_box.prop(scene_settings, "field_line_benchmark_hybrid_prefix_step_counts_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_overlap_warmup_prefix_steps_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_overlap_checkpoint_step_counts_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_overlap_min_bucket_traces_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_overlap_max_bucket_spread_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_overlap_sink_finish_thresholds_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_overlap_long_tail_limits_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_overlap_cpu_reserve_threads_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_overlap_cpu_assignment_multipliers_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_overlap_enable_neighbor_priors_csv")
+        gpu_box.prop(scene_settings, "field_line_benchmark_overlap_enable_cooperative_kernel_csv")
 
         layout.operator("magnetic_sandbox.run_benchmark_tests", icon="PLAY")
 
@@ -878,11 +1019,13 @@ CLASSES = (
     VIEW3D_PT_magnetic_sandbox_performance_gpu_auto,
     VIEW3D_PT_magnetic_sandbox_performance_gpu_epoch,
     VIEW3D_PT_magnetic_sandbox_performance_hybrid,
+    VIEW3D_PT_magnetic_sandbox_performance_overlap,
     VIEW3D_PT_magnetic_sandbox_metrics,
     VIEW3D_PT_magnetic_sandbox_metrics_diagnostics,
     VIEW3D_PT_magnetic_sandbox_metrics_timings,
     VIEW3D_PT_magnetic_sandbox_metrics_trace_stats,
     VIEW3D_PT_magnetic_sandbox_metrics_epoch_stats,
     VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider,
+    VIEW3D_PT_magnetic_sandbox_metrics_overlap_stats,
     VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep,
 )
