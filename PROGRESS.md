@@ -21,6 +21,7 @@ The repository now contains:
 - an adaptive complete-trace backend that can keep small or high-magnet uncached jobs on the CPU while routing larger trace-heavy uncached jobs to an optional GPU provider
 - a first hybrid backend that runs a short GPU prefix and hands only the surviving traces to the CPU tail
 - optional CUDA/CuPy trace providers behind that adaptive backend, including trace-parallel, tiled, and epoch-compacted GPU strategies
+- lower-level float32 CuPy raw-kernel hot paths for direct dipole summation and sink-hit testing, plus sync-light GPU tracing loops that no longer stop on weak-field checks
 - a GPU polyline viewport drawing path for field lines
 - a temporary four-phase milestone plan for UI restructuring, runtime metrics,
   and performance-data export in
@@ -59,6 +60,7 @@ The repository now contains:
 - The next GPU step after direct and tiled sampling is now an epoch-based provider that shrinks the active frontier between short batches of steps instead of rescanning the full request width every step
 - The first hybrid backend should use measured survivor state from a GPU prefix, not guessed ring behavior, before deciding what work the CPU needs to finish
 - The first GPU implementation should stay optional and provider-backed so CUDA can be the first accelerator without hard-coding the architecture to NVIDIA-only paths
+- Weak-field termination is no longer part of the trace behavior; traces now run until they hit a sink or exhaust their step budget, and the GPU path keeps field magnitudes only for future visualization-oriented use rather than as a stop condition
 - The preview can now trace from north poles, south poles, or both, with north seeds following the field toward south sinks and south seeds tracing in reverse toward north sinks when enabled
 - Seed offset, sink offset, and sink radius are now configurable in the Blender UI
 - Seed ring behavior now supports configurable start/end radii and max seeds per ring
@@ -93,7 +95,7 @@ The repository now contains:
 - Seed rings need their own source-local orientation signature so rotations that move seeds can invalidate geometry without falsely invalidating the underlying field cache
 - The biggest post-cache regression turned out to be a redundant full-scene sink reclip on cold builds, not the worker trace backend itself
 - The refreshed incremental preview cache benchmark still shows the cache layer doing the intended work after the rotation-aware seed update: identical rebuilds take about 3.1 ms, max-step reductions about 4.9 ms, a one-seed increase in the 192-seed case about 6.1 ms, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
-- The most recent outside-sandbox multicore trace rerun still shows strong scaling after the hybrid-backend update: 8 workers are best at 1 magnet at about 1.74x vs 1 worker, 16 workers are best at 4 magnets at about 2.90x and 8 magnets at about 4.93x, and 16 workers are effectively tied with 20 workers at 32 magnets at about 7.01x
+- The most recent outside-sandbox multicore trace rerun on the current code now shows a flatter CPU scaling story: 8 workers are best at 1 and 32 magnets, 1 worker is best at 4 magnets, and 16 workers are best at 8 magnets on this machine
 - For GPU planning, the real hot path is the uncached incremental trace work requested on a rebuild, not the full visible trace set already covered by the raw-trace cache
 - The actual extra steps a trace will need cannot be known before tracing, so dispatch planning should use max-possible extension bounds plus ring/layout heuristics rather than pretending those true lengths are available up front
 - A single GPU mapping is unlikely to fit every scene shape: high-trace / modest-magnet jobs suit trace-parallel kernels, while lower-trace / high-magnet jobs may need cooperative-per-trace or tiled trace-by-magnet kernels instead
@@ -102,6 +104,9 @@ The repository now contains:
 - The old 256-magnet AUTO GPU cutoff turned out to be stale once the tiled provider landed, so AUTO no longer rejects large magnet counts on that heuristic alone and the debug readout now records the actual dispatch reason instead
 - The epoch-compaction GPU provider now moves the crossover earlier than the non-compacting GPU paths in the current benchmark matrix: it first beats the 20-worker CPU baseline at 32 magnets and 20 seeds per magnet, and it reaches about 1.72x at 32 magnets and 32 seeds per magnet
 - The first hybrid GPU-prefix/CPU-tail backend is a useful architecture check, but in the current benchmark matrix it still loses to pure `GPU Epoch` in the heaviest measured cases even though it is much better than the pure GPU strategies in the lighter scenes
+- The corrected float32/raw-kernel GPU report is more conservative than the broken intermediate run: in the current outside-sandbox matrix, `GPU Epoch` first beats the 20-worker CPU baseline at 20 magnets and 20 seeds/magnet, `GPU Hybrid` first beats it at 20 magnets and 32 seeds/magnet, and `GPU trace-parallel` first beats it at 32 magnets and 20 seeds/magnet
+- Removing per-step weak-field checks and scalar `.item()` reductions eliminated the earlier sync-heavy bridge behavior; the next GPU decisions should be driven more by realistic cached Blender workloads and backend split policy than by low-level CuPy expression cleanup
+- A raw-kernel scalar-argument packing bug briefly produced impossible GPU trace paths; the fix now has direct CPU-vs-GPU regression coverage on real CuPy execution so future kernel refactors are less likely to slip through benchmark-only validation
 - Performance export is best built on the runtime history model itself so Blender save operators stay thin and the JSON schema can be unit-tested without depending on Blender imports
 - A practical phase-4 tuning loop benefits from generating benchmark histories inside Blender itself so one fixed scene arrangement can be swept across CPU/GPU settings without hand-running every rebuild
 
@@ -170,7 +175,7 @@ UI/performance instrumentation and tuning workflow:
 
 Later GPU trace refinement:
 
-- profile the current CuPy trace-parallel, tiled, epoch, and hybrid providers against larger uncached workloads before deciding whether a lower-level shared-memory kernel or true concurrent CPU/GPU split execution is the better next step
+- use the new float32/raw-kernel GPU baseline to decide whether the next backend step should be true concurrent CPU/GPU split execution, smarter survivor partitioning, or more aggressive sink-culling work
 - keep unrestricted GPU smoke and regression coverage in place so provider changes are validated on real hardware rather than only in sandbox-skipped tests
 - decide whether the next GPU gain should come from better magnet reuse inside one field-summation kernel, true concurrent CPU/GPU split execution, or both
 - keep the provider seam ready for future non-CUDA GPU backends without forcing the current CUDA path to be the last word in the architecture

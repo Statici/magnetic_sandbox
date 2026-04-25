@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any, Protocol
 
+import numpy
+
 from .backend import FieldEvaluationOptions
 from .dipole import MU0_OVER_4PI, aggregate_dipole_field_at_point
 from .field_lines import (
@@ -187,8 +189,11 @@ class _PartialFieldLineTraceRecord:
 
 
 _TRACE_STOP_REASON_MAX_STEPS = 0
-_TRACE_STOP_REASON_WEAK_FIELD = 1
-_TRACE_STOP_REASON_SINK = 2
+_TRACE_STOP_REASON_SINK = 1
+
+_CUDA_TRACE_KERNEL_THREADS = 256
+_CUDA_FIELD_KERNEL_CACHE: dict[tuple[str, str], Any] = {}
+_CUDA_SINK_KERNEL_CACHE: dict[tuple[str, str], Any] = {}
 
 
 class DirectFieldLineTraceBackend:
@@ -850,9 +855,10 @@ class _BaseCuPyFieldLineTraceProvider:
 
     provider_name = "CuPyCUDA.Base"
 
-    def __init__(self, dtype_name: str = "float64") -> None:
+    def __init__(self, dtype_name: str = "float32") -> None:
         self.dtype_name = dtype_name
         self._cupy = None
+        self._cupyx = None
         self._availability_checked = False
         self._available = False
         self._availability_error: str | None = None
@@ -989,6 +995,17 @@ class _BaseCuPyFieldLineTraceProvider:
         self._cupy = cupy
         return cupy
 
+    def _import_cupyx(self):
+        if self._cupyx is not None:
+            return self._cupyx
+
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="CUDA path could not be detected.*")
+            import cupyx
+
+        self._cupyx = cupyx
+        return cupyx
+
     def _pack_sources(self, cupy, sources: tuple[MagnetSource, ...], dtype) -> _PackedDipoleSources:
         pack_start = perf_counter()
         moments = tuple(source.estimated_dipole_moment() for source in sources)
@@ -1050,7 +1067,6 @@ class _BaseCuPyFieldLineTraceProvider:
         stop_reasons = cupy.full(trace_count, _TRACE_STOP_REASON_MAX_STEPS, dtype=cupy.int8)
         sink_hit_points = cupy.zeros((trace_count, 3), dtype=dtype)
         sink_hit_mask = cupy.zeros(trace_count, dtype=cupy.bool_)
-        min_strength = float(settings.min_field_strength)
         self._record_timed_stage("device_allocation_ms", allocation_start)
         self._last_trace_metrics["point_buffer_bytes"] = max(
             int(self._last_trace_metrics.get("point_buffer_bytes", 0) or 0),
@@ -1067,28 +1083,11 @@ class _BaseCuPyFieldLineTraceProvider:
             field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
             self._record_timed_stage("field_sample_ms", field_start)
             self._increment_metric("field_sample_call_count")
-            strength_start = perf_counter()
-            field_strength = self._vector_length(cupy, field)
-            weak_mask = field_strength < min_strength if min_strength > 0.0 else cupy.zeros_like(field_strength, dtype=cupy.bool_)
-            self._record_timed_stage("strength_check_ms", strength_start)
-            sync_start = perf_counter()
-            weak_count = int(cupy.count_nonzero(weak_mask).item())
-            self._record_timed_stage("device_sync_ms", sync_start)
-            self._increment_metric("device_sync_count")
-            if weak_count > 0:
-                weak_indices = active_indices[weak_mask]
-                alive[weak_indices] = False
-                stop_reasons[weak_indices] = _TRACE_STOP_REASON_WEAK_FIELD
-
-            continuing_indices = active_indices[~weak_mask]
-            if int(continuing_indices.size) == 0:
-                continue
-
+            normalize_start = perf_counter()
+            direction_vectors = self._normalize_vectors(cupy, field, dtype=dtype)
+            self._record_timed_stage("direction_normalize_ms", normalize_start)
+            continuing_indices = active_indices
             continuing_points = current_points[continuing_indices]
-            continuing_field = field[~weak_mask]
-            integration_start = perf_counter()
-            direction_vectors = self._normalize_vectors(cupy, continuing_field, dtype=dtype)
-            self._record_timed_stage("integration_update_ms", integration_start)
             if settings.integrator == IntegratorMode.RK2:
                 midpoint = continuing_points + direction_vectors * (
                     0.5 * settings.step_size * directions[continuing_indices][:, None]
@@ -1097,27 +1096,9 @@ class _BaseCuPyFieldLineTraceProvider:
                 midpoint_field = self._sample_field(cupy, midpoint, packed_sources, soften_radius, dtype=dtype)
                 self._record_timed_stage("midpoint_field_sample_ms", midpoint_sample_start)
                 self._increment_metric("field_sample_call_count")
-                midpoint_strength_start = perf_counter()
-                midpoint_strength = self._vector_length(cupy, midpoint_field)
-                weak_midpoint_mask = (
-                    midpoint_strength < min_strength if min_strength > 0.0 else cupy.zeros_like(midpoint_strength, dtype=cupy.bool_)
-                )
-                self._record_timed_stage("midpoint_strength_check_ms", midpoint_strength_start)
-                sync_start = perf_counter()
-                weak_midpoint_count = int(cupy.count_nonzero(weak_midpoint_mask).item())
-                self._record_timed_stage("device_sync_ms", sync_start)
-                self._increment_metric("device_sync_count")
-                if weak_midpoint_count > 0:
-                    weak_midpoint_indices = continuing_indices[weak_midpoint_mask]
-                    alive[weak_midpoint_indices] = False
-                    stop_reasons[weak_midpoint_indices] = _TRACE_STOP_REASON_WEAK_FIELD
-                continuing_indices = continuing_indices[~weak_midpoint_mask]
-                if int(continuing_indices.size) == 0:
-                    continue
-                continuing_points = current_points[continuing_indices]
-                integration_start = perf_counter()
-                direction_vectors = self._normalize_vectors(cupy, midpoint_field[~weak_midpoint_mask], dtype=dtype)
-                self._record_timed_stage("integration_update_ms", integration_start)
+                midpoint_normalize_start = perf_counter()
+                direction_vectors = self._normalize_vectors(cupy, midpoint_field, dtype=dtype)
+                self._record_timed_stage("midpoint_direction_normalize_ms", midpoint_normalize_start)
 
             integration_start = perf_counter()
             next_points = continuing_points + direction_vectors * (
@@ -1138,16 +1119,11 @@ class _BaseCuPyFieldLineTraceProvider:
             )
             self._record_timed_stage("sink_hit_test_ms", sink_test_start)
             self._increment_metric("sink_hit_test_count")
-            sync_start = perf_counter()
-            hit_count = int(cupy.count_nonzero(hit_mask).item())
-            self._record_timed_stage("device_sync_ms", sync_start)
-            self._increment_metric("device_sync_count")
-            if hit_count > 0:
-                hit_indices = continuing_indices[hit_mask]
-                alive[hit_indices] = False
-                stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
-                sink_hit_mask[hit_indices] = True
-                sink_hit_points[hit_indices] = hit_points[hit_mask]
+            hit_indices = continuing_indices[hit_mask]
+            alive[hit_indices] = False
+            stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
+            sink_hit_mask[hit_indices] = True
+            sink_hit_points[hit_indices] = hit_points[hit_mask]
             self._increment_metric("executed_step_count")
 
         download_start = perf_counter()
@@ -1184,49 +1160,49 @@ class _BaseCuPyFieldLineTraceProvider:
         raise NotImplementedError
 
     def _normalize_vectors(self, cupy, vectors, dtype):
-        magnitude = self._vector_length(cupy, vectors)
-        inverse_magnitude = cupy.where(magnitude > 1.0e-17, 1.0 / magnitude, 0.0)
+        magnitude_squared = cupy.sum(vectors * vectors, axis=1)
+        epsilon = float(dtype(1.0e-34 if self.dtype_name == "float32" else 1.0e-17))
+        safe_magnitude_squared = cupy.maximum(magnitude_squared, epsilon)
+        if self.dtype_name == "float32":
+            inverse_magnitude = cupy.where(
+                magnitude_squared > epsilon,
+                self._import_cupyx().rsqrt(safe_magnitude_squared),
+                0.0,
+            )
+        else:
+            inverse_magnitude = cupy.where(
+                magnitude_squared > epsilon,
+                1.0 / cupy.sqrt(safe_magnitude_squared),
+                0.0,
+            )
         return vectors * inverse_magnitude[:, None]
-
-    def _vector_length(self, cupy, vectors):
-        return cupy.sqrt(cupy.sum(vectors * vectors, axis=1))
 
     def _segment_sink_hits(self, cupy, start_points, end_points, packed_sinks: _PackedSinkSet | None, dtype):
         trace_count = int(start_points.shape[0])
         if packed_sinks is None or int(packed_sinks.radius.size) == 0 or trace_count == 0:
             return cupy.zeros(trace_count, dtype=cupy.bool_), cupy.zeros((trace_count, 3), dtype=dtype)
-
-        segment = end_points - start_points
-        seg_x = segment[:, 0]
-        seg_y = segment[:, 1]
-        seg_z = segment[:, 2]
-        a = seg_x * seg_x + seg_y * seg_y + seg_z * seg_z
-        valid_segment = a > 1.0e-12
-        offset_x = start_points[:, 0:1] - packed_sinks.center_x[None, :]
-        offset_y = start_points[:, 1:2] - packed_sinks.center_y[None, :]
-        offset_z = start_points[:, 2:3] - packed_sinks.center_z[None, :]
-        b = 2.0 * (
-            offset_x * seg_x[:, None]
-            + offset_y * seg_y[:, None]
-            + offset_z * seg_z[:, None]
+        hit_mask = cupy.zeros(trace_count, dtype=cupy.bool_)
+        hit_points = cupy.zeros((trace_count, 3), dtype=dtype)
+        kernel = _segment_sink_hit_kernel(cupy, self.dtype_name)
+        blocks = (trace_count + _CUDA_TRACE_KERNEL_THREADS - 1) // _CUDA_TRACE_KERNEL_THREADS
+        trace_count_arg = numpy.int32(trace_count)
+        sink_count_arg = numpy.int32(int(packed_sinks.radius.size))
+        kernel(
+            (blocks,),
+            (_CUDA_TRACE_KERNEL_THREADS,),
+            (
+                start_points,
+                end_points,
+                trace_count_arg,
+                packed_sinks.center_x,
+                packed_sinks.center_y,
+                packed_sinks.center_z,
+                packed_sinks.radius,
+                sink_count_arg,
+                hit_mask,
+                hit_points,
+            ),
         )
-        c = (
-            offset_x * offset_x
-            + offset_y * offset_y
-            + offset_z * offset_z
-            - (packed_sinks.radius[None, :] * packed_sinks.radius[None, :])
-        )
-        discriminant = b * b - 4.0 * a[:, None] * c
-        valid_discriminant = valid_segment[:, None] & (discriminant >= 0.0)
-        sqrt_discriminant = cupy.sqrt(cupy.maximum(discriminant, 0.0))
-        denominator = 2.0 * a[:, None]
-        t_a = cupy.where(valid_discriminant, (-b - sqrt_discriminant) / denominator, cupy.inf)
-        t_b = cupy.where(valid_discriminant, (-b + sqrt_discriminant) / denominator, cupy.inf)
-        t_a = cupy.where((t_a >= 0.0) & (t_a <= 1.0), t_a, cupy.inf)
-        t_b = cupy.where((t_b >= 0.0) & (t_b <= 1.0), t_b, cupy.inf)
-        hit_t = cupy.minimum(t_a, t_b).min(axis=1)
-        hit_mask = hit_t < cupy.inf
-        hit_points = start_points + segment * hit_t[:, None]
         return hit_mask, hit_points
 
     def _record_from_host_arrays(
@@ -1276,7 +1252,7 @@ class TiledCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider):
 
     provider_name = "CuPyCUDA.Tiled"
 
-    def __init__(self, dtype_name: str = "float64", tile_size: int = 64) -> None:
+    def __init__(self, dtype_name: str = "float32", tile_size: int = 64) -> None:
         super().__init__(dtype_name=dtype_name)
         self.tile_size = max(1, int(tile_size))
 
@@ -1296,7 +1272,7 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
 
     def __init__(
         self,
-        dtype_name: str = "float64",
+        dtype_name: str = "float32",
         epoch_step_count: int = 8,
         summation_strategy: str = "AUTO",
         tiled_magnet_threshold: int = 32,
@@ -1458,7 +1434,6 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
         stop_reasons = cupy.full(trace_count, _TRACE_STOP_REASON_MAX_STEPS, dtype=cupy.int8)
         sink_hit_points = cupy.zeros((trace_count, 3), dtype=dtype)
         sink_hit_mask = cupy.zeros(trace_count, dtype=cupy.bool_)
-        min_strength = float(settings.min_field_strength)
         self._record_timed_stage("device_allocation_ms", allocation_start)
         self._last_trace_metrics["point_buffer_bytes"] = max(
             int(self._last_trace_metrics.get("point_buffer_bytes", 0) or 0),
@@ -1481,33 +1456,9 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
                 self._record_timed_stage("field_sample_ms", field_start)
                 self._increment_metric("field_sample_call_count")
-                strength_start = perf_counter()
-                field_strength = self._vector_length(cupy, field)
-                weak_mask = (
-                    field_strength < min_strength
-                    if min_strength > 0.0
-                    else cupy.zeros_like(field_strength, dtype=cupy.bool_)
-                )
-                self._record_timed_stage("strength_check_ms", strength_start)
-                sync_start = perf_counter()
-                weak_count = int(cupy.count_nonzero(weak_mask).item())
-                self._record_timed_stage("device_sync_ms", sync_start)
-                self._increment_metric("device_sync_count")
-                if weak_count > 0:
-                    dead_indices = active_trace_indices[weak_mask]
-                    stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
-                    survivors_mask = ~weak_mask
-                    active_trace_indices = active_trace_indices[survivors_mask]
-                    active_points = active_points[survivors_mask]
-                    active_directions = active_directions[survivors_mask]
-                    field = field[survivors_mask]
-
-                if int(active_trace_indices.size) == 0:
-                    break
-
-                integration_start = perf_counter()
+                normalize_start = perf_counter()
                 direction_vectors = self._normalize_vectors(cupy, field, dtype=dtype)
-                self._record_timed_stage("integration_update_ms", integration_start)
+                self._record_timed_stage("direction_normalize_ms", normalize_start)
                 if settings.integrator == IntegratorMode.RK2:
                     midpoint = active_points + direction_vectors * (
                         0.5 * settings.step_size * active_directions[:, None]
@@ -1522,33 +1473,9 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                     )
                     self._record_timed_stage("midpoint_field_sample_ms", midpoint_sample_start)
                     self._increment_metric("field_sample_call_count")
-                    midpoint_strength_start = perf_counter()
-                    midpoint_strength = self._vector_length(cupy, midpoint_field)
-                    weak_midpoint_mask = (
-                        midpoint_strength < min_strength
-                        if min_strength > 0.0
-                        else cupy.zeros_like(midpoint_strength, dtype=cupy.bool_)
-                    )
-                    self._record_timed_stage("midpoint_strength_check_ms", midpoint_strength_start)
-                    sync_start = perf_counter()
-                    weak_midpoint_count = int(cupy.count_nonzero(weak_midpoint_mask).item())
-                    self._record_timed_stage("device_sync_ms", sync_start)
-                    self._increment_metric("device_sync_count")
-                    if weak_midpoint_count > 0:
-                        dead_indices = active_trace_indices[weak_midpoint_mask]
-                        stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
-                        survivors_mask = ~weak_midpoint_mask
-                        active_trace_indices = active_trace_indices[survivors_mask]
-                        active_points = active_points[survivors_mask]
-                        active_directions = active_directions[survivors_mask]
-                        midpoint_field = midpoint_field[survivors_mask]
-
-                    if int(active_trace_indices.size) == 0:
-                        break
-
-                    integration_start = perf_counter()
+                    midpoint_normalize_start = perf_counter()
                     direction_vectors = self._normalize_vectors(cupy, midpoint_field, dtype=dtype)
-                    self._record_timed_stage("integration_update_ms", integration_start)
+                    self._record_timed_stage("midpoint_direction_normalize_ms", midpoint_normalize_start)
 
                 integration_start = perf_counter()
                 next_points = active_points + direction_vectors * (
@@ -1568,15 +1495,10 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 )
                 self._record_timed_stage("sink_hit_test_ms", sink_test_start)
                 self._increment_metric("sink_hit_test_count")
-                sync_start = perf_counter()
-                hit_count = int(cupy.count_nonzero(hit_mask).item())
-                self._record_timed_stage("device_sync_ms", sync_start)
-                self._increment_metric("device_sync_count")
-                if hit_count > 0:
-                    hit_indices = active_trace_indices[hit_mask]
-                    stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
-                    sink_hit_mask[hit_indices] = True
-                    sink_hit_points[hit_indices] = hit_points[hit_mask]
+                hit_indices = active_trace_indices[hit_mask]
+                stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
+                sink_hit_mask[hit_indices] = True
+                sink_hit_points[hit_indices] = hit_points[hit_mask]
 
                 survivors_mask = ~hit_mask
                 active_trace_indices = active_trace_indices[survivors_mask]
@@ -1642,7 +1564,6 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
         stop_reasons = cupy.full(trace_count, _TRACE_STOP_REASON_MAX_STEPS, dtype=cupy.int8)
         sink_hit_points = cupy.zeros((trace_count, 3), dtype=dtype)
         sink_hit_mask = cupy.zeros(trace_count, dtype=cupy.bool_)
-        min_strength = float(settings.min_field_strength)
         self._record_timed_stage("device_allocation_ms", allocation_start)
         self._last_trace_metrics["point_buffer_bytes"] = max(
             int(self._last_trace_metrics.get("point_buffer_bytes", 0) or 0),
@@ -1665,33 +1586,9 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 field = self._sample_field(cupy, active_points, packed_sources, soften_radius, dtype=dtype)
                 self._record_timed_stage("field_sample_ms", field_start)
                 self._increment_metric("field_sample_call_count")
-                strength_start = perf_counter()
-                field_strength = self._vector_length(cupy, field)
-                weak_mask = (
-                    field_strength < min_strength
-                    if min_strength > 0.0
-                    else cupy.zeros_like(field_strength, dtype=cupy.bool_)
-                )
-                self._record_timed_stage("strength_check_ms", strength_start)
-                sync_start = perf_counter()
-                weak_count = int(cupy.count_nonzero(weak_mask).item())
-                self._record_timed_stage("device_sync_ms", sync_start)
-                self._increment_metric("device_sync_count")
-                if weak_count > 0:
-                    dead_indices = active_trace_indices[weak_mask]
-                    stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
-                    survivors_mask = ~weak_mask
-                    active_trace_indices = active_trace_indices[survivors_mask]
-                    active_points = active_points[survivors_mask]
-                    active_directions = active_directions[survivors_mask]
-                    field = field[survivors_mask]
-
-                if int(active_trace_indices.size) == 0:
-                    break
-
-                integration_start = perf_counter()
+                normalize_start = perf_counter()
                 direction_vectors = self._normalize_vectors(cupy, field, dtype=dtype)
-                self._record_timed_stage("integration_update_ms", integration_start)
+                self._record_timed_stage("direction_normalize_ms", normalize_start)
                 if settings.integrator == IntegratorMode.RK2:
                     midpoint = active_points + direction_vectors * (
                         0.5 * settings.step_size * active_directions[:, None]
@@ -1706,33 +1603,9 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                     )
                     self._record_timed_stage("midpoint_field_sample_ms", midpoint_sample_start)
                     self._increment_metric("field_sample_call_count")
-                    midpoint_strength_start = perf_counter()
-                    midpoint_strength = self._vector_length(cupy, midpoint_field)
-                    weak_midpoint_mask = (
-                        midpoint_strength < min_strength
-                        if min_strength > 0.0
-                        else cupy.zeros_like(midpoint_strength, dtype=cupy.bool_)
-                    )
-                    self._record_timed_stage("midpoint_strength_check_ms", midpoint_strength_start)
-                    sync_start = perf_counter()
-                    weak_midpoint_count = int(cupy.count_nonzero(weak_midpoint_mask).item())
-                    self._record_timed_stage("device_sync_ms", sync_start)
-                    self._increment_metric("device_sync_count")
-                    if weak_midpoint_count > 0:
-                        dead_indices = active_trace_indices[weak_midpoint_mask]
-                        stop_reasons[dead_indices] = _TRACE_STOP_REASON_WEAK_FIELD
-                        survivors_mask = ~weak_midpoint_mask
-                        active_trace_indices = active_trace_indices[survivors_mask]
-                        active_points = active_points[survivors_mask]
-                        active_directions = active_directions[survivors_mask]
-                        midpoint_field = midpoint_field[survivors_mask]
-
-                    if int(active_trace_indices.size) == 0:
-                        break
-
-                    integration_start = perf_counter()
+                    midpoint_normalize_start = perf_counter()
                     direction_vectors = self._normalize_vectors(cupy, midpoint_field, dtype=dtype)
-                    self._record_timed_stage("integration_update_ms", integration_start)
+                    self._record_timed_stage("midpoint_direction_normalize_ms", midpoint_normalize_start)
 
                 integration_start = perf_counter()
                 next_points = active_points + direction_vectors * (
@@ -1752,15 +1625,10 @@ class EpochCompactionCuPyFieldLineTraceProvider(_BaseCuPyFieldLineTraceProvider)
                 )
                 self._record_timed_stage("sink_hit_test_ms", sink_test_start)
                 self._increment_metric("sink_hit_test_count")
-                sync_start = perf_counter()
-                hit_count = int(cupy.count_nonzero(hit_mask).item())
-                self._record_timed_stage("device_sync_ms", sync_start)
-                self._increment_metric("device_sync_count")
-                if hit_count > 0:
-                    hit_indices = active_trace_indices[hit_mask]
-                    stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
-                    sink_hit_mask[hit_indices] = True
-                    sink_hit_points[hit_indices] = hit_points[hit_mask]
+                hit_indices = active_trace_indices[hit_mask]
+                stop_reasons[hit_indices] = _TRACE_STOP_REASON_SINK
+                sink_hit_mask[hit_indices] = True
+                sink_hit_points[hit_indices] = hit_points[hit_mask]
 
                 survivors_mask = ~hit_mask
                 active_trace_indices = active_trace_indices[survivors_mask]
@@ -1842,7 +1710,7 @@ class CuPyFieldLineTraceProvider:
 
     def __init__(
         self,
-        dtype_name: str = "float64",
+        dtype_name: str = "float32",
         strategy_mode: str = "AUTO",
         summation_strategy: str = "AUTO",
         tiled_magnet_threshold: int = 32,
@@ -1904,9 +1772,10 @@ class CuPyFieldLineTraceProvider:
 
     def trace_field_lines(self, request: FieldLineTraceRequest) -> FieldLineTraceResult:
         provider = self._select_provider(request)
-        self._last_provider_name = getattr(provider, "provider_name", self._last_provider_name)
         self._last_provider = provider
-        return provider.trace_field_lines(request)
+        result = provider.trace_field_lines(request)
+        self._last_provider_name = getattr(provider, "provider_name", self._last_provider_name)
+        return result
 
     def _select_provider(self, request: FieldLineTraceRequest) -> FieldLineTraceProvider:
         if self.strategy_mode == "TRACE_PARALLEL":
@@ -1933,34 +1802,6 @@ class CuPyFieldLineTraceProvider:
             return self.epoch_provider
         return self.trace_parallel_provider
 
-def _dipole_field_from_components(
-    cupy,
-    dx,
-    dy,
-    dz,
-    packed_sources: _PackedDipoleSources,
-    soften_radius: float,
-    dtype,
-):
-    radius_squared = cupy.maximum(dx * dx + dy * dy + dz * dz, float(soften_radius * soften_radius))
-    radius = cupy.sqrt(radius_squared)
-    inv_radius = 1.0 / radius
-    radius_hat_x = dx * inv_radius
-    radius_hat_y = dy * inv_radius
-    radius_hat_z = dz * inv_radius
-    projection = (
-        radius_hat_x * packed_sources.moment_x[None, :]
-        + radius_hat_y * packed_sources.moment_y[None, :]
-        + radius_hat_z * packed_sources.moment_z[None, :]
-    )
-    leading_scale = 3.0 * projection
-    field_scale = MU0_OVER_4PI / (radius_squared * radius)
-    field_x = cupy.sum((radius_hat_x * leading_scale - packed_sources.moment_x[None, :]) * field_scale, axis=1)
-    field_y = cupy.sum((radius_hat_y * leading_scale - packed_sources.moment_y[None, :]) * field_scale, axis=1)
-    field_z = cupy.sum((radius_hat_z * leading_scale - packed_sources.moment_z[None, :]) * field_scale, axis=1)
-    return cupy.stack((field_x, field_y, field_z), axis=1)
-
-
 def _sample_field_trace_parallel_impl(
     cupy,
     points,
@@ -1968,19 +1809,9 @@ def _sample_field_trace_parallel_impl(
     soften_radius: float,
     dtype,
 ):
-    point_count = int(points.shape[0])
-    source_count = int(packed_sources.position_x.size)
-    if point_count == 0 or source_count == 0:
-        return cupy.zeros((point_count, 3), dtype=dtype)
-
-    dx = points[:, 0:1] - packed_sources.position_x[None, :]
-    dy = points[:, 1:2] - packed_sources.position_y[None, :]
-    dz = points[:, 2:3] - packed_sources.position_z[None, :]
-    return _dipole_field_from_components(
+    return _sample_field_raw_impl(
         cupy,
-        dx=dx,
-        dy=dy,
-        dz=dz,
+        points=points,
         packed_sources=packed_sources,
         soften_radius=soften_radius,
         dtype=dtype,
@@ -2001,11 +1832,9 @@ def _sample_field_tiled_impl(
         return cupy.zeros((point_count, 3), dtype=dtype)
 
     total = cupy.zeros((point_count, 3), dtype=dtype)
-    for start in range(0, source_count, max(1, int(tile_size))):
-        stop = min(source_count, start + max(1, int(tile_size)))
-        dx = points[:, 0:1] - packed_sources.position_x[None, start:stop]
-        dy = points[:, 1:2] - packed_sources.position_y[None, start:stop]
-        dz = points[:, 2:3] - packed_sources.position_z[None, start:stop]
+    tile_size = max(1, int(tile_size))
+    for start in range(0, source_count, tile_size):
+        stop = min(source_count, start + tile_size)
         tile_sources = _PackedDipoleSources(
             position_x=packed_sources.position_x[start:stop],
             position_y=packed_sources.position_y[start:stop],
@@ -2014,16 +1843,231 @@ def _sample_field_tiled_impl(
             moment_y=packed_sources.moment_y[start:stop],
             moment_z=packed_sources.moment_z[start:stop],
         )
-        total += _dipole_field_from_components(
+        _sample_field_raw_impl(
             cupy,
-            dx=dx,
-            dy=dy,
-            dz=dz,
+            points=points,
             packed_sources=tile_sources,
             soften_radius=soften_radius,
             dtype=dtype,
+            out=total,
         )
     return total
+
+
+def _sample_field_raw_impl(
+    cupy,
+    *,
+    points,
+    packed_sources: _PackedDipoleSources,
+    soften_radius: float,
+    dtype,
+    out=None,
+):
+    point_count = int(points.shape[0])
+    source_count = int(packed_sources.position_x.size)
+    if out is None:
+        out = cupy.zeros((point_count, 3), dtype=dtype)
+    if point_count == 0 or source_count == 0:
+        return out
+
+    kernel = _dipole_field_kernel(cupy, getattr(dtype, "__name__", str(dtype)))
+    blocks = (point_count + _CUDA_TRACE_KERNEL_THREADS - 1) // _CUDA_TRACE_KERNEL_THREADS
+    point_count_arg = numpy.int32(point_count)
+    source_count_arg = numpy.int32(source_count)
+    soften_radius_squared = float(soften_radius * soften_radius)
+    soften_radius_arg = (
+        numpy.float32(soften_radius_squared)
+        if getattr(dtype, "__name__", str(dtype)) == "float32"
+        else numpy.float64(soften_radius_squared)
+    )
+    kernel(
+        (blocks,),
+        (_CUDA_TRACE_KERNEL_THREADS,),
+        (
+            points,
+            point_count_arg,
+            packed_sources.position_x,
+            packed_sources.position_y,
+            packed_sources.position_z,
+            packed_sources.moment_x,
+            packed_sources.moment_y,
+            packed_sources.moment_z,
+            source_count_arg,
+            soften_radius_arg,
+            out,
+        ),
+    )
+    return out
+
+
+def _dipole_field_kernel(cupy, dtype_name: str):
+    cache_key = (dtype_name, cupy.__name__)
+    kernel = _CUDA_FIELD_KERNEL_CACHE.get(cache_key)
+    if kernel is not None:
+        return kernel
+
+    scalar = "float" if dtype_name == "float32" else "double"
+    scalar_suffix = "f" if scalar == "float" else ""
+    rsqrt_expr = "rsqrtf(radius_squared)" if scalar == "float" else "(1.0 / sqrt(radius_squared))"
+    kernel_name = f"dipole_field_accumulate_{dtype_name}"
+    code = f"""
+    extern "C" __global__
+    void {kernel_name}(
+        const {scalar}* points,
+        const int point_count,
+        const {scalar}* position_x,
+        const {scalar}* position_y,
+        const {scalar}* position_z,
+        const {scalar}* moment_x,
+        const {scalar}* moment_y,
+        const {scalar}* moment_z,
+        const int source_count,
+        const {scalar} soften_radius_squared,
+        {scalar}* out
+    ) {{
+        const int point_index = blockDim.x * blockIdx.x + threadIdx.x;
+        if (point_index >= point_count) {{
+            return;
+        }}
+
+        const {scalar} point_x = points[point_index * 3];
+        const {scalar} point_y = points[point_index * 3 + 1];
+        const {scalar} point_z = points[point_index * 3 + 2];
+        {scalar} total_x = out[point_index * 3];
+        {scalar} total_y = out[point_index * 3 + 1];
+        {scalar} total_z = out[point_index * 3 + 2];
+
+        for (int source_index = 0; source_index < source_count; ++source_index) {{
+            const {scalar} dx = point_x - position_x[source_index];
+            const {scalar} dy = point_y - position_y[source_index];
+            const {scalar} dz = point_z - position_z[source_index];
+            {scalar} radius_squared = dx * dx + dy * dy + dz * dz;
+            radius_squared = radius_squared > soften_radius_squared ? radius_squared : soften_radius_squared;
+            const {scalar} inv_radius = {rsqrt_expr};
+            const {scalar} inv_radius_squared = inv_radius * inv_radius;
+            const {scalar} inv_radius_cubed = inv_radius * inv_radius_squared;
+            const {scalar} inv_radius_fifth = inv_radius_cubed * inv_radius_squared;
+            const {scalar} moment_dot_radius =
+                moment_x[source_index] * dx +
+                moment_y[source_index] * dy +
+                moment_z[source_index] * dz;
+            const {scalar} common = ({scalar})3.0{scalar_suffix} * moment_dot_radius * inv_radius_fifth;
+            total_x += ({scalar}){MU0_OVER_4PI}{scalar_suffix} * (common * dx - moment_x[source_index] * inv_radius_cubed);
+            total_y += ({scalar}){MU0_OVER_4PI}{scalar_suffix} * (common * dy - moment_y[source_index] * inv_radius_cubed);
+            total_z += ({scalar}){MU0_OVER_4PI}{scalar_suffix} * (common * dz - moment_z[source_index] * inv_radius_cubed);
+        }}
+
+        out[point_index * 3] = total_x;
+        out[point_index * 3 + 1] = total_y;
+        out[point_index * 3 + 2] = total_z;
+    }}
+    """
+    options = ("--std=c++11",)
+    if scalar == "float":
+        options = ("--std=c++11", "--use_fast_math")
+    kernel = cupy.RawKernel(code, kernel_name, options=options)
+    _CUDA_FIELD_KERNEL_CACHE[cache_key] = kernel
+    return kernel
+
+
+def _segment_sink_hit_kernel(cupy, dtype_name: str):
+    cache_key = (dtype_name, cupy.__name__)
+    kernel = _CUDA_SINK_KERNEL_CACHE.get(cache_key)
+    if kernel is not None:
+        return kernel
+
+    scalar = "float" if dtype_name == "float32" else "double"
+    scalar_suffix = "f" if scalar == "float" else ""
+    sqrt_expr = "sqrtf(discriminant)" if scalar == "float" else "sqrt(discriminant)"
+    inf_literal = "1.0e30f" if scalar == "float" else "1.0e300"
+    kernel_name = f"segment_sink_hits_{dtype_name}"
+    code = f"""
+    extern "C" __global__
+    void {kernel_name}(
+        const {scalar}* start_points,
+        const {scalar}* end_points,
+        const int trace_count,
+        const {scalar}* center_x,
+        const {scalar}* center_y,
+        const {scalar}* center_z,
+        const {scalar}* radius,
+        const int sink_count,
+        bool* hit_mask,
+        {scalar}* hit_points
+    ) {{
+        const int trace_index = blockDim.x * blockIdx.x + threadIdx.x;
+        if (trace_index >= trace_count) {{
+            return;
+        }}
+
+        const {scalar} start_x = start_points[trace_index * 3];
+        const {scalar} start_y = start_points[trace_index * 3 + 1];
+        const {scalar} start_z = start_points[trace_index * 3 + 2];
+        const {scalar} end_x = end_points[trace_index * 3];
+        const {scalar} end_y = end_points[trace_index * 3 + 1];
+        const {scalar} end_z = end_points[trace_index * 3 + 2];
+
+        const {scalar} seg_x = end_x - start_x;
+        const {scalar} seg_y = end_y - start_y;
+        const {scalar} seg_z = end_z - start_z;
+        const {scalar} a = seg_x * seg_x + seg_y * seg_y + seg_z * seg_z;
+
+        bool hit = false;
+        {scalar} best_t = ({scalar}){inf_literal};
+
+        if (a > ({scalar})1.0e-12{scalar_suffix}) {{
+            const {scalar} inverse_denominator = ({scalar})0.5{scalar_suffix} / a;
+            for (int sink_index = 0; sink_index < sink_count; ++sink_index) {{
+                const {scalar} offset_x = start_x - center_x[sink_index];
+                const {scalar} offset_y = start_y - center_y[sink_index];
+                const {scalar} offset_z = start_z - center_z[sink_index];
+                const {scalar} b = ({scalar})2.0{scalar_suffix} * (
+                    offset_x * seg_x +
+                    offset_y * seg_y +
+                    offset_z * seg_z
+                );
+                const {scalar} sink_radius = radius[sink_index];
+                const {scalar} c =
+                    offset_x * offset_x +
+                    offset_y * offset_y +
+                    offset_z * offset_z -
+                    sink_radius * sink_radius;
+                const {scalar} discriminant = b * b - ({scalar})4.0{scalar_suffix} * a * c;
+                if (discriminant < ({scalar})0.0{scalar_suffix}) {{
+                    continue;
+                }}
+                const {scalar} sqrt_discriminant = {sqrt_expr};
+                const {scalar} t_a = (-b - sqrt_discriminant) * inverse_denominator;
+                const {scalar} t_b = (-b + sqrt_discriminant) * inverse_denominator;
+                if (t_a >= ({scalar})0.0{scalar_suffix} && t_a <= ({scalar})1.0{scalar_suffix} && t_a < best_t) {{
+                    best_t = t_a;
+                    hit = true;
+                }}
+                if (t_b >= ({scalar})0.0{scalar_suffix} && t_b <= ({scalar})1.0{scalar_suffix} && t_b < best_t) {{
+                    best_t = t_b;
+                    hit = true;
+                }}
+            }}
+        }}
+
+        hit_mask[trace_index] = hit;
+        if (hit) {{
+            hit_points[trace_index * 3] = start_x + seg_x * best_t;
+            hit_points[trace_index * 3 + 1] = start_y + seg_y * best_t;
+            hit_points[trace_index * 3 + 2] = start_z + seg_z * best_t;
+        }} else {{
+            hit_points[trace_index * 3] = end_x;
+            hit_points[trace_index * 3 + 1] = end_y;
+            hit_points[trace_index * 3 + 2] = end_z;
+        }}
+    }}
+    """
+    options = ("--std=c++11",)
+    if scalar == "float":
+        options = ("--std=c++11", "--use_fast_math")
+    kernel = cupy.RawKernel(code, kernel_name, options=options)
+    _CUDA_SINK_KERNEL_CACHE[cache_key] = kernel
+    return kernel
 
 
 def _merge_prefix_and_tail_trace_records(
@@ -2045,8 +2089,6 @@ def _count_sink_traces(records: tuple[FieldLineTraceRecord, ...] | list[FieldLin
 
 
 def _stop_reason_from_code(stop_reason_code: int) -> FieldLineTraceStopReason:
-    if stop_reason_code == _TRACE_STOP_REASON_WEAK_FIELD:
-        return FieldLineTraceStopReason.WEAK_FIELD
     if stop_reason_code == _TRACE_STOP_REASON_SINK:
         return FieldLineTraceStopReason.SINK
     return FieldLineTraceStopReason.MAX_STEPS

@@ -1,3 +1,5 @@
+import pytest
+
 from magnetic_sandbox.solver.backend import FieldEvaluationOptions
 from magnetic_sandbox.solver.dipole import aggregate_dipole_field_at_point
 from magnetic_sandbox.solver.field_lines import FieldLineTraceStopReason, trace_field_line
@@ -694,3 +696,34 @@ def test_cupy_provider_selector_auto_can_choose_epoch_for_large_requests() -> No
     assert provider.provider_name == "CuPyCUDA.Auto[Epoch]"
     assert provider.get_last_trace_metrics()["provider_name"] == "Epoch"
     assert result.polylines[0][1][0] == 10.0
+
+
+def test_trace_parallel_cupy_provider_matches_direct_backend_when_available() -> None:
+    provider = EpochCompactionCuPyFieldLineTraceProvider()
+    if not provider.is_available():
+        pytest.skip(getattr(provider, "availability_error", None) or "CuPy GPU provider unavailable on this host.")
+
+    request = FieldLineTraceRequest(
+        traces=(
+            FieldLineTraceSeed(seed=(0.7, 0.18, 0.0), direction=1, sink_indices=(0,)),
+            FieldLineTraceSeed(seed=(0.7, -0.18, 0.0), direction=1, sink_indices=(0,)),
+        ),
+        sources=(make_source(),),
+        settings=FieldLineSettings(step_size=0.2, max_steps=12, min_field_strength=1.0e-9),
+        options=FieldEvaluationOptions(soften_radius=0.1),
+        sinks=(FieldLineSink(center=(-0.7, 0.0, 0.0), radius=0.35, source_name="south"),),
+    )
+
+    direct = DirectFieldLineTraceBackend().trace_field_lines(request)
+    gpu = provider.trace_field_lines(request)
+
+    assert len(gpu.traces) == len(direct.traces)
+    for direct_trace, gpu_trace in zip(direct.traces, gpu.traces, strict=True):
+        assert gpu_trace.stop_reason == direct_trace.stop_reason
+        assert len(gpu_trace.raw_points) == len(direct_trace.raw_points)
+        max_delta = max(
+            abs(cpu_component - gpu_component)
+            for cpu_point, gpu_point in zip(direct_trace.raw_points, gpu_trace.raw_points, strict=True)
+            for cpu_component, gpu_component in zip(cpu_point, gpu_point, strict=True)
+        )
+        assert max_delta < 1.0e-4

@@ -27,8 +27,9 @@ The current backend state that this plan assumes:
 - dispatch decisions should be based on uncached incremental work
 - the current GPU path already supports trace-parallel, tiled, epoch, and
   hybrid prefix/tail strategies
-- the first sequential hybrid backend is useful but does not yet beat pure
-  `GPU Epoch` in the heaviest measured uncached scenes
+- the current float32/raw-kernel GPU pass moved the uncached crossover much
+  earlier, so the remaining tuning question is no longer "can GPU win at all?"
+  but "which GPU or mixed strategy wins on representative cached scenes?"
 - measured survivor behavior matters more than fixed outer-ring assumptions
   when deciding later mixed-backend work
 
@@ -391,3 +392,24 @@ Delete this file after:
 - Fixed the auto GPU wrapper so exported provider metrics come from the actual
   last-selected concrete provider rather than re-resolving by provider name and
   occasionally reporting the wrong epoch internals.
+
+### 2026-04-24
+
+- Replaced the expression-heavy CuPy field-sample and sink-hit hot paths with
+  lower-level raw kernels, switched the GPU providers to `float32` by default,
+  and removed weak-field termination from both the CPU and GPU tracing paths.
+- Removed the per-step GPU scalar `.item()` reductions that had been forcing
+  repeated sync waits inside the tracing loops.
+- Fixed a raw-kernel scalar-argument packing bug that briefly produced
+  impossible GPU trace paths even though the field formula itself was correct.
+- Added direct CPU-vs-GPU trace-equivalence regression coverage so future
+  raw-kernel refactors are checked against real CuPy execution instead of only
+  benchmark timing and mock dispatch tests.
+- Refreshed the outside-sandbox GPU benchmark report after that fix. The
+  corrected crossover story is more conservative: `GPU Epoch` first beats the
+  20-worker CPU baseline at 20 magnets and 20 seeds/magnet, `GPU Hybrid` at 20
+  magnets and 32 seeds/magnet, and `GPU trace-parallel` at 32 magnets and 20
+  seeds/magnet.
+- Immediate next phase-4 focus: use the in-Blender benchmark sweep on real
+  cached scenes to decide how `AUTO`, forced `EPOCH`, and forced `HYBRID`
+  should split work now that the low-level kernel cleanup has landed.

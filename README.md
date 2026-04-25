@@ -197,6 +197,7 @@ As of the current prototype:
 - field-line tracing can use multiple worker processes, with the worker count exposed in the Blender UI as `Worker Threads`
 - the preview now has an `Acceleration` mode that can stay on CPU, choose automatically, or prefer the optional GPU provider for uncached trace work
 - the current CUDA path can auto-select between trace-parallel, tiled, and epoch-compacted GPU providers without changing the higher-level trace backend seam, and the UI can now also force a hybrid GPU-prefix/CPU-tail backend for debugging
+- the current GPU providers now default to `float32`, use lower-level rsqrt-based CuPy raw kernels for dipole field summation and sink-hit testing, and no longer terminate traces just because the sampled field became weak
 - north-side seeds trace toward south-side sinks, and south-side seeds trace in reverse toward north-side sinks when those poles are enabled
 - north and south seed rings each have their own angle control, with south-side seeds automatically staggered off-angle from the north-side rings
 - the `Max Seeds` control can now be interpreted either as one scene-wide budget or as a per-magnet budget
@@ -209,7 +210,7 @@ As of the current prototype:
 - Blender-side invalidation is now driven by explicit field-affecting properties plus filtered depsgraph transform/geometry updates on source objects instead of blanket scene invalidation
 - the result is drawn directly in the viewport using Blender's GPU polyline shader, with separate draw groups for per-pole and per-ring trace colors
 - the field-line panel now also shows a last-build debug readout so it is easier to tell whether a rebuild reused cache, traced on CPU, or actually dispatched uncached work to a GPU provider
-- the metrics panel now also exposes provider-side GPU staging detail, including CuPy import/context time, source and sink packing/upload time, device allocation, field sampling, sink-hit testing, explicit sync wait, device download, and host record rebuilding
+- the metrics panel now also exposes provider-side GPU staging detail, including CuPy import/context time, source and sink packing/upload time, device allocation, field sampling, direction normalization, sink-hit testing, explicit sync wait, device download, and host record rebuilding
 - the `Magnetics` UI is now split into dedicated visualization, magnet, performance, and metrics sections, with nested performance and metrics subsections so the growing tuning surface does not collapse back into one long panel
 - seed offset, north/south seed angles, sink offset, and sink radius are now exposed as scene-level tuning controls
 - seed rings now support configurable inner/outer radii and a max-seeds-per-ring control
@@ -221,8 +222,8 @@ This means the current preview is useful for proving interaction, update flow, a
 - seed placement is still a heuristic ring-based distribution
 - sink placement is heuristic and will still need tuning
 - performance scales poorly with high object counts because every sample sums every source
-- the current optional GPU path still traces direct dipole fields, but it now has trace-parallel, tiled, epoch-compacted, and hybrid GPU-prefix/CPU-tail variants; the latest outside-sandbox uncached benchmark report still favors pure `GPU Epoch` in the heaviest measured cases, while the first hybrid backend improves markedly over the pure GPU paths in lighter scenes but does not yet beat the CPU baseline there
-- the latest outside-sandbox multicore trace benchmark rerun still shows strong host-side scaling after the hybrid-backend update: 8 workers are currently best at 1 magnet at about 1.74x vs 1 worker, 16 workers are best at 4 magnets at about 2.90x and 8 magnets at about 4.93x, and 16 workers are effectively tied with 20 workers at 32 magnets at about 7.01x
+- the current optional GPU path still traces direct dipole fields, but the corrected outside-sandbox uncached benchmark report is more conservative than the broken intermediate run: in the current matrix, `GPU Epoch` first beats the 20-worker CPU baseline at 20 magnets and 20 seeds/magnet, while `GPU trace-parallel` first beats CPU at 32 magnets and 20 seeds/magnet
+- the latest outside-sandbox multicore trace benchmark rerun now shows a flatter host-side scaling story on the current code: 8 workers are currently best at 1 and 32 magnets, 1 worker is best at 4 magnets, and 16 workers are best at 8 magnets on this machine
 - the field-line debug box now also reports the GPU dispatch reason, which makes it much easier to tell apart cache reuse, AUTO staying on CPU, and genuine GPU fallback after an error
 - the uncached GPU comparison report now lives in [magsim_gpu_trace_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_gpu_trace_perf_tests.md)
 - the latest incremental preview cache benchmark still reflects isolated rebuild cost rather than warmup cost: identical rebuilds are about 3.1 ms, max-step reductions are about 4.9 ms, a one-seed increase in the 192-seed benchmark is about 6.1 ms and traces only that one new seed, and growing from 144 to 192 seeds still traces only the 48 added seeds at about 137.2 ms
@@ -244,7 +245,7 @@ Based on current testing, the most likely next improvements are:
 - use the new batched field-evaluation seam for regular non-tracing sampled-field workloads
 - tune the unified all-traces request path so it recovers more of the old small-scene performance while preserving the restored large-scene multicore scaling seen in the unsandboxed rerun
 - compare the uncached GPU benchmark report against real cached incremental Blender workloads before moving the auto-dispatch thresholds much
-- if more GPU work is justified, move next toward lower-level shared-memory field summation, true concurrent CPU/GPU split execution, or both rather than more minor threshold tuning
+- if more GPU work is justified after the new float32/raw-kernel pass, move next toward true concurrent CPU/GPU split execution, smarter survivor partitioning, or more aggressive sink culling rather than more minor threshold tuning
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
 - keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 

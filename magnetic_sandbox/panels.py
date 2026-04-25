@@ -758,9 +758,9 @@ class VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider(_MetricsSubpanel):
         )
         _draw_metric_row(
             layout,
-            "Strength Check",
-            _format_ms(provider_metrics.get("strength_check_ms")),
-            "strength_check_ms",
+            "Direction Normalize",
+            _format_ms(provider_metrics.get("direction_normalize_ms")),
+            "direction_normalize_ms",
         )
         _draw_metric_row(
             layout,
@@ -770,9 +770,9 @@ class VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider(_MetricsSubpanel):
         )
         _draw_metric_row(
             layout,
-            "Midpoint Strength",
-            _format_ms(provider_metrics.get("midpoint_strength_check_ms")),
-            "midpoint_strength_check_ms",
+            "Midpoint Normalize",
+            _format_ms(provider_metrics.get("midpoint_direction_normalize_ms")),
+            "midpoint_direction_normalize_ms",
         )
         _draw_metric_row(
             layout,

@@ -71,7 +71,7 @@ retired.
   - `MAGNETIC_SANDBOX_OT_unmark_active_as_magnet`: removes source tagging
   - `MAGNETIC_SANDBOX_OT_refresh_field`: manual cold-rebuild operator that clears the preview trace cache before rebuilding
   - `MAGNETIC_SANDBOX_OT_metric_help`: tooltip-backed no-op operator used to attach hover explanations to performance metrics rows
-    - now also documents the provider-stage GPU timing keys used to explain hidden CuPy-provider latency
+    - now also documents the provider-stage GPU timing keys used to explain hidden CuPy-provider latency, including the newer direction-normalization rows after weak-field termination was removed
   - `MAGNETIC_SANDBOX_OT_select_previous_build` / `MAGNETIC_SANDBOX_OT_select_next_build`: navigate the in-memory performance-history selection without rebuilding the field
   - `MAGNETIC_SANDBOX_OT_run_benchmark_tests`: clears transient build history and runs a CSV-defined series of cold rebuilds on the current scene
   - `MAGNETIC_SANDBOX_OT_export_selected_build` / `MAGNETIC_SANDBOX_OT_export_build_history`: Blender file-export operators for the selected build record or the full in-memory history
@@ -85,6 +85,7 @@ retired.
   - `VIEW3D_PT_magnetic_sandbox_performance`: performance settings parent panel, with nested dispatch/GPU Auto/GPU Epoch/Hybrid subsections
   - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with build-history navigation plus export buttons for the selected build or full history
   - `VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider`: detailed GPU provider staging metrics for pack/upload/allocation/compute/download/host-marshaling analysis
+    - now shows direction-normalization timings instead of the old weak-field mask timings
   - `VIEW3D_PT_magnetic_sandbox_metrics_benchmark_sweep`: benchmark harness subpanel for CSV-defined cold rebuild sweeps on the current scene
 - [magnetic_sandbox/benchmark_sweep.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/benchmark_sweep.py)
   - `BenchmarkSweepConfig`: parsed benchmark CSV settings from the Blender UI
@@ -154,6 +155,7 @@ retired.
   - `EpochCompactionCuPyFieldLineTraceProvider`: CuPy strategy that traces in short epochs and compacts surviving traces between epochs while still choosing direct or tiled summation internally
   - `CuPyFieldLineTraceProvider`: auto-selecting CuPy strategy wrapper used by the adaptive backend
     - now keeps provider-side timing/count/byte metrics for hidden GPU-call stages and reports metrics from the actual last-selected concrete provider instead of re-guessing by provider name
+    - now defaults to `float32` and sits on top of lower-level rsqrt-based raw kernels for dipole field summation and sink-hit testing instead of the earlier expression-heavy CuPy path
   - `trace_field_lines()`: one-shot complete-trace helper
   - `build_sink_terminator()`: sink-intersection terminator builder shared by preview tracing
 - [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
@@ -207,6 +209,7 @@ retired.
   - unit tests for seed placement, pole selection, rotation-aware seed frames, ring caps, preview geometry generation, color-group output, and phase-1 preview trace/timing summaries
 - [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
   - unit tests for the complete-trace backend seam, preview integration, and phase-1 backend timing/provider metrics
+  - now also includes a real CuPy-vs-direct-backend regression check that compares actual GPU-traced raw points against the CPU reference when GPU execution is available
 - [tests/unit/test_runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_runtime.py)
   - unit tests for the phase-1 runtime build-history foundation plus the phase-3 JSON export schema and serialization helpers
 - [tests/unit/test_benchmark_sweep.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_benchmark_sweep.py)

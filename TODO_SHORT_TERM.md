@@ -20,6 +20,7 @@
 - Decide what the first clutter-reduction controls should be
 - Tune sink placement so termination feels natural across different source sizes and separations
 - Compare the new outside-sandbox GPU benchmark data against real Blender interaction patterns so the next GPU work targets the right bottleneck
+- Use the corrected float32/raw-kernel GPU path plus the in-Blender benchmark sweep to decide where `AUTO`, `EPOCH`, and `HYBRID` should actually split in realistic cached scenes
 - Use the new last-build debug readout in Blender to confirm when interactive edits are really exercising GPU work versus just hitting the raw-trace cache
 - Decide what the second GPU provider path should look like so the adaptive backend is not CUDA-only in long-term shape
 - Make sure the next solver API work is shaped for future force/torque queries, not just field-line rendering
@@ -57,6 +58,9 @@
 - the epoch-compaction GPU report now shows the new provider beating the 20-worker CPU baseline earlier than the non-compacting GPU paths in the heaviest measured cases
 - the first hybrid backend report now shows that sequential GPU-prefix/CPU-tail execution is not yet better than pure `GPU Epoch` in the heaviest measured scenes, so the next mixed-backend step likely needs true overlap or smarter splitting rather than just the handoff itself
 - the first outside-sandbox GPU trace comparison report now exists in [magsim_gpu_trace_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_gpu_trace_perf_tests.md), comparing CPU multicore, GPU trace-parallel, and GPU tiled uncached trace requests
+- the GPU providers now default to `float32`, use lower-level rsqrt-based raw kernels for field summation and sink-hit testing, and no longer spend per-step GPU time on weak-field masks or scalar sync reductions
+- the corrected outside-sandbox GPU trace report now shows a more realistic crossover story: `GPU Epoch` first beats the 20-worker CPU baseline at 20 magnets and 20 seeds/magnet, `GPU Hybrid` first beats it at 20 magnets and 32 seeds/magnet, and `GPU trace-parallel` first beats it at 32 magnets and 20 seeds/magnet
+- the raw-kernel scalar-packing regression that briefly produced impossible GPU trace paths is now covered by a direct CPU-vs-GPU trace-equivalence test when real CuPy execution is available
 - compatible field-line previews now cache raw trace steps by stable logical trace id so max-step, seed-count, and sink changes can reuse or extend existing traces instead of retracing whole lines
 - source-affecting scene properties now explicitly invalidate the preview, and the depsgraph handler is filtered down to source-object transform and geometry changes
 - the incremental preview cache benchmark report now shows isolated rebuild timings, with cache hits around 3.1 ms, max-step reductions around 4.9 ms, and a one-seed increase in the 192-seed case around 6.1 ms
@@ -91,7 +95,7 @@
 - Specify scene settings: resolution, quality, preview fidelity, update mode, cache behavior
 - Decide which first regular non-tracing sampled-field hot path should be moved behind the batch field-evaluation seam
 - Decide which cache-aware dispatch inputs matter most for GPU selection after the current benchmark pass: trace count, max-step upper bounds, magnet count, ring-layout heuristics, or measured survivor prefixes
-- Decide whether the next GPU investment should be lower-level field-summation work, true concurrent CPU/GPU split execution after the epoch pass, or both
+- Decide whether the next GPU investment should be true concurrent CPU/GPU split execution, smarter survivor partitioning after the epoch pass, more aggressive sink culling, or some mix of them now that the lower-level field kernels are in place
 - Decide how provider selection should work once there is more than one GPU backend family available
 - Decide whether benchmark-run metadata should later become a first-class
   exported field beyond the current `benchmark:*` dirty-reason labels
@@ -110,8 +114,8 @@
 - Build a reference solver for one primitive
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
 - Keep the adaptive CPU/GPU dispatch thresholds conservative until cached incremental benchmarks show a strong reason to move them
-- Profile the current structure-of-arrays CuPy providers before replacing them with lower-level custom kernels
-- Decide whether the current tiled provider should stay as a stepping stone or be replaced by a more explicit shared-memory kernel
+- Compare `AUTO`, forced `EPOCH`, and forced `HYBRID` in representative cached Blender scenes before changing dispatch defaults again
+- Decide whether the current tiled provider should stay as-is, gain shared-memory reuse later, or eventually be folded into a more explicit high-magnet kernel family
 - Preserve the existing raw-trace cache semantics so GPU work is requested only for truly new or extensible traces, not for already cached visible polylines
 
 ## Near-Term Testing Tasks

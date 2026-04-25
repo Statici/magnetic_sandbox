@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
-from .math import Vec3, add, length, normalize, scale
+from .math import Vec3, add, normalize, scale
 from .models import FieldLineSettings, IntegratorMode
 
 FieldSampler = Callable[[Vec3], Vec3]
@@ -77,7 +77,6 @@ def trace_field_line_detailed(
     stops when:
 
     - the maximum number of steps is reached
-    - the sampled field becomes too weak
     - an optional segment terminator reports that the line reached a sink or
       other early-stop condition
 
@@ -92,12 +91,6 @@ def trace_field_line_detailed(
 
     for _ in range(settings.max_steps):
         field = sample_field(point)
-        if length(field) < settings.min_field_strength:
-            return DetailedFieldLineTrace(
-                raw_points=tuple(raw_points),
-                visible_points=tuple(visible_points),
-                stop_reason=FieldLineTraceStopReason.WEAK_FIELD,
-            )
 
         if settings.integrator == IntegratorMode.RK2:
             # RK2 samples the field at an estimated midpoint, which usually
@@ -105,12 +98,6 @@ def trace_field_line_detailed(
             # cost.
             midpoint = add(point, scale(normalize(field), 0.5 * settings.step_size * sign))
             midpoint_field = sample_field(midpoint)
-            if length(midpoint_field) < settings.min_field_strength:
-                return DetailedFieldLineTrace(
-                    raw_points=tuple(raw_points),
-                    visible_points=tuple(visible_points),
-                    stop_reason=FieldLineTraceStopReason.WEAK_FIELD,
-                )
             direction_vector = normalize(midpoint_field)
         else:
             direction_vector = normalize(field)

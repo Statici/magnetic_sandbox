@@ -1094,7 +1094,10 @@ def _trace_records_for_request(
         FieldLineTraceRecord(
             raw_points=tuple(polyline),
             visible_points=tuple(polyline),
-            stop_reason=FieldLineTraceStopReason.WEAK_FIELD,
+            # Simple test doubles only expose the currently visible polyline,
+            # not full raw-step data, so treat them as terminal to avoid a
+            # bogus "extend this cached trace" follow-up request.
+            stop_reason=FieldLineTraceStopReason.SINK,
         )
         for polyline in result.polylines
     )
