@@ -359,6 +359,17 @@ def _normalize_preview_sources(
     )
 
 
+def _field_contributing_sources(
+    sources: tuple[MagnetSource, ...],
+) -> tuple[MagnetSource, ...]:
+    """Return only the magnets that should contribute to field evaluation.
+
+    Zero-strength magnets are still useful as seed-only tracer sources, but
+    they should not participate in dipole-field summation.
+    """
+    return tuple(source for source in sources if abs(float(source.magnetization_strength)) > 0.0)
+
+
 def build_cached_field_line_preview(
     sources: list[MagnetSource] | list[FieldLinePreviewSource],
     total_seed_count: int | None,
@@ -393,6 +404,7 @@ def build_cached_field_line_preview(
         default_max_steps=settings.max_steps,
     )
     source_records = tuple(preview_source.source for preview_source in preview_sources)
+    field_source_records = _field_contributing_sources(source_records)
     seed_layout_signature = _scene_seed_layout_signature(effective_scene_preview_settings)
 
     if not preview_sources:
@@ -571,7 +583,7 @@ def build_cached_field_line_preview(
             grouped_pending_traces,
             _trace_records_for_request(
                 tuple(pending_trace.request_trace for pending_trace in grouped_pending_traces),
-                source_records,
+                field_source_records,
                 request_settings,
                 trace_options,
                 all_sinks,
@@ -647,7 +659,7 @@ def build_cached_field_line_preview(
             trace_ids_to_extend,
             _trace_records_for_request(
                 extension_traces,
-                source_records,
+                field_source_records,
                 extension_settings,
                 trace_options,
                 all_sinks,
@@ -2117,6 +2129,8 @@ def _build_pole_sinks(
         resolved_radius_scale = (
             preview_settings.sink_radius_scale if preview_settings is not None else radius_scale
         )
+        if resolved_radius_scale <= 0.0:
+            continue
         resolved_min_step_scale = (
             preview_settings.sink_min_step_scale if preview_settings is not None else min_step_scale
         )

@@ -187,6 +187,7 @@ retired.
   - cached preview trace entries now preserve source/pole/ring metadata so later overlap scheduling can use the same logical trace identity for neighborhood-aware heuristics
   - `FieldLineSink`: heuristic sink sphere used for early field-line termination
   - `build_cached_field_line_preview()`: incremental preview builder that now accepts either the older scene-wide preview blob or explicit per-source preview records, groups backend requests by effective per-source max-step budgets, selectively retraces only moved seeds on compatible layout changes, and reuses compatible geometry prefixes
+    - now treats zero-strength magnets as seed-only tracer sources for preview purposes, excluding them from field summation while still allowing them to launch traces
   - `build_field_line_preview_geometry()`: one-shot wrapper around the cached preview builder
   - `effective_max_steps_for_source()`: resolves one source magnet's actual active max-step budget from the scene default plus its optional override
   - `_build_pending_traces_for_total_seed_count()`: bulk cold-build helper that reconstructs the stable logical trace order while honoring per-source raw/share budgets, pole filters, explicit-ring caps, and per-source max-step overrides
@@ -194,6 +195,7 @@ retired.
   - `_build_source_pending_traces()`: builds one source's deterministic local trace sequence before scene-wide interleave, including per-source ring colors and effective max-step metadata
   - `build_all_positive_pole_seeds()`: builds the whole-scene seed list for one trace request
   - `build_positive_pole_seeds()`: ring-based seeding around a source's positive pole
+  - `build_negative_pole_sinks()` / `build_positive_pole_sinks()`: sink builders that now skip any source whose resolved sink radius is zero or lower
   - `build_positive_pole_seed_placements()`: positive-pole seed layout plus ring-index metadata for color/cap logic
   - `build_negative_pole_seeds()`: ring-based seeding around a source's negative pole with automatic opposite-side staggering
   - `build_negative_pole_seed_placements()`: negative-pole seed layout plus ring-index metadata for color/cap logic

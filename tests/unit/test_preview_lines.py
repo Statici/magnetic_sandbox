@@ -296,6 +296,22 @@ def test_positive_pole_sink_shifts_in_axis_direction() -> None:
     assert sinks[0].radius > 0.0
 
 
+def test_zero_sink_radius_scale_disables_sink_generation() -> None:
+    sinks = build_negative_pole_sinks(
+        [
+            FieldLinePreviewSource(
+                source=make_source(),
+                preview=FieldLineSourcePreviewSettings(
+                    sink_radius_scale=0.0,
+                ),
+            )
+        ],
+        step_size=0.2,
+    )
+
+    assert sinks == []
+
+
 def test_sink_terminator_returns_first_segment_hit_point() -> None:
     terminator = build_sink_terminator(
         [
@@ -574,6 +590,76 @@ def test_preview_groups_backend_requests_by_per_source_effective_max_steps() -> 
     assert result.build_stats.active_trace_count == 4
     assert len(backend.requests) == 2
     assert {request.settings.max_steps for request in backend.requests} == {3, 5}
+
+
+def test_zero_strength_sources_seed_traces_but_do_not_contribute_to_field_requests() -> None:
+    class RecordingBackend:
+        def __init__(self) -> None:
+            self.requests = []
+
+        def trace_field_lines(self, request):
+            self.requests.append(request)
+            traces = []
+            for trace in request.traces:
+                raw_points = tuple(
+                    (trace.seed[0] + float(step_index), trace.seed[1], trace.seed[2])
+                    for step_index in range(request.settings.max_steps + 1)
+                )
+                traces.append(
+                    type(
+                        "_Trace",
+                        (),
+                        {
+                            "raw_points": raw_points,
+                            "visible_points": raw_points,
+                            "stop_reason": FieldLineTraceStopReason.MAX_STEPS,
+                        },
+                    )()
+                )
+            return type("_Result", (), {"traces": tuple(traces)})()
+
+    backend = RecordingBackend()
+    preview_sources = [
+        FieldLinePreviewSource(
+            source=make_source(name="field_source", magnetization_strength=1.0),
+            preview=FieldLineSourcePreviewSettings(
+                raw_seed_count=1,
+                trace_poles="NORTH",
+                seed_ring_mode="RING_COUNT",
+                seed_ring_count=1,
+            ),
+        ),
+        FieldLinePreviewSource(
+            source=make_source(
+                name="tracer_source",
+                position=(4.0, 0.0, 0.0),
+                magnetization_strength=0.0,
+            ),
+            preview=FieldLineSourcePreviewSettings(
+                raw_seed_count=1,
+                trace_poles="NORTH",
+                seed_ring_mode="RING_COUNT",
+                seed_ring_count=1,
+                sink_radius_scale=0.0,
+            ),
+        ),
+    ]
+
+    result = build_cached_field_line_preview(
+        preview_sources,
+        total_seed_count=None,
+        settings=FieldLineSettings(step_size=0.25, max_steps=4),
+        scene_preview_settings=FieldLineScenePreviewSettings(
+            global_seed_cap_enabled=False,
+            global_seed_cap=0,
+            default_max_steps=4,
+        ),
+        trace_backend=backend,
+    )
+
+    assert result.build_stats.active_trace_count == 2
+    assert len(backend.requests) == 1
+    assert tuple(source.name for source in backend.requests[0].sources) == ("field_source",)
 
 
 def test_preview_ring_caps_can_reduce_active_trace_count() -> None:
