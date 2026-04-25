@@ -413,3 +413,9 @@ Delete this file after:
 - Immediate next phase-4 focus: use the in-Blender benchmark sweep on real
   cached scenes to decide how `AUTO`, forced `EPOCH`, and forced `HYBRID`
   should split work now that the low-level kernel cleanup has landed.
+- The first large 120-magnet Blender benchmark export answered part of that
+  question: `HYBRID` is still a poor sequential handoff path, and the old AUTO
+  selector was over-preferring tiled/epoch GPU modes. The current code now
+  biases AUTO back toward trace-parallel on high-magnet wide-frontier requests
+  while reserving epoch compaction for the deeper mid-band cases that actually
+  benefited in the exported history.

@@ -156,6 +156,7 @@ retired.
   - `CuPyFieldLineTraceProvider`: auto-selecting CuPy strategy wrapper used by the adaptive backend
     - now keeps provider-side timing/count/byte metrics for hidden GPU-call stages and reports metrics from the actual last-selected concrete provider instead of re-guessing by provider name
     - now defaults to `float32` and sits on top of lower-level rsqrt-based raw kernels for dipole field summation and sink-hit testing instead of the earlier expression-heavy CuPy path
+    - its current AUTO selector now treats high-magnet scenes differently from earlier synthetic matrices, preferring trace-parallel for wide frontiers, reserving epoch compaction for deeper mid-band requests, and only auto-picking pure tiled mode when source count dominates trace count
   - `trace_field_lines()`: one-shot complete-trace helper
   - `build_sink_terminator()`: sink-intersection terminator builder shared by preview tracing
 - [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)

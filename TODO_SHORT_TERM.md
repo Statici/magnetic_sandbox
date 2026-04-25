@@ -21,6 +21,9 @@
 - Tune sink placement so termination feels natural across different source sizes and separations
 - Compare the new outside-sandbox GPU benchmark data against real Blender interaction patterns so the next GPU work targets the right bottleneck
 - Use the corrected float32/raw-kernel GPU path plus the in-Blender benchmark sweep to decide where `AUTO`, `EPOCH`, and `HYBRID` should actually split in realistic cached scenes
+- Re-run the 120-magnet Blender benchmark after the new high-magnet `AUTO`
+  retune and compare the updated auto choices against forced
+  `TRACE_PARALLEL` and forced `EPOCH`
 - Use the new last-build debug readout in Blender to confirm when interactive edits are really exercising GPU work versus just hitting the raw-trace cache
 - Decide what the second GPU provider path should look like so the adaptive backend is not CUDA-only in long-term shape
 - Make sure the next solver API work is shaped for future force/torque queries, not just field-line rendering
@@ -61,6 +64,10 @@
 - the GPU providers now default to `float32`, use lower-level rsqrt-based raw kernels for field summation and sink-hit testing, and no longer spend per-step GPU time on weak-field masks or scalar sync reductions
 - the corrected outside-sandbox GPU trace report now shows a more realistic crossover story: `GPU Epoch` first beats the 20-worker CPU baseline at 20 magnets and 20 seeds/magnet, `GPU Hybrid` first beats it at 20 magnets and 32 seeds/magnet, and `GPU trace-parallel` first beats it at 32 magnets and 20 seeds/magnet
 - the raw-kernel scalar-packing regression that briefly produced impossible GPU trace paths is now covered by a direct CPU-vs-GPU trace-equivalence test when real CuPy execution is available
+- the first phase-4 120-magnet Blender benchmark history showed `HYBRID`
+  badly underperforming and `AUTO` over-preferring tiled/epoch GPU modes, so
+  the auto selector is now retuned to prefer trace-parallel for high-magnet
+  wide-frontier scenes and keep epoch compaction for deeper mid-band requests
 - compatible field-line previews now cache raw trace steps by stable logical trace id so max-step, seed-count, and sink changes can reuse or extend existing traces instead of retracing whole lines
 - source-affecting scene properties now explicitly invalidate the preview, and the depsgraph handler is filtered down to source-object transform and geometry changes
 - the incremental preview cache benchmark report now shows isolated rebuild timings, with cache hits around 3.1 ms, max-step reductions around 4.9 ms, and a one-seed increase in the 192-seed case around 6.1 ms

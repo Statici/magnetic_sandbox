@@ -1784,14 +1784,19 @@ class CuPyFieldLineTraceProvider:
             return self.tiled_provider
         if self.strategy_mode == "EPOCH":
             return self.epoch_provider
+        trace_count = len(request.traces)
+        source_count = len(request.sources)
+        max_steps = max(1, request.settings.max_steps)
         integrator_multiplier = 2 if request.settings.integrator == IntegratorMode.RK2 else 1
-        estimated_step_samples = len(request.traces) * max(1, request.settings.max_steps) * integrator_multiplier
-        if (
-            len(request.traces) >= self.epoch_trace_threshold
-            and estimated_step_samples >= self.epoch_step_budget_threshold
+        estimated_step_samples = trace_count * max_steps * integrator_multiplier
+        if self._should_prefer_epoch(
+            trace_count=trace_count,
+            source_count=source_count,
+            max_steps=max_steps,
+            estimated_step_samples=estimated_step_samples,
         ):
             return self.epoch_provider
-        if len(request.sources) >= self.tiled_magnet_threshold:
+        if self._should_prefer_tiled(trace_count=trace_count, source_count=source_count):
             return self.tiled_provider
         return self.trace_parallel_provider
 
@@ -1801,6 +1806,41 @@ class CuPyFieldLineTraceProvider:
         if self.strategy_mode == "EPOCH":
             return self.epoch_provider
         return self.trace_parallel_provider
+
+    def _should_prefer_epoch(
+        self,
+        *,
+        trace_count: int,
+        source_count: int,
+        max_steps: int,
+        estimated_step_samples: int,
+    ) -> bool:
+        if trace_count < self.epoch_trace_threshold:
+            return False
+        if estimated_step_samples < self.epoch_step_budget_threshold:
+            return False
+        if not self._is_high_magnet_scene(source_count):
+            return True
+
+        # High-magnet scenes benchmarked in Blender behaved differently from
+        # the earlier synthetic matrices: trace-parallel stayed best for many
+        # wide frontiers, while epoch compaction helped most for deep mid-band
+        # workloads and exact "square" requests where trace_count ~= max_steps.
+        if max_steps < 1_024:
+            return False
+        if trace_count == max_steps:
+            return True
+        return source_count * 12 <= trace_count <= source_count * 15
+
+    def _should_prefer_tiled(self, *, trace_count: int, source_count: int) -> bool:
+        if source_count < self.tiled_magnet_threshold:
+            return False
+        if not self._is_high_magnet_scene(source_count):
+            return True
+        return trace_count <= source_count * 4
+
+    def _is_high_magnet_scene(self, source_count: int) -> bool:
+        return source_count >= max(64, self.tiled_magnet_threshold)
 
 def _sample_field_trace_parallel_impl(
     cupy,
