@@ -861,7 +861,6 @@ class HybridPrefixFieldLineTraceBackend(AdaptiveFieldLineTraceBackend):
                     tail_settings = FieldLineSettings(
                         step_size=request.settings.step_size,
                         max_steps=remaining_steps,
-                        min_field_strength=request.settings.min_field_strength,
                         integrator=request.settings.integrator,
                     )
                     tail_request = FieldLineTraceRequest(
@@ -2380,7 +2379,6 @@ def _build_overlap_group_request(
     settings = FieldLineSettings(
         step_size=request.settings.step_size,
         max_steps=max(0, int(step_limit)),
-        min_field_strength=request.settings.min_field_strength,
         integrator=request.settings.integrator,
     )
     traces = []

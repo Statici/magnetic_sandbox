@@ -3,7 +3,7 @@ from magnetic_sandbox.solver.models import FieldLineSettings, IntegratorMode
 
 
 def test_trace_field_line_advances_in_uniform_field() -> None:
-    settings = FieldLineSettings(step_size=0.5, max_steps=4, min_field_strength=1.0e-9)
+    settings = FieldLineSettings(step_size=0.5, max_steps=4)
 
     points = trace_field_line(
         seed=(0.0, 0.0, 0.0),
@@ -20,7 +20,6 @@ def test_bidirectional_trace_extends_around_seed() -> None:
     settings = FieldLineSettings(
         step_size=1.0,
         max_steps=2,
-        min_field_strength=1.0e-9,
         integrator=IntegratorMode.EULER,
     )
 
@@ -39,7 +38,6 @@ def test_trace_field_line_can_stop_at_segment_terminator() -> None:
     settings = FieldLineSettings(
         step_size=1.0,
         max_steps=10,
-        min_field_strength=1.0e-9,
         integrator=IntegratorMode.EULER,
     )
 

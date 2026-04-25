@@ -202,7 +202,8 @@ As of the current prototype:
 - the overlap path can optionally use a cooperative warp-per-trace GPU summation provider that splits magnet work across warp lanes and reduces one field vector per trace in registers
 - north-side seeds trace toward south-side sinks, and south-side seeds trace in reverse toward north-side sinks when those poles are enabled
 - north and south seed rings each have their own angle control, with south-side seeds automatically staggered off-angle from the north-side rings
-- the `Max Seeds` control can now be interpreted either as one scene-wide budget or as a per-magnet budget
+- step size and the default max-step budget remain scene-global, while seed budgets, seed/sink placement, ring settings, ring styles, and an optional max-step override now live on each source magnet
+- the scene can now optionally enforce one global seed cap, with per-magnet raw-count or share-factor budgeting underneath it
 - rotating a magnet around its magnetization axis now rotates that magnet's attached seed rings as well
 - raw trace steps are now cached by stable logical trace ids and reused across compatible max-step, seed-count, and sink changes instead of retracing whole lines
 - the common explicit-ring seeding path now uses a stable per-ring angle order so increasing seed count can keep earlier seed positions fixed

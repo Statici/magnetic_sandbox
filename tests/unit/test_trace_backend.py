@@ -45,7 +45,6 @@ def test_direct_trace_backend_matches_reference_trace_function() -> None:
     settings = FieldLineSettings(
         step_size=0.2,
         max_steps=12,
-        min_field_strength=1.0e-9,
         integrator=IntegratorMode.RK2,
     )
     trace = FieldLineTraceSeed(seed=(0.7, 0.1, 0.0), direction=1)
@@ -82,7 +81,7 @@ def test_parallel_trace_backend_matches_direct_backend() -> None:
             FieldLineTraceSeed(seed=(3.7, 0.1, 0.0), direction=-1, sink_indices=(1,)),
         ),
         sources=(source_a, source_b),
-        settings=FieldLineSettings(step_size=0.2, max_steps=18, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=18),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(
             FieldLineSink(center=(2.3, 0.0, 0.0), radius=0.3, source_name="south"),
@@ -270,7 +269,7 @@ def test_preview_geometry_routes_tracing_through_trace_backend() -> None:
     geometry = build_field_line_preview_geometry(
         [make_source()],
         total_seed_count=6,
-        settings=FieldLineSettings(step_size=0.2, max_steps=12, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=12),
         preview_parameters=FieldLinePreviewParameters(seed_ring_mode="RING_COUNT", seed_ring_count=1),
         trace_backend=backend,
     )
@@ -299,7 +298,7 @@ def test_adaptive_trace_backend_uses_gpu_for_large_uncached_requests() -> None:
             for index in range(4)
         ),
         sources=(make_source(),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -337,7 +336,7 @@ def test_adaptive_trace_backend_uses_cpu_when_request_is_too_small() -> None:
             FieldLineTraceSeed(seed=(1.0, 0.0, 0.0), direction=1),
         ),
         sources=(make_source(),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -366,7 +365,7 @@ def test_adaptive_trace_backend_auto_mode_no_longer_rejects_high_magnet_counts()
             for index in range(4)
         ),
         sources=tuple(make_source(name=f"M{index}") for index in range(300)),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -391,7 +390,7 @@ def test_adaptive_trace_backend_falls_back_to_cpu_after_gpu_error() -> None:
     request = FieldLineTraceRequest(
         traces=(FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1),),
         sources=(make_source(),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -422,7 +421,7 @@ def test_adaptive_trace_backend_reports_gpu_unavailable_reason() -> None:
     request = FieldLineTraceRequest(
         traces=(FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1),),
         sources=(make_source(),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -453,7 +452,7 @@ def test_hybrid_trace_backend_merges_gpu_prefix_and_cpu_tail() -> None:
             FieldLineTraceSeed(seed=(1.0, 0.0, 0.0), direction=1),
         ),
         sources=(make_source(),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -499,7 +498,7 @@ def test_hybrid_trace_backend_falls_back_to_cpu_after_prefix_error() -> None:
     request = FieldLineTraceRequest(
         traces=(FieldLineTraceSeed(seed=(0.0, 0.0, 0.0), direction=1),),
         sources=(make_source(),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -531,7 +530,7 @@ def test_cupy_provider_selector_prefers_trace_parallel_for_modest_magnet_counts(
             for index in range(4)
         ),
         sources=(make_source(name="A"), make_source(name="B"), make_source(name="C")),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -564,7 +563,7 @@ def test_cupy_provider_selector_prefers_tiled_strategy_for_high_magnet_counts() 
             make_source(name="C"),
             make_source(name="D"),
         ),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -598,7 +597,7 @@ def test_cupy_provider_selector_can_force_trace_parallel_strategy() -> None:
             make_source(name="C"),
             make_source(name="D"),
         ),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -627,7 +626,7 @@ def test_cupy_provider_selector_can_force_tiled_strategy() -> None:
             for index in range(4)
         ),
         sources=(make_source(name="A"),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -657,7 +656,7 @@ def test_cupy_provider_selector_can_force_epoch_strategy() -> None:
             for index in range(4)
         ),
         sources=(make_source(name="A"),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -689,7 +688,7 @@ def test_cupy_provider_selector_auto_can_choose_epoch_for_large_requests() -> No
             for index in range(4)
         ),
         sources=(make_source(name="A"),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -722,7 +721,7 @@ def test_cupy_provider_selector_auto_prefers_trace_parallel_for_high_magnet_wide
             for index in range(2_400)
         ),
         sources=tuple(make_source(name=f"M{index}") for index in range(120)),
-        settings=FieldLineSettings(step_size=0.25, max_steps=2_048, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.25, max_steps=2_048),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -755,7 +754,7 @@ def test_cupy_provider_selector_auto_can_choose_epoch_for_high_magnet_midband_de
             for index in range(1_600)
         ),
         sources=tuple(make_source(name=f"M{index}") for index in range(120)),
-        settings=FieldLineSettings(step_size=0.25, max_steps=2_048, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.25, max_steps=2_048),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -781,7 +780,7 @@ def test_trace_parallel_cupy_provider_matches_direct_backend_when_available() ->
             FieldLineTraceSeed(seed=(0.7, -0.18, 0.0), direction=1, sink_indices=(0,)),
         ),
         sources=(make_source(),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=12, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=12),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(FieldLineSink(center=(-0.7, 0.0, 0.0), radius=0.35, source_name="south"),),
     )
@@ -809,7 +808,7 @@ def test_overlap_descriptor_uses_same_neighborhood_completed_traces_as_priors() 
             FieldLineTraceSeed(seed=(0.4, 0.0, 0.0), direction=1, source_index=0, pole="north", ring_index=1, seed_index=2),
         ),
         sources=(make_source(),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=12, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=12),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(FieldLineSink(center=(-0.7, 0.0, 0.0), radius=0.35, source_name="south"),),
     )
@@ -1000,7 +999,7 @@ def test_dynamic_overlap_backend_executes_without_overlap_metric_name_errors() -
             FieldLineTraceSeed(seed=(1.0, 0.0, 0.0), direction=1),
         ),
         sources=(make_source(),),
-        settings=FieldLineSettings(step_size=0.2, max_steps=4, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=4),
         options=FieldEvaluationOptions(soften_radius=0.1),
         sinks=(),
     )
@@ -1122,3 +1121,4 @@ def test_limit_cpu_overlap_assignments_caps_cpu_handoff_and_keeps_overflow_on_gp
     assert limited.cpu_overflow_to_gpu_count == 1
     assert limited.gpu_indices == (2,)
     assert limited.no_gpu_dense_bucket is True
+

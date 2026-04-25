@@ -112,7 +112,7 @@ def parse_benchmark_sweep_config(raw_values: dict[str, str]) -> BenchmarkSweepCo
         max_seed_counts=_parse_int_csv(
             raw_values.get("max_seed_counts", ""),
             default=(48,),
-            field_name="Max Seeds",
+            field_name="Global Seed Caps",
         ),
         max_steps=_parse_int_csv(
             raw_values.get("max_steps", ""),
@@ -277,7 +277,11 @@ def build_benchmark_sweep_cases(
     for quality_mode in config.quality_modes:
         add_workload_variant(f"quality={quality_mode}", quality_mode=quality_mode)
     for max_seed_count in config.max_seed_counts:
-        add_workload_variant(f"max_seeds={max_seed_count}", field_line_seed_count=max_seed_count)
+        add_workload_variant(
+            f"global_seed_cap={max_seed_count}",
+            field_line_global_seed_cap_enabled=True,
+            field_line_global_seed_cap=max_seed_count,
+        )
     for max_steps in config.max_steps:
         add_workload_variant(f"max_steps={max_steps}", field_line_max_steps=max_steps)
     for step_size in config.step_sizes:

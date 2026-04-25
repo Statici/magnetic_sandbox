@@ -6,7 +6,7 @@ scrolling block:
 
 - a light top-level panel with the global enable/refresh controls
 - visualization controls
-- magnet controls
+- per-magnet controls in the Physics properties editor
 - performance settings
 - performance metrics
 """
@@ -15,10 +15,54 @@ from __future__ import annotations
 
 import bpy
 from bpy.types import Panel
+from bl_ui.properties_physics_common import PHYSICS_PT_add as BLENDER_PHYSICS_PT_add
 
 from .constants import VIEW3D_CATEGORY
-from .properties import field_line_ring_style
+from .properties import ensure_magnet_field_line_settings_initialized, field_line_ring_style
 from .runtime import FieldLinePreviewBuildRecord, runtime_state
+
+
+class _MagneticSandboxPhysicsPanel:
+    """Shared placement for object-level magnet controls in the Physics editor."""
+
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "physics"
+
+
+def _draw_magnetic_sandbox_physics_add(self, context: bpy.types.Context) -> None:
+    """Append the magnetic-source toggle to Blender's native Physics add grid."""
+    obj = context.object
+    if obj is None:
+        return
+
+    flow = self.layout.grid_flow(
+        row_major=True,
+        columns=0,
+        even_columns=True,
+        even_rows=False,
+        align=True,
+    )
+    col = flow.column()
+
+    magnet = obj.magnetic_sandbox
+    if getattr(magnet, "is_source", False):
+        col.operator("magnetic_sandbox.unmark_active_as_magnet", text="Magnetic Source", icon="X")
+    else:
+        col.operator("magnetic_sandbox.mark_active_as_magnet", text="Magnetic Source", icon="FORCE_MAGNETIC")
+
+
+def register_panel_hooks() -> None:
+    """Attach add-on draw hooks to Blender-owned Physics panels."""
+    BLENDER_PHYSICS_PT_add.append(_draw_magnetic_sandbox_physics_add)
+
+
+def unregister_panel_hooks() -> None:
+    """Remove add-on draw hooks from Blender-owned Physics panels."""
+    try:
+        BLENDER_PHYSICS_PT_add.remove(_draw_magnetic_sandbox_physics_add)
+    except (AttributeError, ValueError):
+        pass
 
 
 def _selected_build_position() -> tuple[int, int]:
@@ -65,15 +109,22 @@ def _draw_metric_row(layout, label: str, value, metric_key: str) -> None:
     operator.metric_key = metric_key
 
 
-def _draw_ring_styles(layout, scene_settings) -> None:
+def _draw_ring_styles(
+    layout,
+    settings_owner,
+    *,
+    trace_poles: str,
+    seed_ring_mode: str,
+    seed_ring_count: int,
+) -> None:
     """Draw the explicit ring-count color/cap controls."""
     style_box = layout.box()
     style_box.label(text="Ring Styles")
-    if scene_settings.field_line_seed_ring_mode == "RING_COUNT":
+    if seed_ring_mode == "RING_COUNT":
         style_box.use_property_split = False
-        if scene_settings.field_line_trace_poles == "NORTH":
+        if trace_poles == "NORTH":
             active_poles = ("north",)
-        elif scene_settings.field_line_trace_poles == "SOUTH":
+        elif trace_poles == "SOUTH":
             active_poles = ("south",)
         else:
             active_poles = ("north", "south")
@@ -81,8 +132,8 @@ def _draw_ring_styles(layout, scene_settings) -> None:
         style_box.label(text="Ring cap 0 = Unlimited")
         drew_any_styles = False
         for pole in active_poles:
-            for ring_index in range(scene_settings.field_line_seed_ring_count):
-                style = field_line_ring_style(scene_settings, pole, ring_index)
+            for ring_index in range(seed_ring_count):
+                style = field_line_ring_style(settings_owner, pole, ring_index)
                 if style is None:
                     continue
 
@@ -192,81 +243,24 @@ class VIEW3D_PT_magnetic_sandbox_visualization_trace_settings(Panel):
         scene_settings = context.scene.magnetic_sandbox
 
         layout.use_property_split = True
-        seed_row = layout.row(align=True)
-        seed_row.prop(scene_settings, "field_line_seed_count")
-        seed_row.prop(scene_settings, "field_line_seed_count_mode", text="")
         layout.prop(scene_settings, "field_line_step_size")
         layout.prop(scene_settings, "field_line_max_steps")
-        layout.prop(scene_settings, "field_line_min_strength")
+        layout.prop(scene_settings, "field_line_global_seed_cap_enabled")
+        cap_row = layout.row()
+        cap_row.enabled = scene_settings.field_line_global_seed_cap_enabled
+        cap_row.prop(scene_settings, "field_line_global_seed_cap")
 
 
-class VIEW3D_PT_magnetic_sandbox_visualization_seed_sink_settings(Panel):
-    """Seed and sink settings subsection for visualization controls."""
-
-    bl_label = "Seed and Sink Settings"
-    bl_idname = "VIEW3D_PT_magnetic_sandbox_visualization_seed_sink_settings"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = VIEW3D_CATEGORY
-    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_visualization"
-    bl_order = 12
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context: bpy.types.Context) -> None:
-        layout = self.layout
-        scene_settings = context.scene.magnetic_sandbox
-
-        layout.use_property_split = True
-        layout.prop(scene_settings, "field_line_trace_poles")
-        layout.prop(scene_settings, "field_line_seed_offset_scale")
-        layout.prop(scene_settings, "field_line_seed_radius_start_scale")
-        layout.prop(scene_settings, "field_line_seed_radius_end_scale")
-        layout.prop(scene_settings, "field_line_north_seed_angle")
-        layout.prop(scene_settings, "field_line_south_seed_angle")
-        layout.prop(scene_settings, "field_line_seed_ring_mode")
-        ring_count_row = layout.row()
-        ring_count_row.enabled = scene_settings.field_line_seed_ring_mode == "RING_COUNT"
-        ring_count_row.prop(scene_settings, "field_line_seed_ring_count")
-        max_per_ring_row = layout.row()
-        max_per_ring_row.enabled = scene_settings.field_line_seed_ring_mode != "RING_COUNT"
-        max_per_ring_row.prop(scene_settings, "field_line_max_seeds_per_ring")
-        layout.prop(scene_settings, "field_line_sink_offset_scale")
-        layout.prop(scene_settings, "field_line_sink_radius_scale")
-
-
-class VIEW3D_PT_magnetic_sandbox_visualization_ring_styles(Panel):
-    """Ring style subsection for visualization controls."""
-
-    bl_label = "Ring Styles"
-    bl_idname = "VIEW3D_PT_magnetic_sandbox_visualization_ring_styles"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = VIEW3D_CATEGORY
-    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_visualization"
-    bl_order = 13
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context: bpy.types.Context) -> None:
-        layout = self.layout
-        scene_settings = context.scene.magnetic_sandbox
-
-        _draw_ring_styles(layout, scene_settings)
-
-
-class VIEW3D_PT_magnetic_sandbox_active_object(Panel):
+class VIEW3D_PT_magnetic_sandbox_active_object(_MagneticSandboxPhysicsPanel, Panel):
     """Active-object magnet controls."""
 
-    bl_label = "Magnet Controls"
+    bl_label = "Magnetic Source"
     bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = VIEW3D_CATEGORY
-    bl_parent_id = "VIEW3D_PT_magnetic_sandbox"
-    bl_order = 20
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return context.active_object is not None
+        obj = context.active_object
+        return obj is not None and getattr(obj.magnetic_sandbox, "is_source", False)
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
@@ -274,19 +268,152 @@ class VIEW3D_PT_magnetic_sandbox_active_object(Panel):
         magnet = obj.magnetic_sandbox
 
         layout.use_property_split = True
-        layout.label(text=obj.name)
-        layout.prop(magnet, "is_source")
-
-        if magnet.is_source:
-            layout.prop(magnet, "shape")
-            layout.prop(magnet, "magnetization_axis")
-            layout.prop(magnet, "magnetization_strength")
-            layout.label(text="Shape dimensions come from the object transform.")
-            layout.operator("magnetic_sandbox.unmark_active_as_magnet", icon="X")
-        else:
-            layout.operator("magnetic_sandbox.mark_active_as_magnet", icon="PLUS")
+        ensure_magnet_field_line_settings_initialized(magnet, context.scene.magnetic_sandbox)
+        layout.prop(magnet, "shape")
+        layout.prop(magnet, "magnetization_axis")
+        layout.prop(magnet, "magnetization_strength")
+        layout.label(text="Shape dimensions come from the object transform.")
 
         layout.label(text="Dipole preview LOD is code-configured for now.")
+
+
+class VIEW3D_PT_magnetic_sandbox_active_object_seed_budget(_MagneticSandboxPhysicsPanel, Panel):
+    """Per-magnet seed-budget controls."""
+
+    bl_label = "Seed Budget"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object_seed_budget"
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_active_object"
+    bl_order = 21
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        obj = context.active_object
+        return obj is not None and getattr(obj.magnetic_sandbox, "is_source", False)
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+        magnet_settings = context.active_object.magnetic_sandbox.field_line
+
+        layout.use_property_split = True
+        if scene_settings.field_line_global_seed_cap_enabled:
+            layout.prop(magnet_settings, "seed_budget_mode")
+            if magnet_settings.seed_budget_mode == "SHARE_FACTOR":
+                layout.prop(magnet_settings, "share_factor")
+            else:
+                layout.prop(magnet_settings, "raw_seed_count")
+        else:
+            layout.prop(magnet_settings, "raw_seed_count")
+
+
+class VIEW3D_PT_magnetic_sandbox_active_object_trace_settings(_MagneticSandboxPhysicsPanel, Panel):
+    """Per-magnet trace overrides."""
+
+    bl_label = "Trace Settings"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object_trace_settings"
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_active_object"
+    bl_order = 22
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        obj = context.active_object
+        return obj is not None and getattr(obj.magnetic_sandbox, "is_source", False)
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        magnet_settings = context.active_object.magnetic_sandbox.field_line
+
+        layout.use_property_split = True
+        layout.prop(magnet_settings, "use_max_steps_override")
+        override_row = layout.row()
+        override_row.enabled = magnet_settings.use_max_steps_override
+        override_row.prop(magnet_settings, "max_steps_override")
+
+
+class VIEW3D_PT_magnetic_sandbox_active_object_seed_sink_settings(_MagneticSandboxPhysicsPanel, Panel):
+    """Per-magnet seed and sink placement settings."""
+
+    bl_label = "Seed and Sink Settings"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object_seed_sink_settings"
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_active_object"
+    bl_order = 23
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        obj = context.active_object
+        return obj is not None and getattr(obj.magnetic_sandbox, "is_source", False)
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        magnet_settings = context.active_object.magnetic_sandbox.field_line
+
+        layout.use_property_split = True
+        layout.prop(magnet_settings, "trace_poles")
+        layout.prop(magnet_settings, "seed_offset_scale")
+        layout.prop(magnet_settings, "seed_radius_start_scale")
+        layout.prop(magnet_settings, "seed_radius_end_scale")
+        layout.prop(magnet_settings, "north_seed_angle")
+        layout.prop(magnet_settings, "south_seed_angle")
+        layout.prop(magnet_settings, "sink_offset_scale")
+        layout.prop(magnet_settings, "sink_radius_scale")
+
+
+class VIEW3D_PT_magnetic_sandbox_active_object_ring_settings(_MagneticSandboxPhysicsPanel, Panel):
+    """Per-magnet ring distribution settings."""
+
+    bl_label = "Ring Settings"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object_ring_settings"
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_active_object"
+    bl_order = 24
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        obj = context.active_object
+        return obj is not None and getattr(obj.magnetic_sandbox, "is_source", False)
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        magnet_settings = context.active_object.magnetic_sandbox.field_line
+
+        layout.use_property_split = True
+        layout.prop(magnet_settings, "seed_ring_mode")
+        ring_count_row = layout.row()
+        ring_count_row.enabled = magnet_settings.seed_ring_mode == "RING_COUNT"
+        ring_count_row.prop(magnet_settings, "seed_ring_count")
+        max_per_ring_row = layout.row()
+        max_per_ring_row.enabled = magnet_settings.seed_ring_mode != "RING_COUNT"
+        max_per_ring_row.prop(magnet_settings, "max_seeds_per_ring")
+
+
+class VIEW3D_PT_magnetic_sandbox_active_object_ring_styles(_MagneticSandboxPhysicsPanel, Panel):
+    """Per-magnet ring style settings."""
+
+    bl_label = "Ring Styles"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object_ring_styles"
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_active_object"
+    bl_order = 25
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        obj = context.active_object
+        return obj is not None and getattr(obj.magnetic_sandbox, "is_source", False)
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        magnet_settings = context.active_object.magnetic_sandbox.field_line
+
+        _draw_ring_styles(
+            layout,
+            magnet_settings,
+            trace_poles=magnet_settings.trace_poles,
+            seed_ring_mode=magnet_settings.seed_ring_mode,
+            seed_ring_count=magnet_settings.seed_ring_count,
+        )
 
 
 class VIEW3D_PT_magnetic_sandbox_performance(Panel):
@@ -652,7 +779,6 @@ class VIEW3D_PT_magnetic_sandbox_metrics_trace_stats(_MetricsSubpanel):
         _draw_metric_row(layout, "GPU Finished", trace_backend_stats.get("gpu_finished_trace_count", 0), "gpu_finished_trace_count")
         _draw_metric_row(layout, "CPU Finished", trace_backend_stats.get("cpu_finished_trace_count", 0), "cpu_finished_trace_count")
         _draw_metric_row(layout, "Stop Max Steps", stop_reason_counts.get("max_steps", 0), "stop_max_steps_count")
-        _draw_metric_row(layout, "Stop Weak Field", stop_reason_counts.get("weak_field", 0), "stop_weak_field_count")
         _draw_metric_row(layout, "Stop Sink", stop_reason_counts.get("sink", 0), "stop_sink_count")
 
 
@@ -1011,9 +1137,12 @@ CLASSES = (
     VIEW3D_PT_magnetic_sandbox,
     VIEW3D_PT_magnetic_sandbox_visualization,
     VIEW3D_PT_magnetic_sandbox_visualization_trace_settings,
-    VIEW3D_PT_magnetic_sandbox_visualization_seed_sink_settings,
-    VIEW3D_PT_magnetic_sandbox_visualization_ring_styles,
     VIEW3D_PT_magnetic_sandbox_active_object,
+    VIEW3D_PT_magnetic_sandbox_active_object_seed_budget,
+    VIEW3D_PT_magnetic_sandbox_active_object_trace_settings,
+    VIEW3D_PT_magnetic_sandbox_active_object_seed_sink_settings,
+    VIEW3D_PT_magnetic_sandbox_active_object_ring_settings,
+    VIEW3D_PT_magnetic_sandbox_active_object_ring_styles,
     VIEW3D_PT_magnetic_sandbox_performance,
     VIEW3D_PT_magnetic_sandbox_performance_dispatch,
     VIEW3D_PT_magnetic_sandbox_performance_gpu_auto,

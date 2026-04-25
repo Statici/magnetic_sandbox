@@ -17,7 +17,7 @@ import bpy
 
 from .handlers import register_handlers, unregister_handlers
 from .operators import CLASSES as OPERATOR_CLASSES
-from .panels import CLASSES as PANEL_CLASSES
+from .panels import CLASSES as PANEL_CLASSES, register_panel_hooks, unregister_panel_hooks
 from .preferences import CLASSES as PREFERENCE_CLASSES
 from .properties import CLASSES as PROPERTY_CLASSES, register_properties, unregister_properties
 from .visualization import register_visualization, unregister_visualization
@@ -37,6 +37,7 @@ def register_addon() -> None:
 
     # These steps are split out because Blender properties, handlers, and draw
     # callbacks are not plain classes and need custom setup/teardown.
+    register_panel_hooks()
     register_properties()
     register_visualization()
     register_handlers()
@@ -47,6 +48,7 @@ def unregister_addon() -> None:
     unregister_handlers()
     unregister_visualization()
     unregister_properties()
+    unregister_panel_hooks()
 
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

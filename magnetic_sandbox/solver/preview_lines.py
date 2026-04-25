@@ -97,6 +97,47 @@ class FieldLinePreviewParameters:
 
 
 @dataclass(frozen=True)
+class FieldLineScenePreviewSettings:
+    """Scene-global preview controls shared across all magnet preview sources."""
+
+    global_seed_cap_enabled: bool = True
+    global_seed_cap: int = 48
+    default_max_steps: int = 96
+
+
+@dataclass(frozen=True)
+class FieldLineSourcePreviewSettings:
+    """Per-source preview controls for seeds, sinks, rings, and max-step overrides."""
+
+    seed_budget_mode: str = "RAW_COUNT"
+    raw_seed_count: int = 48
+    share_factor: int = 1
+    trace_poles: str = "BOTH"
+    use_max_steps_override: bool = False
+    max_steps_override: int = 96
+    seed_offset_scale: float = 0.35
+    seed_radius_start_scale: float = 0.12
+    seed_radius_end_scale: float = 0.24
+    seed_ring_mode: str = "MAX_PER_RING"
+    max_seeds_per_ring: int = 1
+    seed_ring_count: int = 3
+    north_seed_angle: float = 0.0
+    south_seed_angle: float = 0.0
+    ring_styles: tuple[FieldLinePreviewRingStyle, ...] = ()
+    sink_offset_scale: float = 0.35
+    sink_radius_scale: float = 0.35
+    sink_min_step_scale: float = 1.10
+
+
+@dataclass(frozen=True)
+class FieldLinePreviewSource:
+    """One solver source paired with the preview controls that belong to it."""
+
+    source: MagnetSource
+    preview: FieldLineSourcePreviewSettings
+
+
+@dataclass(frozen=True)
 class FieldLinePreviewBuildStats:
     """Counts that describe how much tracing work a preview build performed."""
 
@@ -149,6 +190,8 @@ class PendingFieldLineTrace:
     trace_id: FieldLinePreviewTraceId
     request_trace: FieldLineTraceSeed
     ring_index: int
+    effective_max_steps: int
+    color: tuple[float, float, float, float] = DEFAULT_FIELD_LINE_COLOR
 
 
 @dataclass(frozen=True)
@@ -168,6 +211,7 @@ class CachedFieldLineTrace:
     seed: Vec3
     direction: int
     ring_index: int
+    effective_max_steps: int
     raw_points: tuple[Vec3, ...]
     stop_reason: FieldLineTraceStopReason
     sink_hit_point: Vec3 | None = None
@@ -184,14 +228,14 @@ class FieldLinePreviewTraceCache:
     """Reusable raw trace cache for one compatible preview configuration."""
 
     source_signatures: tuple[tuple[object, ...], ...]
-    trajectory_signature: tuple[float, float, object]
+    trajectory_signature: tuple[float, object]
     seed_layout_signature: tuple[object, ...]
     trace_options: FieldEvaluationOptions
     traces_by_id: dict[FieldLinePreviewTraceId, CachedFieldLineTrace] = field(default_factory=dict)
     trace_order: tuple[FieldLinePreviewTraceId, ...] = ()
     active_total_seed_count: int = 0
     sink_signature: tuple[tuple[Vec3, float, str], ...] | None = None
-    visible_signature: tuple[int, tuple[tuple[Vec3, float, str], ...]] | None = None
+    visible_signature: tuple[tuple[int, ...], tuple[tuple[Vec3, float, str], ...]] | None = None
     visible_polylines: dict[FieldLinePreviewTraceId, tuple[Vec3, ...]] = field(default_factory=dict)
     geometry: FieldLinePreviewGeometry | None = None
     geometry_signature: tuple[object, ...] | None = None
@@ -219,10 +263,11 @@ class PoleSeedPlacement:
 
 
 def build_field_line_preview_geometry(
-    sources: list[MagnetSource],
-    total_seed_count: int,
+    sources: list[MagnetSource] | list[FieldLinePreviewSource],
+    total_seed_count: int | None,
     settings: FieldLineSettings,
     preview_parameters: FieldLinePreviewParameters | None = None,
+    scene_preview_settings: FieldLineScenePreviewSettings | None = None,
     trace_backend: FieldLineTraceBackend | None = None,
 ) -> FieldLinePreviewGeometry:
     """Generate field-line preview geometry from a complete trace job."""
@@ -231,16 +276,95 @@ def build_field_line_preview_geometry(
         total_seed_count=total_seed_count,
         settings=settings,
         preview_parameters=preview_parameters,
+        scene_preview_settings=scene_preview_settings,
         trace_backend=trace_backend,
         trace_cache=None,
     ).geometry
 
 
+def _legacy_scene_preview_settings(
+    *,
+    total_seed_count: int | None,
+    preview_parameters: FieldLinePreviewParameters,
+    default_max_steps: int,
+) -> FieldLineScenePreviewSettings:
+    """Build scene-global preview settings from the older scene-wide parameters."""
+    seed_budget = max(0, int(total_seed_count or 0))
+    return FieldLineScenePreviewSettings(
+        global_seed_cap_enabled=preview_parameters.seed_count_mode != "PER_MAGNET",
+        global_seed_cap=seed_budget,
+        default_max_steps=int(default_max_steps),
+    )
+
+
+def _legacy_source_preview_settings(
+    *,
+    preview_parameters: FieldLinePreviewParameters,
+    scene_preview_settings: FieldLineScenePreviewSettings,
+) -> FieldLineSourcePreviewSettings:
+    """Build one per-source preview settings record from the older global blob."""
+    return FieldLineSourcePreviewSettings(
+        seed_budget_mode=(
+            "RAW_COUNT" if preview_parameters.seed_count_mode == "PER_MAGNET" else "SHARE_FACTOR"
+        ),
+        raw_seed_count=int(scene_preview_settings.global_seed_cap),
+        share_factor=1,
+        trace_poles=preview_parameters.trace_poles,
+        use_max_steps_override=False,
+        max_steps_override=int(scene_preview_settings.default_max_steps),
+        seed_offset_scale=float(preview_parameters.seed_offset_scale),
+        seed_radius_start_scale=float(preview_parameters.seed_radius_start_scale),
+        seed_radius_end_scale=float(preview_parameters.seed_radius_end_scale),
+        seed_ring_mode=preview_parameters.seed_ring_mode,
+        max_seeds_per_ring=int(preview_parameters.max_seeds_per_ring),
+        seed_ring_count=int(preview_parameters.seed_ring_count),
+        north_seed_angle=float(preview_parameters.north_seed_angle),
+        south_seed_angle=float(preview_parameters.south_seed_angle),
+        ring_styles=tuple(preview_parameters.ring_styles),
+        sink_offset_scale=float(preview_parameters.sink_offset_scale),
+        sink_radius_scale=float(preview_parameters.sink_radius_scale),
+        sink_min_step_scale=float(preview_parameters.sink_min_step_scale),
+    )
+
+
+def _normalize_preview_sources(
+    sources: list[MagnetSource] | list[FieldLinePreviewSource],
+    *,
+    total_seed_count: int | None,
+    preview_parameters: FieldLinePreviewParameters,
+    scene_preview_settings: FieldLineScenePreviewSettings | None,
+    default_max_steps: int,
+) -> tuple[list[FieldLinePreviewSource], FieldLineScenePreviewSettings]:
+    """Return preview sources plus scene-global preview settings for one build."""
+    if sources and isinstance(sources[0], FieldLinePreviewSource):
+        effective_scene_settings = scene_preview_settings or FieldLineScenePreviewSettings(
+            global_seed_cap_enabled=True,
+            global_seed_cap=max(0, int(total_seed_count or 0)),
+            default_max_steps=int(default_max_steps),
+        )
+        return list(sources), effective_scene_settings
+
+    effective_scene_settings = scene_preview_settings or _legacy_scene_preview_settings(
+        total_seed_count=total_seed_count,
+        preview_parameters=preview_parameters,
+        default_max_steps=default_max_steps,
+    )
+    source_preview = _legacy_source_preview_settings(
+        preview_parameters=preview_parameters,
+        scene_preview_settings=effective_scene_settings,
+    )
+    return (
+        [FieldLinePreviewSource(source=source, preview=source_preview) for source in sources],
+        effective_scene_settings,
+    )
+
+
 def build_cached_field_line_preview(
-    sources: list[MagnetSource],
-    total_seed_count: int,
+    sources: list[MagnetSource] | list[FieldLinePreviewSource],
+    total_seed_count: int | None,
     settings: FieldLineSettings,
     preview_parameters: FieldLinePreviewParameters | None = None,
+    scene_preview_settings: FieldLineScenePreviewSettings | None = None,
     trace_backend: FieldLineTraceBackend | None = None,
     trace_cache: FieldLinePreviewTraceCache | None = None,
 ) -> FieldLinePreviewBuildResult:
@@ -261,9 +385,17 @@ def build_cached_field_line_preview(
     empty_geometry = FieldLinePreviewGeometry(coords=(), indices=(), line_count=0, seed_count=0)
     preview_parameters = preview_parameters or FieldLinePreviewParameters()
     trace_backend = trace_backend or DirectFieldLineTraceBackend()
-    seed_layout_signature = _seed_layout_signature(preview_parameters)
+    preview_sources, effective_scene_preview_settings = _normalize_preview_sources(
+        sources,
+        total_seed_count=total_seed_count,
+        preview_parameters=preview_parameters,
+        scene_preview_settings=scene_preview_settings,
+        default_max_steps=settings.max_steps,
+    )
+    source_records = tuple(preview_source.source for preview_source in preview_sources)
+    seed_layout_signature = _scene_seed_layout_signature(effective_scene_preview_settings)
 
-    if not sources or total_seed_count <= 0:
+    if not preview_sources:
         trace_cache = _prepare_trace_cache(
             trace_cache,
             source_signatures=(),
@@ -277,7 +409,7 @@ def build_cached_field_line_preview(
         trace_cache.geometry = empty_geometry
         trace_cache.geometry_signature = _geometry_signature(
             total_seed_count=0,
-            max_steps=settings.max_steps,
+            effective_max_steps=(),
             sink_signature=(),
             seed_layout_signature=seed_layout_signature,
             source_seed_signatures=(),
@@ -297,12 +429,12 @@ def build_cached_field_line_preview(
     # The soften radius is a simple guard against singularities at the source.
     # Tying it loosely to source size makes it scale more naturally across very
     # small and very large magnets.
-    soften_radius = max(max(source.size) for source in sources) * 0.05
+    soften_radius = max(max(source.size) for source in source_records) * 0.05
     soften_radius = max(soften_radius, 1.0e-4)
     trace_options = FieldEvaluationOptions(soften_radius=soften_radius)
     trace_cache = _prepare_trace_cache(
         trace_cache,
-        source_signatures=tuple(_source_field_signature(source) for source in sources),
+        source_signatures=tuple(_source_field_signature(source) for source in source_records),
         trajectory_signature=_trajectory_signature(settings),
         seed_layout_signature=seed_layout_signature,
         trace_options=trace_options,
@@ -310,20 +442,14 @@ def build_cached_field_line_preview(
     seed_sink_start = perf_counter()
     south_sinks = tuple(
         build_negative_pole_sinks(
-            sources,
+            preview_sources,
             step_size=settings.step_size,
-            offset_scale=preview_parameters.sink_offset_scale,
-            radius_scale=preview_parameters.sink_radius_scale,
-            min_step_scale=preview_parameters.sink_min_step_scale,
         )
     )
     north_sinks = tuple(
         build_positive_pole_sinks(
-            sources,
+            preview_sources,
             step_size=settings.step_size,
-            offset_scale=preview_parameters.sink_offset_scale,
-            radius_scale=preview_parameters.sink_radius_scale,
-            min_step_scale=preview_parameters.sink_min_step_scale,
         )
     )
     all_sinks = south_sinks + north_sinks
@@ -333,26 +459,38 @@ def build_cached_field_line_preview(
     seed_sink_generation_ms += (perf_counter() - seed_sink_start) * 1000.0
     pending_trace_start = perf_counter()
     desired_pending_traces = _build_pending_traces_for_total_seed_count(
-        sources,
-        total_seed_count=total_seed_count,
-        preview_parameters=preview_parameters,
+        preview_sources,
+        scene_preview_settings=effective_scene_preview_settings,
         south_sink_indices=south_sink_indices,
         north_sink_indices=north_sink_indices,
     )
     pending_trace_construction_ms += (perf_counter() - pending_trace_start) * 1000.0
     active_trace_ids = tuple(pending_trace.trace_id for pending_trace in desired_pending_traces)
     desired_trace_count = len(active_trace_ids)
-    desired_visible_signature = (settings.max_steps, sink_signature)
+    desired_effective_max_steps = tuple(
+        int(pending_trace.effective_max_steps) for pending_trace in desired_pending_traces
+    )
+    desired_visible_signature = (desired_effective_max_steps, sink_signature)
     desired_geometry_signature = _geometry_signature(
         total_seed_count=desired_trace_count,
-        max_steps=settings.max_steps,
+        effective_max_steps=desired_effective_max_steps,
         sink_signature=sink_signature,
         seed_layout_signature=seed_layout_signature,
-        source_seed_signatures=tuple(_source_seed_signature(source) for source in sources),
+        source_seed_signatures=tuple(
+            _source_preview_seed_signature(
+                preview_source,
+                scene_preview_settings=effective_scene_preview_settings,
+            )
+            for preview_source in preview_sources
+        ),
     )
     generated_trace_count = len(trace_cache.trace_order)
+    desired_effective_max_steps_by_trace_id = {
+        pending_trace.trace_id: int(pending_trace.effective_max_steps)
+        for pending_trace in desired_pending_traces
+    }
 
-    trace_colors = _build_trace_colors(desired_pending_traces, preview_parameters)
+    trace_colors = _build_trace_colors(desired_pending_traces)
 
     if (
         generated_trace_count >= desired_trace_count
@@ -360,7 +498,7 @@ def build_cached_field_line_preview(
         and trace_cache.geometry_signature == desired_geometry_signature
         and trace_cache.geometry is not None
     ):
-        trace_cache.active_total_seed_count = total_seed_count
+        trace_cache.active_total_seed_count = desired_trace_count
         draw_group_start = perf_counter()
         draw_groups = _build_draw_groups(
             trace_cache.geometry,
@@ -414,19 +552,27 @@ def build_cached_field_line_preview(
             pending_traces_to_trace.append(pending_trace)
             continue
 
-        active_entries[pending_trace.trace_id] = cached_entry
+        refreshed_entry = _refresh_cached_trace_metadata(cached_entry, pending_trace)
+        if refreshed_entry is not cached_entry:
+            trace_cache.traces_by_id[pending_trace.trace_id] = refreshed_entry
+        active_entries[pending_trace.trace_id] = refreshed_entry
         reused_trace_count += 1
 
     traced_new_seed_count = len(pending_traces_to_trace)
-    if pending_traces_to_trace:
+    new_traces_by_max_steps: dict[int, list[PendingFieldLineTrace]] = {}
+    for pending_trace in pending_traces_to_trace:
+        new_traces_by_max_steps.setdefault(int(pending_trace.effective_max_steps), []).append(pending_trace)
+
+    for effective_max_steps, grouped_pending_traces in new_traces_by_max_steps.items():
         backend_request_count += 1
         trace_backend_start = perf_counter()
+        request_settings = _settings_with_max_steps(settings, effective_max_steps)
         for pending_trace, record in zip(
-            pending_traces_to_trace,
+            grouped_pending_traces,
             _trace_records_for_request(
-                tuple(pending_trace.request_trace for pending_trace in pending_traces_to_trace),
-                tuple(sources),
-                settings,
+                tuple(pending_trace.request_trace for pending_trace in grouped_pending_traces),
+                source_records,
+                request_settings,
                 trace_options,
                 all_sinks,
                 trace_backend,
@@ -460,16 +606,17 @@ def build_cached_field_line_preview(
 
     for trace_id in active_trace_ids:
         entry = active_entries[trace_id]
-        if entry.raw_step_count >= settings.max_steps:
-            continue
-
-        if entry.stop_reason == FieldLineTraceStopReason.WEAK_FIELD:
+        effective_max_steps = desired_effective_max_steps_by_trace_id.get(
+            trace_id,
+            entry.effective_max_steps,
+        )
+        if entry.raw_step_count >= effective_max_steps:
             continue
 
         if entry.sink_hit_step_count is not None:
             continue
 
-        additional_steps = settings.max_steps - entry.raw_step_count
+        additional_steps = effective_max_steps - entry.raw_step_count
         if additional_steps <= 0:
             continue
 
@@ -478,12 +625,7 @@ def build_cached_field_line_preview(
     for additional_steps, trace_ids_to_extend in extendable_trace_ids_by_step_count.items():
         backend_request_count += 1
         extended_trace_count += len(trace_ids_to_extend)
-        extension_settings = FieldLineSettings(
-            step_size=settings.step_size,
-            max_steps=additional_steps,
-            min_field_strength=settings.min_field_strength,
-            integrator=settings.integrator,
-        )
+        extension_settings = _settings_with_max_steps(settings, additional_steps)
         extension_traces = tuple(
             FieldLineTraceSeed(
                 seed=active_entries[trace_id].raw_points[-1],
@@ -505,7 +647,7 @@ def build_cached_field_line_preview(
             trace_ids_to_extend,
             _trace_records_for_request(
                 extension_traces,
-                tuple(sources),
+                source_records,
                 extension_settings,
                 trace_options,
                 all_sinks,
@@ -537,7 +679,10 @@ def build_cached_field_line_preview(
     for trace_id in dict.fromkeys(traces_to_refresh):
         trace_cache.visible_polylines[trace_id] = _visible_polyline_for_cached_trace(
             active_entries[trace_id],
-            max_steps=settings.max_steps,
+            max_steps=desired_effective_max_steps_by_trace_id.get(
+                trace_id,
+                active_entries[trace_id].effective_max_steps,
+            ),
         )
     visibility_refresh_ms += (perf_counter() - visibility_refresh_start) * 1000.0
 
@@ -552,7 +697,7 @@ def build_cached_field_line_preview(
         desired_geometry_signature=desired_geometry_signature,
     )
     geometry_build_ms += (perf_counter() - geometry_build_start) * 1000.0
-    trace_cache.active_total_seed_count = total_seed_count
+    trace_cache.active_total_seed_count = desired_trace_count
     draw_group_start = perf_counter()
     draw_groups = _build_draw_groups(
         geometry,
@@ -592,32 +737,40 @@ def build_all_positive_pole_seeds(
 ) -> list[Vec3]:
     """Build the whole-scene positive-pole seed list used by the preview."""
     seeds: list[Vec3] = []
-
-    for source, seed_budget in zip(
+    preview_sources, scene_preview_settings = _normalize_preview_sources(
         sources,
+        total_seed_count=total_seed_count,
+        preview_parameters=preview_parameters,
+        scene_preview_settings=None,
+        default_max_steps=96,
+    )
+
+    for preview_source, seed_budget in zip(
+        preview_sources,
         _allocate_source_seed_budgets(
-            source_count=len(sources),
-            total_seed_count=total_seed_count,
-            seed_count_mode=preview_parameters.seed_count_mode,
+            preview_sources,
+            scene_preview_settings=scene_preview_settings,
         ),
         strict=True,
     ):
+        source = preview_source.source
+        source_preview = preview_source.preview
         seeds.extend(
             placement.seed
             for placement in build_positive_pole_seed_placements(
                 source,
                 seed_budget,
-                offset_scale=preview_parameters.seed_offset_scale,
-                radius_start_scale=preview_parameters.seed_radius_start_scale,
-                radius_end_scale=preview_parameters.seed_radius_end_scale,
-                ring_mode=preview_parameters.seed_ring_mode,
-                max_seeds_per_ring=preview_parameters.max_seeds_per_ring,
-                ring_count=preview_parameters.seed_ring_count,
-                spawn_angle=preview_parameters.north_seed_angle,
+                offset_scale=source_preview.seed_offset_scale,
+                radius_start_scale=source_preview.seed_radius_start_scale,
+                radius_end_scale=source_preview.seed_radius_end_scale,
+                ring_mode=source_preview.seed_ring_mode,
+                max_seeds_per_ring=source_preview.max_seeds_per_ring,
+                ring_count=source_preview.seed_ring_count,
+                spawn_angle=source_preview.north_seed_angle,
                 ring_seed_caps=_ring_seed_caps_for_pole(
-                    preview_parameters,
+                    source_preview,
                     pole="north",
-                    ring_count=preview_parameters.seed_ring_count,
+                    ring_count=source_preview.seed_ring_count,
                 ),
             )
         )
@@ -628,7 +781,7 @@ def build_all_positive_pole_seeds(
 def _prepare_trace_cache(
     trace_cache: FieldLinePreviewTraceCache | None,
     source_signatures: tuple[tuple[object, ...], ...],
-    trajectory_signature: tuple[float, float, object],
+    trajectory_signature: tuple[float, object],
     seed_layout_signature: tuple[object, ...],
     trace_options: FieldEvaluationOptions,
 ) -> FieldLinePreviewTraceCache:
@@ -649,11 +802,19 @@ def _prepare_trace_cache(
     )
 
 
-def _trajectory_signature(settings: FieldLineSettings) -> tuple[float, float, object]:
+def _settings_with_max_steps(settings: FieldLineSettings, max_steps: int) -> FieldLineSettings:
+    """Clone field-line settings while replacing only the active step budget."""
+    return FieldLineSettings(
+        step_size=settings.step_size,
+        max_steps=max(0, int(max_steps)),
+        integrator=settings.integrator,
+    )
+
+
+def _trajectory_signature(settings: FieldLineSettings) -> tuple[float, object]:
     """Return the subset of trace settings that change the actual field path."""
     return (
         float(settings.step_size),
-        float(settings.min_field_strength),
         settings.integrator,
     )
 
@@ -684,20 +845,55 @@ def _source_seed_signature(source: MagnetSource) -> tuple[object, ...]:
     )
 
 
-def _seed_layout_signature(preview_parameters: FieldLinePreviewParameters) -> tuple[object, ...]:
-    """Return the preview parameters that change seed placement."""
+def effective_max_steps_for_source(
+    preview_source: FieldLinePreviewSource,
+    scene_preview_settings: FieldLineScenePreviewSettings,
+) -> int:
+    """Return the step budget used for traces seeded from one source."""
+    if preview_source.preview.use_max_steps_override:
+        return max(0, int(preview_source.preview.max_steps_override))
+    return max(0, int(scene_preview_settings.default_max_steps))
+
+
+def _scene_seed_layout_signature(
+    scene_preview_settings: FieldLineScenePreviewSettings,
+) -> tuple[object, ...]:
+    """Return scene-global preview settings that change seed allocation."""
     return (
-        preview_parameters.seed_count_mode,
-        preview_parameters.trace_poles,
-        float(preview_parameters.seed_offset_scale),
-        float(preview_parameters.seed_radius_start_scale),
-        float(preview_parameters.seed_radius_end_scale),
-        preview_parameters.seed_ring_mode,
-        int(preview_parameters.max_seeds_per_ring),
-        int(preview_parameters.seed_ring_count),
-        float(preview_parameters.north_seed_angle),
-        float(preview_parameters.south_seed_angle),
-        _ring_cap_signature(preview_parameters),
+        bool(scene_preview_settings.global_seed_cap_enabled),
+        int(scene_preview_settings.global_seed_cap),
+        int(scene_preview_settings.default_max_steps),
+    )
+
+
+def _source_preview_seed_signature(
+    preview_source: FieldLinePreviewSource,
+    *,
+    scene_preview_settings: FieldLineScenePreviewSettings,
+) -> tuple[object, ...]:
+    """Return one source's seed-layout and visibility signature."""
+    preview = preview_source.preview
+    return (
+        _source_seed_signature(preview_source.source),
+        preview.seed_budget_mode,
+        int(preview.raw_seed_count),
+        int(preview.share_factor),
+        preview.trace_poles,
+        bool(preview.use_max_steps_override),
+        int(preview.max_steps_override),
+        int(effective_max_steps_for_source(preview_source, scene_preview_settings)),
+        float(preview.seed_offset_scale),
+        float(preview.seed_radius_start_scale),
+        float(preview.seed_radius_end_scale),
+        preview.seed_ring_mode,
+        int(preview.max_seeds_per_ring),
+        int(preview.seed_ring_count),
+        float(preview.north_seed_angle),
+        float(preview.south_seed_angle),
+        float(preview.sink_offset_scale),
+        float(preview.sink_radius_scale),
+        float(preview.sink_min_step_scale),
+        _ring_cap_signature(preview),
     )
 
 
@@ -706,9 +902,7 @@ def _sink_signature(sinks: tuple[FieldLineSink, ...]) -> tuple[tuple[Vec3, float
     return tuple((sink.center, float(sink.radius), sink.source_name) for sink in sinks)
 
 
-def _ring_style_lookup(
-    preview_parameters: FieldLinePreviewParameters,
-) -> dict[tuple[str, int], FieldLinePreviewRingStyle]:
+def _ring_style_lookup(preview_parameters) -> dict[tuple[str, int], FieldLinePreviewRingStyle]:
     """Return the current ring-style entries keyed by pole and ring index."""
     return {
         (style.pole.lower(), int(style.ring_index)): style
@@ -716,7 +910,7 @@ def _ring_style_lookup(
     }
 
 
-def _ring_cap_signature(preview_parameters: FieldLinePreviewParameters) -> tuple[tuple[str, int, int], ...]:
+def _ring_cap_signature(preview_parameters) -> tuple[tuple[str, int, int], ...]:
     """Return the style caps that change seed placement."""
     if preview_parameters.seed_ring_mode != "RING_COUNT":
         return ()
@@ -752,14 +946,11 @@ def _summarize_active_trace_statistics(
     total_raw_step_count = sum(raw_step_counts)
     stop_reason_counts = {
         "max_steps": 0,
-        "weak_field": 0,
         "sink": 0,
     }
     sink_hit_trace_count = 0
     for entry in entries:
-        if entry.stop_reason == FieldLineTraceStopReason.WEAK_FIELD:
-            stop_reason_counts["weak_field"] += 1
-        elif entry.stop_reason == FieldLineTraceStopReason.SINK:
+        if entry.stop_reason == FieldLineTraceStopReason.SINK:
             stop_reason_counts["sink"] += 1
         else:
             stop_reason_counts["max_steps"] += 1
@@ -774,7 +965,7 @@ def _summarize_active_trace_statistics(
         sink_hit_trace_count=sink_hit_trace_count,
         stop_reason_counts=tuple(
             (name, stop_reason_counts[name])
-            for name in ("max_steps", "weak_field", "sink")
+            for name in ("max_steps", "sink")
         ),
     )
 
@@ -788,7 +979,7 @@ def _nearest_rank_step_count(step_counts: list[int], percentile: float) -> int:
 
 
 def _ring_seed_caps_for_pole(
-    preview_parameters: FieldLinePreviewParameters,
+    preview_parameters,
     pole: str,
     ring_count: int,
 ) -> tuple[int | None, ...] | None:
@@ -822,19 +1013,14 @@ def _color_for_ring(
 
 def _build_trace_colors(
     pending_traces: tuple[PendingFieldLineTrace, ...],
-    preview_parameters: FieldLinePreviewParameters,
 ) -> tuple[tuple[float, float, float, float], ...]:
     """Return the draw color for every active trace."""
-    style_lookup = _ring_style_lookup(preview_parameters)
-    return tuple(
-        _color_for_ring(style_lookup, pending_trace.trace_id.pole, pending_trace.ring_index)
-        for pending_trace in pending_traces
-    )
+    return tuple(pending_trace.color for pending_trace in pending_traces)
 
 
 def _geometry_signature(
     total_seed_count: int,
-    max_steps: int,
+    effective_max_steps: tuple[int, ...],
     sink_signature: tuple[tuple[Vec3, float, str], ...],
     seed_layout_signature: tuple[object, ...],
     source_seed_signatures: tuple[tuple[object, ...], ...],
@@ -842,7 +1028,7 @@ def _geometry_signature(
     """Return the cached geometry signature for the current visible state."""
     return (
         int(total_seed_count),
-        int(max_steps),
+        tuple(int(step_count) for step_count in effective_max_steps),
         sink_signature,
         seed_layout_signature,
         source_seed_signatures,
@@ -850,53 +1036,95 @@ def _geometry_signature(
 
 
 def _build_pending_traces_for_total_seed_count(
-    sources: list[MagnetSource],
-    total_seed_count: int,
-    preview_parameters: FieldLinePreviewParameters,
+    preview_sources: list[FieldLinePreviewSource],
+    scene_preview_settings: FieldLineScenePreviewSettings,
     south_sink_indices: tuple[int, ...],
     north_sink_indices: tuple[int, ...],
 ) -> tuple[PendingFieldLineTrace, ...]:
     """Build the full logical trace order for the current seed budget."""
-    if total_seed_count <= 0 or not sources:
+    if not preview_sources:
         return ()
 
+    seed_budgets = _allocate_source_seed_budgets(
+        preview_sources,
+        scene_preview_settings=scene_preview_settings,
+    )
     traces_by_source = [
         _build_source_pending_traces(
-            source=source,
+            preview_source=preview_source,
             source_index=source_index,
             seed_budget=seed_budget,
-            preview_parameters=preview_parameters,
+            scene_preview_settings=scene_preview_settings,
             south_sink_indices=south_sink_indices,
             north_sink_indices=north_sink_indices,
         )
-        for source_index, (source, seed_budget) in enumerate(
-            zip(
-                sources,
-                _allocate_source_seed_budgets(
-                    source_count=len(sources),
-                    total_seed_count=total_seed_count,
-                    seed_count_mode=preview_parameters.seed_count_mode,
-                ),
-                strict=True,
-            )
+        for source_index, (preview_source, seed_budget) in enumerate(
+            zip(preview_sources, seed_budgets, strict=True)
         )
     ]
     return _interleave_source_trace_sequences(traces_by_source)
 
 
 def _allocate_source_seed_budgets(
-    source_count: int,
-    total_seed_count: int,
-    seed_count_mode: str,
+    preview_sources: list[FieldLinePreviewSource],
+    *,
+    scene_preview_settings: FieldLineScenePreviewSettings,
 ) -> tuple[int, ...]:
-    """Return the per-source maximum seed budgets for the current mode."""
-    if source_count <= 0 or total_seed_count <= 0:
+    """Return the per-source seed budgets after global-cap allocation rules."""
+    if not preview_sources:
         return ()
 
-    if seed_count_mode == "PER_MAGNET":
-        return tuple(int(total_seed_count) for _ in range(source_count))
+    if not scene_preview_settings.global_seed_cap_enabled:
+        return tuple(
+            max(0, int(preview_source.preview.raw_seed_count))
+            for preview_source in preview_sources
+        )
 
-    return tuple(_allocate_seed_counts(source_count, total_seed_count))
+    global_seed_cap = max(0, int(scene_preview_settings.global_seed_cap))
+    raw_budgets = [
+        max(0, int(preview_source.preview.raw_seed_count))
+        if preview_source.preview.seed_budget_mode == "RAW_COUNT"
+        else 0
+        for preview_source in preview_sources
+    ]
+    share_weights = [
+        max(0, int(preview_source.preview.share_factor))
+        if preview_source.preview.seed_budget_mode == "SHARE_FACTOR"
+        else 0
+        for preview_source in preview_sources
+    ]
+    raw_total = sum(raw_budgets)
+    if raw_total >= global_seed_cap:
+        return tuple(raw_budgets)
+
+    remaining_budget = global_seed_cap - raw_total
+    total_share_weight = sum(share_weights)
+    if remaining_budget <= 0 or total_share_weight <= 0:
+        return tuple(raw_budgets)
+
+    share_allocations = [0] * len(preview_sources)
+    share_remainders: list[tuple[float, int]] = []
+    assigned_share_total = 0
+    for source_index, share_weight in enumerate(share_weights):
+        if share_weight <= 0:
+            continue
+        exact_share = remaining_budget * (share_weight / total_share_weight)
+        floor_share = int(math.floor(exact_share))
+        share_allocations[source_index] = floor_share
+        assigned_share_total += floor_share
+        share_remainders.append((exact_share - floor_share, source_index))
+
+    remaining_slots = remaining_budget - assigned_share_total
+    for _, source_index in sorted(
+        share_remainders,
+        key=lambda item: (-item[0], item[1]),
+    )[:remaining_slots]:
+        share_allocations[source_index] += 1
+
+    return tuple(
+        raw_budgets[source_index] + share_allocations[source_index]
+        for source_index in range(len(preview_sources))
+    )
 
 
 def _active_poles(trace_poles: str) -> tuple[str, ...]:
@@ -918,10 +1146,10 @@ def _preferred_pole_sequence(source_index: int, trace_poles: str) -> tuple[str, 
 
 
 def _build_source_pending_traces(
-    source: MagnetSource,
+    preview_source: FieldLinePreviewSource,
     source_index: int,
     seed_budget: int,
-    preview_parameters: FieldLinePreviewParameters,
+    scene_preview_settings: FieldLineScenePreviewSettings,
     south_sink_indices: tuple[int, ...],
     north_sink_indices: tuple[int, ...],
 ) -> tuple[PendingFieldLineTrace, ...]:
@@ -929,6 +1157,9 @@ def _build_source_pending_traces(
     if seed_budget <= 0:
         return ()
 
+    source = preview_source.source
+    preview_parameters = preview_source.preview
+    style_lookup = _ring_style_lookup(preview_parameters)
     preferred_poles = _preferred_pole_sequence(source_index, preview_parameters.trace_poles)
     capacities = {
         "north": _pole_seed_capacity(preview_parameters, pole="north", seed_budget=seed_budget),
@@ -1019,6 +1250,11 @@ def _build_source_pending_traces(
                     seed_index=seed_index,
                 ),
                 ring_index=placement.ring_index,
+                effective_max_steps=effective_max_steps_for_source(
+                    preview_source,
+                    scene_preview_settings,
+                ),
+                color=_color_for_ring(style_lookup, chosen_pole, placement.ring_index),
             )
         )
         next_seed_index[chosen_pole] += 1
@@ -1128,10 +1364,35 @@ def _cache_entry_from_record(
         seed=pending_trace.request_trace.seed,
         direction=pending_trace.request_trace.direction,
         ring_index=pending_trace.ring_index,
+        effective_max_steps=pending_trace.effective_max_steps,
         raw_points=record.raw_points,
         stop_reason=record.stop_reason,
         sink_hit_point=sink_hit_point,
         sink_hit_step_count=sink_hit_step_count,
+    )
+
+
+def _refresh_cached_trace_metadata(
+    cached_trace: CachedFieldLineTrace,
+    pending_trace: PendingFieldLineTrace,
+) -> CachedFieldLineTrace:
+    """Return a cached trace with updated per-build ring and max-step metadata."""
+    if (
+        cached_trace.ring_index == pending_trace.ring_index
+        and cached_trace.effective_max_steps == pending_trace.effective_max_steps
+    ):
+        return cached_trace
+
+    return CachedFieldLineTrace(
+        trace_id=cached_trace.trace_id,
+        seed=cached_trace.seed,
+        direction=cached_trace.direction,
+        ring_index=pending_trace.ring_index,
+        effective_max_steps=pending_trace.effective_max_steps,
+        raw_points=cached_trace.raw_points,
+        stop_reason=cached_trace.stop_reason,
+        sink_hit_point=cached_trace.sink_hit_point,
+        sink_hit_step_count=cached_trace.sink_hit_step_count,
     )
 
 
@@ -1150,6 +1411,7 @@ def _merge_cached_trace(
         seed=cached_trace.seed,
         direction=cached_trace.direction,
         ring_index=cached_trace.ring_index,
+        effective_max_steps=cached_trace.effective_max_steps,
         raw_points=new_raw_points,
         stop_reason=extension_record.stop_reason,
         sink_hit_point=(
@@ -1180,6 +1442,7 @@ def _reclip_cached_trace(
         seed=cached_trace.seed,
         direction=cached_trace.direction,
         ring_index=cached_trace.ring_index,
+        effective_max_steps=cached_trace.effective_max_steps,
         raw_points=cached_trace.raw_points,
         stop_reason=cached_trace.stop_reason,
         sink_hit_point=visible_points[-1] if sink_clipped and visible_points else None,
@@ -1236,7 +1499,7 @@ def _build_visible_polyline(
 def _build_geometry_for_active_traces(
     trace_cache: FieldLinePreviewTraceCache,
     active_trace_ids: tuple[FieldLinePreviewTraceId, ...],
-    desired_visible_signature: tuple[int, tuple[tuple[Vec3, float, str], ...]],
+    desired_visible_signature: tuple[tuple[int, ...], tuple[tuple[Vec3, float, str], ...]],
     desired_geometry_signature: tuple[object, ...],
 ) -> FieldLinePreviewGeometry:
     """Return geometry for the active trace prefix using incremental reuse."""
@@ -1251,7 +1514,7 @@ def _build_geometry_for_active_traces(
     if current_signature is not None and len(current_signature) >= 3:
         current_active_trace_count = int(current_signature[0])
         current_visible_signature = (
-            int(current_signature[1]),
+            tuple(int(step_count) for step_count in current_signature[1]),
             current_signature[2],
         )
 
@@ -1791,7 +2054,7 @@ def _normalize_ring_seed_caps(
 
 
 def build_negative_pole_sinks(
-    sources: list[MagnetSource],
+    sources: list[MagnetSource] | list[FieldLinePreviewSource],
     step_size: float,
     offset_scale: float = 0.35,
     radius_scale: float = 0.35,
@@ -1814,7 +2077,7 @@ def build_negative_pole_sinks(
 
 
 def build_positive_pole_sinks(
-    sources: list[MagnetSource],
+    sources: list[MagnetSource] | list[FieldLinePreviewSource],
     step_size: float,
     offset_scale: float = 0.35,
     radius_scale: float = 0.35,
@@ -1832,7 +2095,7 @@ def build_positive_pole_sinks(
 
 
 def _build_pole_sinks(
-    sources: list[MagnetSource],
+    sources: list[MagnetSource] | list[FieldLinePreviewSource],
     step_size: float,
     pole_sign: float,
     offset_scale: float,
@@ -1842,16 +2105,35 @@ def _build_pole_sinks(
     """Build heuristic sink spheres near one side of each source."""
     sinks: list[FieldLineSink] = []
 
-    for source in sources:
+    for source_item in sources:
+        source, preview_settings = _resolve_source_preview_components(source_item)
         axis = _resolve_axis(source)
         pole_axis = axis if pole_sign >= 0.0 else scale(axis, -1.0)
         largest_extent = max(source.size)
         smallest_extent = max(min(source.size), 1.0e-4)
-        sink_center = add(source.position, scale(pole_axis, offset_scale * largest_extent))
-        sink_radius = max(radius_scale * smallest_extent, step_size * min_step_scale)
+        resolved_offset_scale = (
+            preview_settings.sink_offset_scale if preview_settings is not None else offset_scale
+        )
+        resolved_radius_scale = (
+            preview_settings.sink_radius_scale if preview_settings is not None else radius_scale
+        )
+        resolved_min_step_scale = (
+            preview_settings.sink_min_step_scale if preview_settings is not None else min_step_scale
+        )
+        sink_center = add(source.position, scale(pole_axis, resolved_offset_scale * largest_extent))
+        sink_radius = max(resolved_radius_scale * smallest_extent, step_size * resolved_min_step_scale)
         sinks.append(FieldLineSink(center=sink_center, radius=sink_radius, source_name=source.name))
 
     return sinks
+
+
+def _resolve_source_preview_components(
+    source_item: MagnetSource | FieldLinePreviewSource,
+) -> tuple[MagnetSource, FieldLineSourcePreviewSettings | None]:
+    """Return a plain source plus optional per-source preview settings."""
+    if isinstance(source_item, FieldLinePreviewSource):
+        return source_item.source, source_item.preview
+    return source_item, None
 
 
 def orthonormal_basis(axis: Vec3) -> tuple[Vec3, Vec3]:

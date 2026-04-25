@@ -8,7 +8,8 @@ from magnetic_sandbox.benchmark_sweep import (
 def _baseline_values() -> dict[str, object]:
     return {
         "quality_mode": "BALANCED",
-        "field_line_seed_count": 48,
+        "field_line_global_seed_cap_enabled": True,
+        "field_line_global_seed_cap": 48,
         "field_line_max_steps": 96,
         "field_line_step_size": 0.25,
         "field_line_worker_count": 20,
@@ -110,7 +111,7 @@ def test_build_benchmark_sweep_cases_generates_practical_strategy_sweeps() -> No
     assert "cpu_only:workers=1" in labels
     assert "cpu_only:workers=4" in labels
     assert "auto:baseline" not in labels
-    assert "max_seeds=96|baseline" in labels
+    assert "global_seed_cap=96|baseline" in labels
     assert "max_steps=192|gpu_preferred:epoch" in labels
     assert "step_size=0.5|gpu_hybrid:prefix_steps=8" in labels
     assert "auto:min_gpu_traces=2048" in labels

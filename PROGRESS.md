@@ -71,7 +71,8 @@ The repository now contains:
 - Seed ring behavior now supports configurable start/end radii and max seeds per ring
 - Seed ring distribution now supports an explicit ring-count mode as an alternative to max-seeds-per-ring mode
 - North and south seed rings now have separate angle controls, with south rings automatically phase-shifted to reduce overlap
-- The `Max Seeds` control can now act either as a scene-wide budget or as a per-magnet budget
+- Step size and the default max-step budget remain scene-global, while field-line seed budgets, seed/sink placement, ring settings, ring styles, and an optional max-step override now live on each source magnet
+- The scene can now optionally enforce one global seed cap, with per-magnet raw-count or share-factor budgeting underneath it
 - Explicit ring-count mode now supports per-pole/per-ring trace colors and optional per-ring seed caps
 - Rotating a source around its magnetization axis should rotate that source's seed-ring frame as well
 - Compatible preview rebuilds should reuse cached raw trace steps instead of retracing whole lines when only max steps, seed counts, or sink placement change

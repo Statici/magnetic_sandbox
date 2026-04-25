@@ -19,7 +19,7 @@
   upload, allocation, sync waits, download, or Python host-record rebuilding
 - Decide the first benchmark scene generation workflow
 - Validate the field-line preview path inside Blender and tune defaults
-- Validate that the current property model still feels right now that the first render path exists
+- Validate the new split property model now that field-line budgeting and seed/sink/ring controls are per-magnet while step size, default max steps, global seed cap, and performance tuning remain scene-global
 - Decide what the first clutter-reduction controls should be
 - Tune sink placement so termination feels natural across different source sizes and separations
 - Compare the new outside-sandbox GPU benchmark data against real Blender interaction patterns so the next GPU work targets the right bottleneck
@@ -49,7 +49,7 @@
 - seed ring distribution mode now supports either max-seeds-per-ring or explicit ring count
 - field-line preview seeds can now launch from the north poles, south poles, or both, with reverse south-pole traces terminating at north-pole sinks when enabled
 - north and south seed rings now have separate angle controls, with south-side seeds automatically staggered off-angle
-- `Max Seeds` can now be interpreted either as one scene-wide budget or as a per-magnet budget
+- the scene now has an optional global seed cap, while each magnet now owns its own raw-count/share-factor seed budget plus its own seed/sink/ring controls and optional max-step override
 - explicit ring-count mode now exposes per-pole/per-ring trace colors plus optional per-ring seed caps
 - rotating a magnet around its magnetization axis now rotates that magnet's seed rings, and compatible rebuilds retrace only the moved seeds
 - the backend API split is now explicit in code: batched field evaluation for non-tracing samples and complete-trace APIs for field lines
@@ -111,7 +111,7 @@
 
 - permanent magnets only
 - analytic primitive sources only
-- one scene-level settings block
+- scene-global tracing/performance settings plus per-magnet field-line placement settings
 - one or two magnet primitive types
 - one fast preview mode
 - one higher-quality viewport mode

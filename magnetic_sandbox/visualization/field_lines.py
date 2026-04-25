@@ -18,11 +18,13 @@ from time import perf_counter
 import bpy
 
 from ..constants import DEFAULT_FIELD_LINE_COLOR, DEFAULT_FIELD_LINE_WIDTH
+from ..properties import ensure_scene_field_line_settings_migrated
 from ..runtime import runtime_state
-from ..scene_bridge import iter_scene_magnet_sources
+from ..scene_bridge import iter_scene_field_line_preview_sources
 from ..solver.models import FieldLineSettings, IntegratorMode
 from ..solver.preview_lines import (
     FieldLinePreviewParameters,
+    FieldLineScenePreviewSettings,
     FieldLinePreviewRingStyle,
     build_cached_field_line_preview,
 )
@@ -115,17 +117,18 @@ def rebuild_field_line_preview(
         runtime_state().clear_dirty()
         return None
 
+    ensure_scene_field_line_settings_migrated(scene_settings)
     effective_scene_settings = _effective_scene_settings(scene_settings, scene_settings_override)
     state = runtime_state()
     rebuild_start = perf_counter()
 
     scene_extraction_start = perf_counter()
-    sources = iter_scene_magnet_sources(scene)
+    preview_sources = iter_scene_field_line_preview_sources(scene)
     scene_extraction_ms = (perf_counter() - scene_extraction_start) * 1000.0
 
     settings_translation_start = perf_counter()
     settings = build_field_line_settings(effective_scene_settings)
-    preview_parameters = build_field_line_preview_parameters(effective_scene_settings)
+    scene_preview_settings = build_field_line_scene_preview_settings(effective_scene_settings)
     settings_translation_ms = (perf_counter() - settings_translation_start) * 1000.0
 
     backend_selection_start = perf_counter()
@@ -136,10 +139,14 @@ def rebuild_field_line_preview(
         reset_debug_stats()
     previous_snapshot = state.field_line_preview_snapshot
     build_result = build_cached_field_line_preview(
-        sources,
-        total_seed_count=effective_scene_settings.field_line_seed_count,
+        preview_sources,
+        total_seed_count=(
+            int(effective_scene_settings.field_line_global_seed_cap)
+            if getattr(effective_scene_settings, "field_line_global_seed_cap_enabled", True)
+            else None
+        ),
         settings=settings,
-        preview_parameters=preview_parameters,
+        scene_preview_settings=scene_preview_settings,
         trace_backend=trace_backend,
         trace_cache=state.field_line_preview_trace_cache,
     )
@@ -287,8 +294,8 @@ def rebuild_field_line_preview(
     trace_path = _resolve_trace_path(preview_build_stats, trace_backend_stats)
     build_record = state.append_field_line_build_record(
         scene_summary={
-            "source_count": len(sources),
-            "source_names": tuple(source.name for source in sources),
+            "source_count": len(preview_sources),
+            "source_names": tuple(preview_source.source.name for preview_source in preview_sources),
             "line_count": geometry.line_count,
             "seed_count": geometry.seed_count,
         },
@@ -299,10 +306,10 @@ def rebuild_field_line_preview(
             "worker_count": int(getattr(effective_scene_settings, "field_line_worker_count", 1)),
             "step_size": float(effective_scene_settings.field_line_step_size),
             "max_steps": int(effective_scene_settings.field_line_max_steps),
-            "min_field_strength": float(effective_scene_settings.field_line_min_strength),
-            "seed_count": int(effective_scene_settings.field_line_seed_count),
-            "seed_count_mode": getattr(effective_scene_settings, "field_line_seed_count_mode", "TOTAL"),
-            "trace_poles": getattr(effective_scene_settings, "field_line_trace_poles", "BOTH"),
+            "global_seed_cap_enabled": bool(
+                getattr(effective_scene_settings, "field_line_global_seed_cap_enabled", True)
+            ),
+            "global_seed_cap": int(getattr(effective_scene_settings, "field_line_global_seed_cap", 48)),
             "min_gpu_traces": int(getattr(effective_scene_settings, "field_line_gpu_min_traces", 128)),
             "min_gpu_step_samples": int(getattr(effective_scene_settings, "field_line_gpu_min_step_samples", 8_192)),
             "max_gpu_point_buffer_mb": int(getattr(effective_scene_settings, "field_line_gpu_max_point_buffer_mb", 768)),
@@ -370,8 +377,8 @@ def rebuild_field_line_preview(
     )
 
     snapshot = {
-        "source_count": len(sources),
-        "source_names": tuple(source.name for source in sources),
+        "source_count": len(preview_sources),
+        "source_names": tuple(preview_source.source.name for preview_source in preview_sources),
         "settings": settings,
         "trace_backend": trace_backend_name,
         "trace_backend_stats": trace_backend_stats,
@@ -437,8 +444,18 @@ def build_field_line_settings(scene_settings) -> FieldLineSettings:
     return FieldLineSettings(
         step_size=scene_settings.field_line_step_size,
         max_steps=scene_settings.field_line_max_steps,
-        min_field_strength=scene_settings.field_line_min_strength,
         integrator=integrator,
+    )
+
+
+def build_field_line_scene_preview_settings(scene_settings) -> FieldLineScenePreviewSettings:
+    """Translate scene properties into scene-global preview settings."""
+    return FieldLineScenePreviewSettings(
+        global_seed_cap_enabled=bool(
+            getattr(scene_settings, "field_line_global_seed_cap_enabled", True)
+        ),
+        global_seed_cap=max(0, int(getattr(scene_settings, "field_line_global_seed_cap", 48))),
+        default_max_steps=max(0, int(getattr(scene_settings, "field_line_max_steps", 96))),
     )
 
 

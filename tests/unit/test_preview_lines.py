@@ -1,9 +1,13 @@
 import math
 
+from magnetic_sandbox.solver.field_lines import FieldLineTraceStopReason
 from magnetic_sandbox.solver.models import FieldLineSettings, MagnetShape, MagnetSource, identity_matrix
 from magnetic_sandbox.solver.preview_lines import (
     FieldLinePreviewParameters,
+    FieldLinePreviewSource,
     FieldLinePreviewRingStyle,
+    FieldLineScenePreviewSettings,
+    FieldLineSourcePreviewSettings,
     FieldLineSink,
     build_cached_field_line_preview,
     build_negative_pole_seeds,
@@ -312,7 +316,7 @@ def test_preview_geometry_contains_segments_for_single_source() -> None:
     geometry = build_field_line_preview_geometry(
         [make_source()],
         total_seed_count=12,
-        settings=FieldLineSettings(step_size=0.2, max_steps=24, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=24),
     )
 
     assert geometry.seed_count > 0
@@ -335,7 +339,7 @@ def test_preview_geometry_accepts_preview_parameters() -> None:
     geometry = build_field_line_preview_geometry(
         [make_source()],
         total_seed_count=12,
-        settings=FieldLineSettings(step_size=0.2, max_steps=24, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=24),
         preview_parameters=FieldLinePreviewParameters(
             seed_offset_scale=0.50,
             seed_radius_start_scale=0.10,
@@ -353,7 +357,7 @@ def test_preview_geometry_accepts_explicit_ring_count_mode() -> None:
     geometry = build_field_line_preview_geometry(
         [make_source()],
         total_seed_count=12,
-        settings=FieldLineSettings(step_size=0.2, max_steps=24, min_field_strength=1.0e-9),
+        settings=FieldLineSettings(step_size=0.2, max_steps=24),
         preview_parameters=FieldLinePreviewParameters(
             seed_offset_scale=0.50,
             seed_radius_start_scale=0.10,
@@ -373,7 +377,7 @@ def test_preview_can_trace_from_north_poles_only() -> None:
     result = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=4,
-        settings=FieldLineSettings(step_size=0.25, max_steps=8, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=8),
         preview_parameters=FieldLinePreviewParameters(
             trace_poles="NORTH",
             seed_ring_mode="RING_COUNT",
@@ -389,7 +393,7 @@ def test_preview_per_magnet_seed_mode_scales_with_source_count() -> None:
     result = build_cached_field_line_preview(
         [make_source(), make_source(name="bar_2", position=(4.0, 0.0, 0.0))],
         total_seed_count=3,
-        settings=FieldLineSettings(step_size=0.25, max_steps=8, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=8),
         preview_parameters=FieldLinePreviewParameters(
             seed_count_mode="PER_MAGNET",
             trace_poles="NORTH",
@@ -402,11 +406,181 @@ def test_preview_per_magnet_seed_mode_scales_with_source_count() -> None:
     assert len(result.trace_cache.trace_order[:6]) == 6
 
 
+def test_preview_per_source_seed_settings_use_raw_counts_when_global_cap_is_off() -> None:
+    preview_sources = [
+        FieldLinePreviewSource(
+            source=make_source(name="bar_a"),
+            preview=FieldLineSourcePreviewSettings(
+                seed_budget_mode="SHARE_FACTOR",
+                raw_seed_count=2,
+                share_factor=50,
+                trace_poles="NORTH",
+                seed_ring_mode="RING_COUNT",
+                seed_ring_count=1,
+            ),
+        ),
+        FieldLinePreviewSource(
+            source=make_source(name="bar_b", position=(4.0, 0.0, 0.0)),
+            preview=FieldLineSourcePreviewSettings(
+                seed_budget_mode="RAW_COUNT",
+                raw_seed_count=3,
+                trace_poles="NORTH",
+                seed_ring_mode="RING_COUNT",
+                seed_ring_count=1,
+            ),
+        ),
+    ]
+
+    result = build_cached_field_line_preview(
+        preview_sources,
+        total_seed_count=None,
+        settings=FieldLineSettings(step_size=0.25, max_steps=8),
+        scene_preview_settings=FieldLineScenePreviewSettings(
+            global_seed_cap_enabled=False,
+            global_seed_cap=1,
+            default_max_steps=8,
+        ),
+    )
+
+    counts_by_source_index = {
+        source_index: sum(1 for trace_id in result.trace_cache.trace_order[:5] if trace_id.source_index == source_index)
+        for source_index in (0, 1)
+    }
+    assert result.build_stats.active_trace_count == 5
+    assert counts_by_source_index == {0: 2, 1: 3}
+
+
+def test_preview_global_seed_cap_reserves_raw_counts_before_weighted_shares() -> None:
+    preview_sources = [
+        FieldLinePreviewSource(
+            source=make_source(name="bar_a"),
+            preview=FieldLineSourcePreviewSettings(
+                seed_budget_mode="RAW_COUNT",
+                raw_seed_count=3,
+                trace_poles="NORTH",
+                seed_ring_mode="RING_COUNT",
+                seed_ring_count=1,
+            ),
+        ),
+        FieldLinePreviewSource(
+            source=make_source(name="bar_b", position=(4.0, 0.0, 0.0)),
+            preview=FieldLineSourcePreviewSettings(
+                seed_budget_mode="SHARE_FACTOR",
+                share_factor=1,
+                trace_poles="NORTH",
+                seed_ring_mode="RING_COUNT",
+                seed_ring_count=1,
+            ),
+        ),
+        FieldLinePreviewSource(
+            source=make_source(name="bar_c", position=(8.0, 0.0, 0.0)),
+            preview=FieldLineSourcePreviewSettings(
+                seed_budget_mode="SHARE_FACTOR",
+                share_factor=2,
+                trace_poles="NORTH",
+                seed_ring_mode="RING_COUNT",
+                seed_ring_count=1,
+            ),
+        ),
+    ]
+
+    result = build_cached_field_line_preview(
+        preview_sources,
+        total_seed_count=None,
+        settings=FieldLineSettings(step_size=0.25, max_steps=8),
+        scene_preview_settings=FieldLineScenePreviewSettings(
+            global_seed_cap_enabled=True,
+            global_seed_cap=9,
+            default_max_steps=8,
+        ),
+    )
+
+    counts_by_source_index = {
+        source_index: sum(1 for trace_id in result.trace_cache.trace_order[:9] if trace_id.source_index == source_index)
+        for source_index in (0, 1, 2)
+    }
+    assert result.build_stats.active_trace_count == 9
+    assert counts_by_source_index == {0: 3, 1: 2, 2: 4}
+
+
+def test_preview_groups_backend_requests_by_per_source_effective_max_steps() -> None:
+    class RecordingBackend:
+        def __init__(self) -> None:
+            self.requests = []
+
+        def trace_field_lines(self, request):
+            self.requests.append(request)
+            traces = []
+            for trace in request.traces:
+                raw_points = tuple(
+                    (trace.seed[0] + float(step_index), trace.seed[1], trace.seed[2])
+                    for step_index in range(request.settings.max_steps + 1)
+                )
+                traces.append(
+                    type(
+                        "_Trace",
+                        (),
+                        {
+                            "raw_points": raw_points,
+                            "visible_points": raw_points,
+                            "stop_reason": FieldLineTraceStopReason.MAX_STEPS,
+                        },
+                    )()
+                )
+            return type(
+                "_Result",
+                (),
+                {
+                    "traces": tuple(traces),
+                },
+            )()
+
+    backend = RecordingBackend()
+    preview_sources = [
+        FieldLinePreviewSource(
+            source=make_source(name="bar_a"),
+            preview=FieldLineSourcePreviewSettings(
+                raw_seed_count=2,
+                trace_poles="NORTH",
+                seed_ring_mode="RING_COUNT",
+                seed_ring_count=1,
+            ),
+        ),
+        FieldLinePreviewSource(
+            source=make_source(name="bar_b", position=(4.0, 0.0, 0.0)),
+            preview=FieldLineSourcePreviewSettings(
+                raw_seed_count=2,
+                trace_poles="NORTH",
+                seed_ring_mode="RING_COUNT",
+                seed_ring_count=1,
+                use_max_steps_override=True,
+                max_steps_override=5,
+            ),
+        ),
+    ]
+
+    result = build_cached_field_line_preview(
+        preview_sources,
+        total_seed_count=None,
+        settings=FieldLineSettings(step_size=0.25, max_steps=3),
+        scene_preview_settings=FieldLineScenePreviewSettings(
+            global_seed_cap_enabled=False,
+            global_seed_cap=0,
+            default_max_steps=3,
+        ),
+        trace_backend=backend,
+    )
+
+    assert result.build_stats.active_trace_count == 4
+    assert len(backend.requests) == 2
+    assert {request.settings.max_steps for request in backend.requests} == {3, 5}
+
+
 def test_preview_ring_caps_can_reduce_active_trace_count() -> None:
     result = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=6,
-        settings=FieldLineSettings(step_size=0.25, max_steps=8, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=8),
         preview_parameters=FieldLinePreviewParameters(
             trace_poles="NORTH",
             seed_ring_mode="RING_COUNT",
@@ -425,7 +599,7 @@ def test_preview_build_result_includes_trace_statistics_and_timings() -> None:
     result = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=4,
-        settings=FieldLineSettings(step_size=0.25, max_steps=8, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=8),
         preview_parameters=FieldLinePreviewParameters(
             trace_poles="NORTH",
             seed_ring_mode="RING_COUNT",
@@ -452,7 +626,7 @@ def test_preview_draw_groups_follow_pole_ring_colors() -> None:
     result = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=8,
-        settings=FieldLineSettings(step_size=0.25, max_steps=8, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=8),
         preview_parameters=FieldLinePreviewParameters(
             trace_poles="BOTH",
             seed_ring_mode="RING_COUNT",
@@ -467,3 +641,4 @@ def test_preview_draw_groups_follow_pole_ring_colors() -> None:
     )
 
     assert {group.color for group in result.draw_groups} == set(colors)
+

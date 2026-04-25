@@ -97,5 +97,4 @@ class FieldLineSettings:
 
     step_size: float = 0.25
     max_steps: int = 96
-    min_field_strength: float = 1.0e-6
     integrator: IntegratorMode = IntegratorMode.RK2

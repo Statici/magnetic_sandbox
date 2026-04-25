@@ -105,14 +105,14 @@ def test_cached_preview_only_extends_when_max_steps_grow() -> None:
     initial = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=6,
-        settings=FieldLineSettings(step_size=0.25, max_steps=2, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=2),
         preview_parameters=preview_parameters,
         trace_backend=backend,
     )
     extended = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=6,
-        settings=FieldLineSettings(step_size=0.25, max_steps=4, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=4),
         preview_parameters=preview_parameters,
         trace_backend=backend,
         trace_cache=initial.trace_cache,
@@ -120,7 +120,7 @@ def test_cached_preview_only_extends_when_max_steps_grow() -> None:
     reduced = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=6,
-        settings=FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=3),
         preview_parameters=preview_parameters,
         trace_backend=backend,
         trace_cache=extended.trace_cache,
@@ -128,7 +128,7 @@ def test_cached_preview_only_extends_when_max_steps_grow() -> None:
     restored = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=6,
-        settings=FieldLineSettings(step_size=0.25, max_steps=4, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=4),
         preview_parameters=preview_parameters,
         trace_backend=backend,
         trace_cache=reduced.trace_cache,
@@ -155,14 +155,14 @@ def test_cached_preview_only_traces_new_seeds_when_seed_count_increases() -> Non
     first = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=4,
-        settings=FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=3),
         preview_parameters=preview_parameters,
         trace_backend=backend,
     )
     grown = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=6,
-        settings=FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=3),
         preview_parameters=preview_parameters,
         trace_backend=backend,
         trace_cache=first.trace_cache,
@@ -170,7 +170,7 @@ def test_cached_preview_only_traces_new_seeds_when_seed_count_increases() -> Non
     shrunk = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=4,
-        settings=FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=3),
         preview_parameters=preview_parameters,
         trace_backend=backend,
         trace_cache=grown.trace_cache,
@@ -178,7 +178,7 @@ def test_cached_preview_only_traces_new_seeds_when_seed_count_increases() -> Non
     regrown = build_cached_field_line_preview(
         [make_source()],
         total_seed_count=6,
-        settings=FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0),
+        settings=FieldLineSettings(step_size=0.25, max_steps=3),
         preview_parameters=preview_parameters,
         trace_backend=backend,
         trace_cache=shrunk.trace_cache,
@@ -201,7 +201,7 @@ def test_cold_build_trace_order_matches_incremental_growth_order() -> None:
         sink_offset_scale=5.0,
         sink_radius_scale=0.05,
     )
-    settings = FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0)
+    settings = FieldLineSettings(step_size=0.25, max_steps=3)
 
     cold = build_cached_field_line_preview(
         [make_source(), make_source(name="bar_2", position=(4.0, 0.0, 0.0))],
@@ -237,7 +237,7 @@ def test_incremental_growth_matches_cold_rebuild_for_multi_ring_distribution() -
         sink_offset_scale=5.0,
         sink_radius_scale=0.05,
     )
-    settings = FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0)
+    settings = FieldLineSettings(step_size=0.25, max_steps=3)
     source = make_source()
 
     initial = build_cached_field_line_preview(
@@ -274,7 +274,7 @@ def test_preview_keeps_adding_seeds_past_ten_with_one_seed_per_ring() -> None:
         sink_offset_scale=5.0,
         sink_radius_scale=0.05,
     )
-    settings = FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0)
+    settings = FieldLineSettings(step_size=0.25, max_steps=3)
 
     first = build_cached_field_line_preview(
         [make_source()],
@@ -314,7 +314,7 @@ def test_sink_changes_only_extend_from_cached_raw_endpoints() -> None:
         sink_offset_scale=5.0,
         sink_radius_scale=0.01,
     )
-    settings = FieldLineSettings(step_size=2.0, max_steps=4, min_field_strength=0.0)
+    settings = FieldLineSettings(step_size=2.0, max_steps=4)
 
     initial = build_cached_field_line_preview(
         [make_source()],
@@ -358,7 +358,7 @@ def test_sink_tightening_reclips_cached_paths_without_retracing() -> None:
         sink_offset_scale=0.35,
         sink_radius_scale=0.35,
     )
-    settings = FieldLineSettings(step_size=2.0, max_steps=4, min_field_strength=0.0)
+    settings = FieldLineSettings(step_size=2.0, max_steps=4)
 
     relaxed = build_cached_field_line_preview(
         [make_source()],
@@ -400,7 +400,7 @@ def test_ring_cap_change_only_retraces_moved_traces() -> None:
         sink_offset_scale=5.0,
         sink_radius_scale=0.05,
     )
-    settings = FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0)
+    settings = FieldLineSettings(step_size=0.25, max_steps=3)
 
     initial = build_cached_field_line_preview(
         [make_source()],
@@ -435,7 +435,7 @@ def test_rotation_around_magnetization_axis_only_retraces_rotated_source_seeds()
         sink_offset_scale=5.0,
         sink_radius_scale=0.05,
     )
-    settings = FieldLineSettings(step_size=0.25, max_steps=3, min_field_strength=0.0)
+    settings = FieldLineSettings(step_size=0.25, max_steps=3)
     sources = [
         make_source(name="bar_a"),
         make_source(name="bar_b", position=(4.0, 0.0, 0.0)),
@@ -466,3 +466,4 @@ def test_rotation_around_magnetization_axis_only_retraces_rotated_source_seeds()
     assert rotated.build_stats.reused_trace_count == 4
     assert rotated.build_stats.new_trace_count == 0
     assert rotated.build_stats.traced_seed_count == 4
+

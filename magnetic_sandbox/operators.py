@@ -70,7 +70,6 @@ METRIC_TOOLTIPS = {
     "gpu_finished_trace_count": "How many traces were fully finished by GPU work, including sink hits and max-step completion.",
     "cpu_finished_trace_count": "How many traces were fully finished by CPU work, including sink hits and max-step completion.",
     "stop_max_steps_count": "How many active traces currently stop because they exhausted their allowed step budget.",
-    "stop_weak_field_count": "Legacy field kept for compatibility. Weak-field termination is now disabled, so this should normally stay at zero.",
     "stop_sink_count": "How many active traces currently stop because they entered a sink.",
     "epoch_count": "How many GPU epochs were recorded for this build's epoch-based tracing work.",
     "summation_provider_name": "Which GPU field-summation strategy was used inside the epoch provider for this build.",
@@ -240,7 +239,10 @@ def _benchmark_baseline_values(scene_settings) -> dict[str, object]:
     """Capture the current performance-setting baseline for one benchmark sweep."""
     return {
         "quality_mode": getattr(scene_settings, "quality_mode", "BALANCED"),
-        "field_line_seed_count": int(getattr(scene_settings, "field_line_seed_count", 48)),
+        "field_line_global_seed_cap_enabled": bool(
+            getattr(scene_settings, "field_line_global_seed_cap_enabled", True)
+        ),
+        "field_line_global_seed_cap": int(getattr(scene_settings, "field_line_global_seed_cap", 48)),
         "field_line_max_steps": int(getattr(scene_settings, "field_line_max_steps", 96)),
         "field_line_step_size": float(getattr(scene_settings, "field_line_step_size", 0.25)),
         "field_line_worker_count": int(getattr(scene_settings, "field_line_worker_count", 1)),

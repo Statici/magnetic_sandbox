@@ -85,6 +85,11 @@ SEED_COUNT_MODE_ITEMS = (
     ("PER_MAGNET", "Per Magnet", "Give each magnet up to this many seeds"),
 )
 
+MAGNET_SEED_BUDGET_MODE_ITEMS = (
+    ("RAW_COUNT", "Raw Count", "Use an explicit per-magnet seed count"),
+    ("SHARE_FACTOR", "Share Factor", "Use a weighted share of the scene-wide global seed cap"),
+)
+
 VISUALIZATION_MODE_ITEMS = (
     ("FIELD_LINES", "Field Lines", "Render field lines / streamlines"),
 )
@@ -139,7 +144,19 @@ def _on_field_setting_changed(_self, context) -> None:
     """Mark the preview dirty for scene or object changes that affect the field."""
     if hasattr(_self, "field_line_ring_styles") and hasattr(_self, "field_line_seed_ring_count"):
         ensure_field_line_ring_styles(_self, int(_self.field_line_seed_ring_count))
+    if hasattr(_self, "field_line_ring_styles") and hasattr(_self, "seed_ring_count"):
+        ensure_field_line_ring_styles(_self, int(_self.seed_ring_count))
     _mark_preview_dirty(context, "property:field")
+
+
+def _on_is_source_changed(self, context) -> None:
+    """Initialize per-magnet field-line settings when an object becomes a source."""
+    if getattr(self, "is_source", False):
+        scene = getattr(context, "scene", None)
+        scene_settings = None if scene is None else getattr(scene, "magnetic_sandbox", None)
+        if scene_settings is not None:
+            ensure_magnet_field_line_settings_initialized(self, scene_settings)
+    _on_field_setting_changed(self, context)
 
 
 def _on_enable_visualization_changed(self, context) -> None:
@@ -191,11 +208,11 @@ class MagneticSandboxFieldLineRingStyle(PropertyGroup):
     )
 
 
-def ensure_field_line_ring_styles(scene_settings, ring_count: int) -> None:
+def ensure_field_line_ring_styles(owner, ring_count: int) -> None:
     """Create any missing ring-style entries up to the requested ring count."""
     existing_keys = {
         (item.pole.lower(), int(item.ring_index))
-        for item in scene_settings.field_line_ring_styles
+        for item in owner.field_line_ring_styles
     }
     for pole in ("north", "south"):
         for ring_index in range(max(0, ring_count)):
@@ -203,20 +220,42 @@ def ensure_field_line_ring_styles(scene_settings, ring_count: int) -> None:
             if key in existing_keys:
                 continue
 
-            item = scene_settings.field_line_ring_styles.add()
+            item = owner.field_line_ring_styles.add()
             item.pole = pole
             item.ring_index = ring_index
             existing_keys.add(key)
 
 
-def field_line_ring_style(scene_settings, pole: str, ring_index: int):
+def field_line_ring_style(owner, pole: str, ring_index: int):
     """Return one ring-style entry if it exists."""
     pole = pole.lower()
-    for item in scene_settings.field_line_ring_styles:
+    for item in owner.field_line_ring_styles:
         if item.pole.lower() == pole and int(item.ring_index) == int(ring_index):
             return item
 
     return None
+
+
+def clear_field_line_ring_styles(owner) -> None:
+    """Remove all existing pole/ring styles from one settings owner."""
+    collection = getattr(owner, "field_line_ring_styles", None)
+    if collection is None:
+        return
+    collection.clear()
+
+
+def copy_field_line_ring_styles(source_owner, target_owner, ring_count: int) -> None:
+    """Clone pole/ring styles from one settings owner onto another."""
+    clear_field_line_ring_styles(target_owner)
+    ensure_field_line_ring_styles(target_owner, ring_count)
+    for pole in ("north", "south"):
+        for ring_index in range(max(0, ring_count)):
+            source_style = field_line_ring_style(source_owner, pole, ring_index)
+            target_style = field_line_ring_style(target_owner, pole, ring_index)
+            if source_style is None or target_style is None:
+                continue
+            target_style.color = tuple(source_style.color)
+            target_style.max_seed_count = int(source_style.max_seed_count)
 
 
 def ensure_all_scene_ring_styles() -> None:
@@ -227,6 +266,68 @@ def ensure_all_scene_ring_styles() -> None:
             continue
 
         ensure_field_line_ring_styles(scene_settings, int(scene_settings.field_line_seed_ring_count))
+
+
+def ensure_scene_field_line_settings_migrated(scene_settings) -> None:
+    """Initialize the new scene-global seed-cap settings from legacy values once."""
+    if int(getattr(scene_settings, "field_line_settings_migration_version", 0)) >= 1:
+        return
+    legacy_seed_count_mode = getattr(scene_settings, "field_line_seed_count_mode", "TOTAL")
+    legacy_seed_count = int(getattr(scene_settings, "field_line_seed_count", 48))
+    scene_settings.field_line_global_seed_cap_enabled = legacy_seed_count_mode != "PER_MAGNET"
+    scene_settings.field_line_global_seed_cap = legacy_seed_count
+    scene_settings.field_line_settings_migration_version = 1
+
+
+def initialize_magnet_field_line_settings(magnet_props, scene_settings) -> None:
+    """Copy the current legacy scene field-line settings onto one magnet source."""
+    field_line_settings = magnet_props.field_line
+    if int(getattr(field_line_settings, "migration_version", 0)) >= 1:
+        ensure_field_line_ring_styles(field_line_settings, int(field_line_settings.seed_ring_count))
+        return
+
+    ensure_scene_field_line_settings_migrated(scene_settings)
+    legacy_seed_count_mode = getattr(scene_settings, "field_line_seed_count_mode", "TOTAL")
+    legacy_seed_count = int(getattr(scene_settings, "field_line_seed_count", 48))
+    if legacy_seed_count_mode == "PER_MAGNET":
+        field_line_settings.seed_budget_mode = "RAW_COUNT"
+        field_line_settings.raw_seed_count = legacy_seed_count
+        field_line_settings.share_factor = 1
+    else:
+        field_line_settings.seed_budget_mode = "SHARE_FACTOR"
+        field_line_settings.raw_seed_count = legacy_seed_count
+        field_line_settings.share_factor = 1
+
+    field_line_settings.trace_poles = getattr(scene_settings, "field_line_trace_poles", "BOTH")
+    field_line_settings.seed_offset_scale = float(getattr(scene_settings, "field_line_seed_offset_scale", 0.35))
+    field_line_settings.seed_radius_start_scale = float(
+        getattr(scene_settings, "field_line_seed_radius_start_scale", 0.08)
+    )
+    field_line_settings.seed_radius_end_scale = float(
+        getattr(scene_settings, "field_line_seed_radius_end_scale", 0.20)
+    )
+    field_line_settings.north_seed_angle = float(getattr(scene_settings, "field_line_north_seed_angle", 0.0))
+    field_line_settings.south_seed_angle = float(getattr(scene_settings, "field_line_south_seed_angle", 0.0))
+    field_line_settings.seed_ring_mode = getattr(scene_settings, "field_line_seed_ring_mode", "RING_COUNT")
+    field_line_settings.max_seeds_per_ring = int(getattr(scene_settings, "field_line_max_seeds_per_ring", 4))
+    field_line_settings.seed_ring_count = int(getattr(scene_settings, "field_line_seed_ring_count", 1))
+    field_line_settings.sink_offset_scale = float(getattr(scene_settings, "field_line_sink_offset_scale", 0.35))
+    field_line_settings.sink_radius_scale = float(getattr(scene_settings, "field_line_sink_radius_scale", 0.35))
+    field_line_settings.use_max_steps_override = False
+    field_line_settings.max_steps_override = int(getattr(scene_settings, "field_line_max_steps", 96))
+    copy_field_line_ring_styles(
+        scene_settings,
+        field_line_settings,
+        int(field_line_settings.seed_ring_count),
+    )
+    field_line_settings.migration_version = 1
+
+
+def ensure_magnet_field_line_settings_initialized(magnet_props, scene_settings) -> None:
+    """Initialize one source magnet's field-line settings lazily."""
+    if scene_settings is None:
+        return
+    initialize_magnet_field_line_settings(magnet_props, scene_settings)
 
 
 class MagneticSandboxSceneProperties(PropertyGroup):
@@ -261,6 +362,21 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default="BALANCED",
         update=_on_field_setting_changed,
     )
+    field_line_settings_migration_version: IntProperty(default=0, options={"HIDDEN"})
+    field_line_global_seed_cap_enabled: BoolProperty(
+        name="Use Global Seed Cap",
+        description="Limit share-factor magnets with one scene-wide seed cap",
+        default=True,
+        update=_on_field_setting_changed,
+    )
+    field_line_global_seed_cap: IntProperty(
+        name="Global Seed Cap",
+        description="Scene-wide maximum seed count used when the global seed cap is enabled",
+        default=48,
+        min=1,
+        soft_max=8192,
+        update=_on_field_setting_changed,
+    )
     field_line_seed_count_mode: EnumProperty(
         name="Seed Budget",
         items=SEED_COUNT_MODE_ITEMS,
@@ -290,14 +406,6 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default=96,
         min=1,
         soft_max=131072,
-        update=_on_field_setting_changed,
-    )
-    field_line_min_strength: FloatProperty(
-        name="Min Strength",
-        description="Stop tracing when the sampled field drops below this threshold",
-        default=0,
-        min=0.0,
-        precision=7,
         update=_on_field_setting_changed,
     )
     field_line_seed_offset_scale: FloatProperty(
@@ -572,8 +680,8 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default=DEFAULT_BENCHMARK_QUALITY_MODES_CSV,
     )
     field_line_benchmark_max_seed_counts_csv: StringProperty(
-        name="Max Seeds",
-        description="Comma-separated Max Seeds values used as workload variants during the benchmark sweep",
+        name="Global Seed Caps",
+        description="Comma-separated scene-global seed-cap values used as workload variants during the benchmark sweep",
         default=DEFAULT_BENCHMARK_MAX_SEEDS_CSV,
     )
     field_line_benchmark_max_steps_csv: StringProperty(
@@ -711,6 +819,137 @@ class MagneticSandboxSceneProperties(PropertyGroup):
     )
 
 
+class MagneticSandboxMagnetFieldLineSettings(PropertyGroup):
+    """Per-magnet field-line placement and budgeting settings."""
+
+    migration_version: IntProperty(default=0, options={"HIDDEN"})
+    seed_budget_mode: EnumProperty(
+        name="Seed Budget Mode",
+        items=MAGNET_SEED_BUDGET_MODE_ITEMS,
+        default="RAW_COUNT",
+        update=_on_field_setting_changed,
+    )
+    raw_seed_count: IntProperty(
+        name="Raw Seed Count",
+        description="Explicit seed count contributed by this magnet when the global seed cap is off or when raw-count mode is selected",
+        default=48,
+        min=0,
+        soft_max=8192,
+        update=_on_field_setting_changed,
+    )
+    share_factor: IntProperty(
+        name="Share Factor",
+        description="Weighted share of the scene-wide global seed cap for this magnet when share-factor mode is selected",
+        default=1,
+        min=1,
+        soft_max=1024,
+        update=_on_field_setting_changed,
+    )
+    trace_poles: EnumProperty(
+        name="Trace From",
+        items=TRACE_POLE_ITEMS,
+        default="BOTH",
+        update=_on_field_setting_changed,
+    )
+    use_max_steps_override: BoolProperty(
+        name="Use Max Steps Override",
+        description="Use this magnet's own max-step budget for traces launched from its seeds instead of the scene-global max-step value",
+        default=False,
+        update=_on_field_setting_changed,
+    )
+    max_steps_override: IntProperty(
+        name="Max Steps Override",
+        description="Per-magnet max-step budget for traces launched from this source when the override is enabled",
+        default=96,
+        min=0,
+        soft_max=131072,
+        update=_on_field_setting_changed,
+    )
+    seed_offset_scale: FloatProperty(
+        name="Seed Offset",
+        description="Multiplier on magnet size used to place this magnet's field-line seeds away from the source center",
+        default=0.35,
+        min=0.01,
+        soft_max=2.0,
+        precision=3,
+        update=_on_field_setting_changed,
+    )
+    seed_radius_start_scale: FloatProperty(
+        name="Seed Radius Start",
+        description="Inner ring radius multiplier based on this magnet's thickness",
+        default=0.08,
+        min=0.0,
+        soft_max=2.0,
+        precision=3,
+        update=_on_field_setting_changed,
+    )
+    seed_radius_end_scale: FloatProperty(
+        name="Seed Radius End",
+        description="Outer ring radius multiplier based on this magnet's thickness",
+        default=0.20,
+        min=0.0,
+        soft_max=2.0,
+        precision=3,
+        update=_on_field_setting_changed,
+    )
+    north_seed_angle: FloatProperty(
+        name="North Seed Angle",
+        description="Rotation of this magnet's north-side seed rings around the magnet axis",
+        default=0.0,
+        subtype="ANGLE",
+        update=_on_field_setting_changed,
+    )
+    south_seed_angle: FloatProperty(
+        name="South Seed Angle",
+        description="Additional rotation of this magnet's south-side seed rings after the automatic opposite-side offset",
+        default=0.0,
+        subtype="ANGLE",
+        update=_on_field_setting_changed,
+    )
+    seed_ring_mode: EnumProperty(
+        name="Seed Rings",
+        description="Choose how this magnet's seed rings are determined",
+        items=SEED_RING_MODE_ITEMS,
+        default="RING_COUNT",
+        update=_on_field_setting_changed,
+    )
+    max_seeds_per_ring: IntProperty(
+        name="Max Seeds/Ring",
+        description="Maximum seeds assigned to one ring of this magnet before additional rings are added",
+        default=4,
+        min=1,
+        soft_max=256,
+        update=_on_field_setting_changed,
+    )
+    seed_ring_count: IntProperty(
+        name="Number of Rings",
+        description="Explicit number of concentric seed rings to use for this magnet",
+        default=1,
+        min=1,
+        soft_max=64,
+        update=_on_field_setting_changed,
+    )
+    field_line_ring_styles: CollectionProperty(type=MagneticSandboxFieldLineRingStyle)
+    sink_offset_scale: FloatProperty(
+        name="Sink Offset",
+        description="Multiplier on magnet size used to place this magnet's sink centers away from the source center",
+        default=0.35,
+        min=0.01,
+        soft_max=2.0,
+        precision=3,
+        update=_on_field_setting_changed,
+    )
+    sink_radius_scale: FloatProperty(
+        name="Sink Radius",
+        description="Multiplier on magnet thickness used for this magnet's sink sphere radius",
+        default=0.35,
+        min=0.01,
+        soft_max=2.0,
+        precision=3,
+        update=_on_field_setting_changed,
+    )
+
+
 class MagneticSandboxMagnetProperties(PropertyGroup):
     """Object-level properties for tagged magnet sources.
 
@@ -723,7 +962,7 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
         name="Magnet Source",
         description="Treat this object as a magnetic source",
         default=False,
-        update=_on_field_setting_changed,
+        update=_on_is_source_changed,
     )
     shape: EnumProperty(
         name="Shape",
@@ -748,11 +987,13 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
         precision=4,
         update=_on_field_setting_changed,
     )
+    field_line: PointerProperty(type=MagneticSandboxMagnetFieldLineSettings)
 
 
 CLASSES = (
     MagneticSandboxFieldLineRingStyle,
     MagneticSandboxSceneProperties,
+    MagneticSandboxMagnetFieldLineSettings,
     MagneticSandboxMagnetProperties,
 )
 

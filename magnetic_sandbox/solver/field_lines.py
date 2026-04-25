@@ -22,7 +22,6 @@ class FieldLineTraceStopReason(str, Enum):
     """Why a trace stopped after its most recent step."""
 
     MAX_STEPS = "MAX_STEPS"
-    WEAK_FIELD = "WEAK_FIELD"
     SINK = "SINK"
 
 

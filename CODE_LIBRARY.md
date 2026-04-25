@@ -52,17 +52,20 @@ retired.
 - [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
   - `MagneticSandboxFieldLineRingStyle`: Blender collection item for one pole/ring color and optional ring-local seed cap
   - `MagneticSandboxSceneProperties`: scene-level preview settings
-    - includes field-line tracing controls plus seed/sink placement controls
+    - now keeps only the scene-global field-line controls live in normal UI/runtime use: step size, default max steps, optional global seed cap, and performance tuning
+    - still retains the older scene-level seed/sink/ring properties as legacy migration sources for one compatibility cycle
     - now includes a `field_line_worker_count` control for complete trace jobs
     - now includes a `field_line_acceleration_mode` control so uncached trace work can stay on CPU, choose automatically, or prefer the optional GPU backend
     - now includes a `field_line_gpu_strategy` control so GPU work can auto-select or force the trace-parallel/tiled/epoch/hybrid/overlap path
     - now includes advanced dispatch, GPU Auto, GPU Epoch, Hybrid, and GPU Overlap tuning controls so the current backend thresholds no longer stay hardcoded in the UI layer
     - overlap controls now also include a per-checkpoint CPU handoff multiplier so long-tail routing cannot dump an entire survivor frontier onto CPU in one checkpoint
-    - now includes CSV-backed benchmark sweep fields for both trace-workload variants (`Max Seeds`, `Max Steps`, `Step Size`, quality) and CPU/AUTO/GPU performance runs on the current scene layout
-    - seed controls now include max-seed budget mode, north/south/both pole selection, offset, radius start/end, north/south seed angles, ring distribution mode, max seeds per ring, explicit ring count, and per-ring style data
-  - `MagneticSandboxMagnetProperties`: object-level magnet source settings
+    - now includes CSV-backed benchmark sweep fields for both trace-workload variants (`Global Seed Caps`, `Max Steps`, `Step Size`, quality) and CPU/AUTO/GPU performance runs on the current scene layout
+  - `MagneticSandboxMagnetFieldLineSettings`: per-magnet field-line budget, seed/sink placement, ring-style, and optional max-step-override settings
+  - `MagneticSandboxMagnetProperties`: object-level magnet source settings plus a `field_line` pointer to the per-magnet preview controls
   - `ensure_field_line_ring_styles()`: lazily creates default north/south ring-style entries for the UI
   - `field_line_ring_style()`: lookup helper for one pole/ring style entry
+  - `ensure_scene_field_line_settings_migrated()`: one-time migration from the older scene-level seed-budget controls into the new scene-global seed-cap fields
+  - `ensure_magnet_field_line_settings_initialized()`: lazily copies the legacy scene-level seed/sink/ring settings onto one source magnet's new per-magnet field-line settings
   - `register_properties()`: attaches property groups to `Scene` and `Object`
   - `unregister_properties()`: removes attached property groups
 - [magnetic_sandbox/operators.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/operators.py)
@@ -81,9 +84,9 @@ retired.
   - `VIEW3D_PT_magnetic_sandbox`: top-level shell panel in the `Magnetics` sidebar
   - `VIEW3D_PT_magnetic_sandbox_visualization`: visualization controls parent section
   - `VIEW3D_PT_magnetic_sandbox_visualization_trace_settings`: trace settings subsection
-  - `VIEW3D_PT_magnetic_sandbox_visualization_seed_sink_settings`: seed and sink settings subsection
-  - `VIEW3D_PT_magnetic_sandbox_visualization_ring_styles`: ring styles subsection
-  - `VIEW3D_PT_magnetic_sandbox_active_object`: magnet controls section for the active object
+  - `_draw_magnetic_sandbox_physics_add()`: appends the Magnetic Source toggle into Blender's built-in `PHYSICS_PT_add` physics-button grid so the feature is added/removed the same way as the native physics systems
+  - `VIEW3D_PT_magnetic_sandbox_active_object`: object-level magnet/source panel in `Properties > Physics`, shown only after the active object is marked as a magnetic source
+    - owns the per-magnet seed budget, max-step override, seed/sink, ring, and ring-style child panels instead of leaving them in the `Magnetics` sidebar
   - `VIEW3D_PT_magnetic_sandbox_performance`: performance settings parent panel, with nested dispatch/GPU Auto/GPU Epoch/Hybrid/GPU Overlap subsections
   - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with build-history navigation plus export buttons for the selected build or full history
   - `VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider`: detailed GPU provider staging metrics for pack/upload/allocation/compute/download/host-marshaling analysis
@@ -111,6 +114,7 @@ retired.
   - `source_membership_changed()`: pure helper for source-set invalidation decisions
 - [magnetic_sandbox/scene_bridge.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/scene_bridge.py)
   - `iter_scene_magnet_sources()`: collects tagged Blender objects as solver sources
+  - `iter_scene_field_line_preview_sources()`: collects tagged Blender objects as solver sources paired with their per-magnet field-line preview settings
   - `magnet_source_from_object()`: converts one Blender object into a `MagnetSource`
 
 ## Solver
@@ -169,8 +173,12 @@ retired.
 - [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
   - `FieldLinePreviewGeometry`: draw-ready coords and indices for Blender GPU batches
   - `FieldLinePreviewRingStyle`: per-pole/per-ring display color and optional explicit-ring seed cap
+  - `FieldLineScenePreviewSettings`: scene-global preview controls used during field-line allocation, currently the global seed cap and the default max-step budget
+  - `FieldLineSourcePreviewSettings`: per-source preview controls for seed budgets, seed/sink placement, ring layout, ring styles, and optional max-step override
+  - `FieldLinePreviewSource`: one `MagnetSource` paired with one `FieldLineSourcePreviewSettings`
   - `FieldLinePreviewDrawGroup`: one color-group slice of the flattened preview geometry
   - `FieldLinePreviewParameters`: heuristic controls for seed/sink placement, including seed-budget mode, pole selection, separate north/south seed angles, and ring styles
+    - now serves mainly as a legacy compatibility wrapper for older call sites and tests
   - `FieldLinePreviewBuildStats`: build counters for cache reuse and incremental tracing
   - `FieldLinePreviewBuildTimings`: coarse preview-build timing buckets for phase-1 instrumentation
   - `FieldLinePreviewTraceStats`: active-trace raw-step and stop-reason summary for the current preview
@@ -178,11 +186,12 @@ retired.
   - `FieldLinePreviewTraceCache`: stable-id raw trace, visible polyline, and flattened-geometry cache for compatible preview rebuilds
   - cached preview trace entries now preserve source/pole/ring metadata so later overlap scheduling can use the same logical trace identity for neighborhood-aware heuristics
   - `FieldLineSink`: heuristic sink sphere used for early field-line termination
-  - `build_cached_field_line_preview()`: incremental preview builder that appends new seed traces, extends reusable traces, selectively retraces only moved seeds on compatible layout changes, reuses compatible geometry prefixes, and now also returns grouped draw colors for the viewport
+  - `build_cached_field_line_preview()`: incremental preview builder that now accepts either the older scene-wide preview blob or explicit per-source preview records, groups backend requests by effective per-source max-step budgets, selectively retraces only moved seeds on compatible layout changes, and reuses compatible geometry prefixes
   - `build_field_line_preview_geometry()`: one-shot wrapper around the cached preview builder
-  - `_build_pending_traces_for_total_seed_count()`: bulk cold-build helper that reconstructs the same stable logical trace order as incremental seed growth while honoring per-magnet budgets, pole filters, and explicit-ring caps
-  - `_allocate_source_seed_budgets()`: resolves the current scene-wide or per-magnet seed budget into per-source budgets
-  - `_build_source_pending_traces()`: builds one source's deterministic local trace sequence before scene-wide interleave
+  - `effective_max_steps_for_source()`: resolves one source magnet's actual active max-step budget from the scene default plus its optional override
+  - `_build_pending_traces_for_total_seed_count()`: bulk cold-build helper that reconstructs the stable logical trace order while honoring per-source raw/share budgets, pole filters, explicit-ring caps, and per-source max-step overrides
+  - `_allocate_source_seed_budgets()`: resolves the new global-seed-cap plus raw/share-factor rules into concrete per-source budgets
+  - `_build_source_pending_traces()`: builds one source's deterministic local trace sequence before scene-wide interleave, including per-source ring colors and effective max-step metadata
   - `build_all_positive_pole_seeds()`: builds the whole-scene seed list for one trace request
   - `build_positive_pole_seeds()`: ring-based seeding around a source's positive pole
   - `build_positive_pole_seed_placements()`: positive-pole seed layout plus ring-index metadata for color/cap logic
@@ -202,9 +211,11 @@ retired.
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - `register_visualization()`: installs viewport draw handlers
   - `unregister_visualization()`: removes draw handlers and clears transient state
-  - `rebuild_field_line_preview()`: rebuilds the current preview snapshot, records a structured build-history entry, and preserves grouped GPU batches when both the cached geometry object and draw groups are unchanged
+  - `rebuild_field_line_preview()`: rebuilds the current preview snapshot from `FieldLinePreviewSource` records, records a structured build-history entry, and preserves grouped GPU batches when both the cached geometry object and draw groups are unchanged
   - `build_field_line_settings()`: translates scene settings into solver settings
+  - `build_field_line_scene_preview_settings()`: translates scene-global Blender settings into scene-global preview allocation settings
   - `build_field_line_preview_parameters()`: translates scene settings into seed/sink heuristics, including pole selection, seed-budget mode, and ring-style entries
+    - now retained mainly as a legacy compatibility adapter
   - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings, now including the advanced dispatch/GPU Auto/GPU Epoch/Hybrid/GPU Overlap tuning controls
   - `request_field_line_redraw()`: tags all 3D viewports for redraw
 
