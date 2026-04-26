@@ -228,7 +228,9 @@ As of the current prototype:
 - the metrics panel now also exposes overlap-specific checkpoint, bucket, migration, and cooperative-kernel counters so mixed CPU/GPU behavior can be tuned from Blender instead of inferred from totals alone
 - the `Magnetics` UI is now split into dedicated visualization, magnet, performance, and metrics sections, with nested performance and metrics subsections so the growing tuning surface does not collapse back into one long panel
 - the first magnetic simulation controls now exist beside visualization: scene-level fixed timestep/substep/force/torque/drag settings, per-magnet dynamic body settings, debug force/torque readouts, and sample/step/bake operators
-- a Python reference dynamics backend now computes pairwise dipole force, torque from external field, optional gravity, and the first fluid drag model; the optional native C ABI core has matching force/torque structs and a parity-test hook
+- a Python reference dynamics backend now computes pairwise dipole force, torque from external field, optional gravity, and the first fluid drag model; the optional native C ABI core has matching force/torque structs, a parity-test hook, and a first Bullet-backed dynamic-body stepper
+- magnetic simulation object velocity fields now act as initial values; stepped live velocities stay in transient runtime state, and bakes reset from the authored defaults before running
+- simulation bakes can optionally refresh the live field-line overlay during playback of keyed magnet motion without creating per-frame curve objects
 - seed offset, north/south seed angles, sink offset, and sink radius are now exposed as scene-level tuning controls
 - seed rings now support configurable inner/outer radii and a max-seeds-per-ring control
 - seed ring distribution can now be driven either by `Max Seeds/Ring` or by an explicit `Number of Rings`
@@ -265,7 +267,8 @@ Based on current testing, the most likely next improvements are:
 - compare the uncached GPU benchmark report against real cached incremental Blender workloads before moving the auto-dispatch thresholds much
 - if more GPU work is justified after the new overlap/cooperative pass, move next toward better overlap bucketing, broader cooperative-kernel use, smarter survivor partitioning, or more aggressive sink culling rather than more minor threshold tuning
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
-- build and validate the native MagSim core with Bullet available, then replace the current reference-step bridge with a Bullet-backed substep/contact path
+- expand the first Bullet-backed contact path from dynamic magnet-magnet collisions to persistent native world handles and static/kinematic Blender collider mirroring
+- add Blender smoke coverage for the new transient velocity reset and optional baked-motion field-line overlay refresh path
 - extend the first fluid drag provider from scene-level velocity to sampled fluid velocity adapters
 - keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 

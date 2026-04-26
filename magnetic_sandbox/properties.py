@@ -199,6 +199,9 @@ def _on_simulation_setting_changed(_self, context) -> None:
     """Mark simulated previews dirty when dynamics settings may affect motion."""
     if getattr(context, "scene", None) is None:
         return
+    from .runtime import runtime_state
+
+    runtime_state().clear_magnetic_simulation_state()
     _mark_preview_dirty(context, "property:simulation")
 
 
@@ -429,8 +432,8 @@ class MagneticSandboxSceneProperties(PropertyGroup):
     )
     simulation_force_scale: FloatProperty(
         name="Force Scale",
-        description="Artist multiplier applied to magnetic forces after SI-ish dipole evaluation",
-        default=1.0,
+        description="Multiplier for magnetic forces after SI-ish dipole evaluation",
+        default=10000000.0,
         min=0.0,
         soft_max=1000.0,
         precision=4,
@@ -438,8 +441,8 @@ class MagneticSandboxSceneProperties(PropertyGroup):
     )
     simulation_torque_scale: FloatProperty(
         name="Torque Scale",
-        description="Artist multiplier applied to magnetic torques after SI-ish dipole evaluation",
-        default=1.0,
+        description="Multiplier for magnetic torques after SI-ish dipole evaluation",
+        default=10000000.0,
         min=0.0,
         soft_max=1000.0,
         precision=4,
@@ -494,6 +497,12 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default=120,
         min=1,
         soft_max=10000,
+    )
+    simulation_bake_field_lines: BoolProperty(
+        name="Refresh Lines On Playback",
+        description="Refresh the live field-line overlay during playback of baked magnetic motion without creating per-frame curve objects",
+        default=False,
+        update=_on_simulation_setting_changed,
     )
     simulation_native_available: BoolProperty(default=False, options={"HIDDEN"})
     simulation_native_bullet_available: BoolProperty(default=False, options={"HIDDEN"})
@@ -1136,13 +1145,13 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
     simulation_use_rigid_body_mass: BoolProperty(
         name="Use Rigid Body Mass",
         description="Use Blender rigid-body mass as the authoring value when available",
-        default=True,
+        default=False,
         update=_on_simulation_setting_changed,
     )
     simulation_mass: FloatProperty(
         name="Mass",
         description="MagSim body mass in kilograms when not using Blender rigid-body mass",
-        default=1.0,
+        default=0.1,
         min=0.001,
         soft_max=1000.0,
         precision=4,
@@ -1150,17 +1159,17 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
     )
     simulation_moment_mode: EnumProperty(
         name="Moment",
-        description="How this magnet's simulation dipole moment is authored",
+        description="Set magnetic moment explicitly or scale to magnet 'strength' and its volume",
         items=SIMULATION_MOMENT_MODE_ITEMS,
-        default="LEGACY_STRENGTH",
+        default="EXPLICIT_MOMENT",
         update=_on_field_setting_changed,
     )
     simulation_explicit_moment: FloatProperty(
         name="Dipole Moment",
         description="Explicit dipole moment magnitude in SI-ish ampere square meter units",
-        default=1.0,
+        default=100.0,
         min=0.0,
-        soft_max=1000.0,
+        soft_max=10000000.0,
         precision=4,
         update=_on_field_setting_changed,
     )

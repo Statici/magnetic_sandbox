@@ -13,7 +13,11 @@ The repository now contains:
 - a separate backend-neutral complete-trace seam for field-line jobs
 - a first magnetic dynamics force/torque seam with a Python reference backend
 - an optional native C ABI MagSim core scaffold and ctypes loader for force/torque parity
+- a packaged native MagSim DLL that now loads with Bullet availability enabled
+- a first native Bullet-backed body stepper for dynamic magnetic bodies, including contact solving for magnet-magnet collisions
 - Blender-side magnetic simulation settings, per-magnet body settings, force/torque debug readouts, and sample/step/bake operators
+- transient runtime velocities for stepped magnetic bodies, so the visible object velocity fields remain reusable initial conditions for new runs
+- optional live field-line overlay refresh during playback of baked magnetic simulation motion, without per-frame generated curve objects
 - a point-dipole helper for preview work
 - a field-line preview builder that submits unified complete trace requests
 - a reusable stable-id raw-trace and visibility cache for compatible preview rebuilds
@@ -56,6 +60,7 @@ The repository now contains:
 - Current solver and acceleration work must remain compatible with a future rigid-body permanent-magnet simulation bridge
 - The serious simulation path is a native add-on engine with a C ABI boundary, not a Blender force-field adapter
 - The first native core should expose stable force/torque queries even before Bullet-backed contact solving is available everywhere
+- The native core can now be built and packaged with Bullet available, and the Blender bridge prefers its Bullet-backed stepper for simulation steps when available
 - The first fluid compatibility step is a drag-provider seam with scene-level velocity defaults, leaving sampled Mantaflow/FLIP adapters for later
 - The first explicit field-line acceleration boundary should be a backend API for complete traces from seed to finished polyline
 - The first visible preview path still uses dipole field evaluation, but field-line tracing now runs through complete trace requests
@@ -125,6 +130,8 @@ The repository now contains:
 - A practical phase-4 tuning loop benefits from generating benchmark histories inside Blender itself so one fixed scene arrangement can be swept across CPU/GPU settings without hand-running every rebuild
 - Pairwise point-dipole dynamics can be tested cleanly outside Blender: the first reference backend now verifies equal/opposite forces, end-to-end attraction/repulsion, torque alignment, zero-moment behavior, finite softening, and drag response
 - The native dynamics loader must fail soft inside Blender because users may not have a built DLL yet; when unavailable, the bridge falls back to the Python reference backend and records a status string
+- Magnetic simulation velocity UI fields should behave as authored initial values, not as the live integrator state; live velocities now stay in transient runtime memory and bakes clear that state before starting
+- Per-frame curve-object field-line bakes are too memory-heavy for the default workflow; baked magnetic motion should normally drive the live viewport overlay from keyed transforms instead
 
 ## Risks Identified
 
@@ -134,7 +141,7 @@ The repository now contains:
 - Overcommitting to Blender physics integration too early could slow core progress
 - Optimizing only for visualization output could make later rigid-body bridge work significantly harder
 - Sink heuristics may terminate lines in visually surprising ways until tuned against more scenes
-- Treating the current reference stepper as the final contact solver would undermine the serious simulation goal; Bullet-backed native stepping is still the required next integration step for collision behavior
+- The first Bullet stepper only mirrors dynamic magnetic bodies into a per-step native world; static/kinematic Blender collider mirroring and persistent native world handles are still needed for richer scene collisions
 
 ## What Has Been Produced
 

@@ -73,6 +73,21 @@ def magnetic_sandbox_depsgraph_update_post(scene, depsgraph) -> None:
         break
 
 
+@persistent
+def magnetic_sandbox_frame_change_post(scene, _depsgraph=None) -> None:
+    """Invalidate the live preview during playback of baked magnetic motion."""
+    scene_settings = getattr(scene, "magnetic_sandbox", None)
+    if scene_settings is None or not scene_settings.enable_visualization:
+        return
+    if not bool(getattr(scene_settings, "simulation_bake_field_lines", False)):
+        return
+    if not scene_source_names(scene.objects):
+        return
+
+    runtime_state().mark_dirty(f"frame_change:{int(scene.frame_current)}")
+    request_field_line_redraw()
+
+
 def register_handlers() -> None:
     """Install persistent Blender handlers."""
     if magnetic_sandbox_load_post not in bpy.app.handlers.load_post:
@@ -81,11 +96,17 @@ def register_handlers() -> None:
     if magnetic_sandbox_depsgraph_update_post not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(magnetic_sandbox_depsgraph_update_post)
 
+    if magnetic_sandbox_frame_change_post not in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.append(magnetic_sandbox_frame_change_post)
+
 
 def unregister_handlers() -> None:
     """Remove persistent Blender handlers."""
     if magnetic_sandbox_depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(magnetic_sandbox_depsgraph_update_post)
+
+    if magnetic_sandbox_frame_change_post in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.remove(magnetic_sandbox_frame_change_post)
 
     if magnetic_sandbox_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(magnetic_sandbox_load_post)

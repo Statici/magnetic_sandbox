@@ -22,7 +22,7 @@ from .dynamics import (
 )
 from .models import MagnetShape
 
-NATIVE_CORE_ABI_VERSION = 1
+NATIVE_CORE_ABI_VERSION = 2
 
 
 class MagsimNativeError(RuntimeError):
@@ -44,12 +44,18 @@ class _Vec3(ctypes.Structure):
     _fields_ = (("x", ctypes.c_double), ("y", ctypes.c_double), ("z", ctypes.c_double))
 
 
+class _Mat3(ctypes.Structure):
+    _fields_ = (("row0", _Vec3), ("row1", _Vec3), ("row2", _Vec3))
+
+
 class _BodyState(ctypes.Structure):
     _fields_ = (
         ("shape", ctypes.c_int32),
+        ("collision_shape", ctypes.c_int32),
         ("flags", ctypes.c_uint32),
         ("position", _Vec3),
         ("size", _Vec3),
+        ("orientation", _Mat3),
         ("dipole_moment", _Vec3),
         ("linear_velocity", _Vec3),
         ("angular_velocity", _Vec3),
@@ -94,12 +100,17 @@ class NativeMagSimCore:
     def __init__(self, library: ctypes.CDLL, path: Path) -> None:
         self.library = library
         self.path = path
-        self._bind()
+        self.library.magsim_core_abi_version.argtypes = ()
+        self.library.magsim_core_abi_version.restype = ctypes.c_int32
         abi_version = int(self.library.magsim_core_abi_version())
         if abi_version != NATIVE_CORE_ABI_VERSION:
             raise MagsimNativeError(
                 f"Native MagSim ABI {abi_version} does not match Python ABI {NATIVE_CORE_ABI_VERSION}."
             )
+        try:
+            self._bind()
+        except AttributeError as exc:
+            raise MagsimNativeError(f"Native MagSim ABI {abi_version} is missing an expected symbol: {exc}") from exc
         self.abi_version = abi_version
         self.bullet_available = bool(self.library.magsim_bullet_available())
 
@@ -166,6 +177,32 @@ class NativeMagSimCore:
             )
         )
 
+    def step_bodies(
+        self,
+        bodies: tuple[MagneticBodyState, ...],
+        options,
+    ) -> tuple[MagneticBodyState, ...]:
+        """Advance bodies through the native Bullet-backed stepper."""
+
+        body_count = len(bodies)
+        body_array = (_BodyState * body_count)(*(_pack_body(body) for body in bodies))
+        output_array = (_BodyState * body_count)()
+        result_array = (_ForceTorqueResult * body_count)()
+        status = self.library.magsim_step_bodies(
+            body_array,
+            ctypes.c_uint32(body_count),
+            _pack_options(options),
+            output_array,
+            result_array,
+        )
+        if int(status) != 0:
+            raise MagsimNativeError(f"Native Bullet body step failed with status {int(status)}.")
+
+        return tuple(
+            _unpack_body(template, output)
+            for template, output in zip(bodies, output_array, strict=True)
+        )
+
     def _bind(self) -> None:
         self.library.magsim_core_abi_version.argtypes = ()
         self.library.magsim_core_abi_version.restype = ctypes.c_int32
@@ -180,6 +217,14 @@ class NativeMagSimCore:
             ctypes.POINTER(_ForceTorqueResult),
         )
         self.library.magsim_evaluate_force_torque.restype = ctypes.c_int32
+        self.library.magsim_step_bodies.argtypes = (
+            ctypes.POINTER(_BodyState),
+            ctypes.c_uint32,
+            _Options,
+            ctypes.POINTER(_BodyState),
+            ctypes.POINTER(_ForceTorqueResult),
+        )
+        self.library.magsim_step_bodies.restype = ctypes.c_int32
 
 
 class NativeMagneticDynamicsBackend(MagneticDynamicsBackend):
@@ -190,6 +235,13 @@ class NativeMagneticDynamicsBackend(MagneticDynamicsBackend):
 
     def evaluate_force_torque(self, request: ForceTorqueRequest) -> ForceTorqueBatchResult:
         return self.core.evaluate_force_torque(request)
+
+    def step_bodies(
+        self,
+        bodies: tuple[MagneticBodyState, ...],
+        options,
+    ) -> tuple[MagneticBodyState, ...]:
+        return self.core.step_bodies(bodies, options)
 
 
 def default_native_search_paths() -> tuple[Path, ...]:
@@ -225,9 +277,11 @@ def _pack_body(body: MagneticBodyState) -> _BodyState:
     flags = 1 if body.fluid_drag_enabled else 0
     return _BodyState(
         shape=_shape_code(body.shape),
+        collision_shape=_collision_shape_code(body.collision_shape),
         flags=flags,
         position=_pack_vec3(body.position),
         size=_pack_vec3(body.size),
+        orientation=_pack_mat3(body.orientation),
         dipole_moment=_pack_vec3(body.dipole_moment),
         linear_velocity=_pack_vec3(body.linear_velocity),
         angular_velocity=_pack_vec3(body.angular_velocity),
@@ -237,6 +291,27 @@ def _pack_body(body: MagneticBodyState) -> _BodyState:
         angular_damping=float(body.angular_damping),
         fluid_linear_drag=float(body.fluid_linear_drag),
         fluid_angular_drag=float(body.fluid_angular_drag),
+    )
+
+
+def _unpack_body(template: MagneticBodyState, body: _BodyState) -> MagneticBodyState:
+    return MagneticBodyState(
+        stable_id=template.stable_id,
+        shape=template.shape,
+        position=_unpack_vec3(body.position),
+        size=_unpack_vec3(body.size),
+        orientation=_unpack_mat3(body.orientation),
+        dipole_moment=_unpack_vec3(body.dipole_moment),
+        linear_velocity=_unpack_vec3(body.linear_velocity),
+        angular_velocity=_unpack_vec3(body.angular_velocity),
+        mass=float(body.mass),
+        linear_damping=float(body.linear_damping),
+        angular_damping=float(body.angular_damping),
+        fluid_drag_enabled=template.fluid_drag_enabled,
+        fluid_velocity=_unpack_vec3(body.fluid_velocity),
+        fluid_linear_drag=float(body.fluid_linear_drag),
+        fluid_angular_drag=float(body.fluid_angular_drag),
+        collision_shape=template.collision_shape,
     )
 
 
@@ -260,11 +335,29 @@ def _pack_vec3(vector) -> _Vec3:
     return _Vec3(float(vector[0]), float(vector[1]), float(vector[2]))
 
 
+def _pack_mat3(matrix) -> _Mat3:
+    return _Mat3(_pack_vec3(matrix[0]), _pack_vec3(matrix[1]), _pack_vec3(matrix[2]))
+
+
 def _unpack_vec3(vector: _Vec3) -> tuple[float, float, float]:
     return (float(vector.x), float(vector.y), float(vector.z))
+
+
+def _unpack_mat3(matrix: _Mat3) -> tuple[tuple[float, float, float], ...]:
+    return (_unpack_vec3(matrix.row0), _unpack_vec3(matrix.row1), _unpack_vec3(matrix.row2))
 
 
 def _shape_code(shape: MagnetShape) -> int:
     if shape == MagnetShape.CYLINDER:
         return 2
     return 1
+
+
+def _collision_shape_code(collision_shape: str) -> int:
+    if collision_shape == "BOX":
+        return 1
+    if collision_shape == "CYLINDER":
+        return 2
+    if collision_shape == "SPHERE":
+        return 3
+    return 0

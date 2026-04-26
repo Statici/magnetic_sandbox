@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mathutils import Matrix, Quaternion, Vector
+from mathutils import Matrix, Vector
 
 from .scene_bridge import iter_scene_magnet_sources, magnet_source_from_object
+from .runtime import runtime_state
 from .solver.dynamics import (
     DirectDipoleDynamicsBackend,
     ForceTorqueResult,
@@ -20,8 +21,12 @@ from .solver.dynamics import (
     evaluate_force_torque,
     step_dynamics_reference,
 )
-from .solver.math import Vec3, length, normalize, scale
+from .solver.math import Vec3, normalize, scale
 from .solver.native_dynamics import MagsimNativeError, NativeCoreStatus, NativeMagneticDynamicsBackend, NativeMagSimCore
+
+
+LEGACY_BAKED_FIELD_LINE_COLLECTION_NAME = "MagSim Baked Field Lines"
+LEGACY_BAKED_FIELD_LINE_FLAG = "magnetic_sandbox_baked_field_line"
 
 
 @dataclass(frozen=True)
@@ -52,11 +57,12 @@ def magnetic_dynamics_options_from_scene(scene) -> MagneticDynamicsOptions:
     )
 
 
-def iter_scene_magnetic_bodies(scene) -> list[tuple[object, MagneticBodyState]]:
+def iter_scene_magnetic_bodies(scene, *, use_runtime_velocities: bool = True) -> list[tuple[object, MagneticBodyState]]:
     """Collect tagged, dynamics-enabled magnets as ordered body records."""
 
     bodies: list[tuple[object, MagneticBodyState]] = []
     scene_settings = getattr(scene, "magnetic_sandbox", None)
+    state = runtime_state() if use_runtime_velocities else None
     scene_fluid_velocity = (
         (0.0, 0.0, 0.0)
         if scene_settings is None
@@ -69,20 +75,43 @@ def iter_scene_magnetic_bodies(scene) -> list[tuple[object, MagneticBodyState]]:
             continue
         if not getattr(props, "simulation_enabled", False):
             continue
-        bodies.append((obj, magnetic_body_state_from_object(obj, scene_fluid_velocity=scene_fluid_velocity)))
+        stable_id = _stable_object_id(obj)
+        runtime_velocity = None if state is None else state.magnetic_simulation_velocity(stable_id)
+        bodies.append(
+            (
+                obj,
+                magnetic_body_state_from_object(
+                    obj,
+                    scene_fluid_velocity=scene_fluid_velocity,
+                    stable_id=stable_id,
+                    velocity_override=runtime_velocity,
+                ),
+            )
+        )
     return bodies
 
 
-def magnetic_body_state_from_object(obj, *, scene_fluid_velocity: Vec3 = (0.0, 0.0, 0.0)) -> MagneticBodyState:
+def magnetic_body_state_from_object(
+    obj,
+    *,
+    scene_fluid_velocity: Vec3 = (0.0, 0.0, 0.0),
+    stable_id: str | None = None,
+    velocity_override: tuple[Vec3, Vec3] | None = None,
+) -> MagneticBodyState:
     """Build one dynamics body from a Blender object."""
 
     props = obj.magnetic_sandbox
     source = magnet_source_from_object(obj)
+    if velocity_override is None:
+        linear_velocity = _vector_to_tuple(getattr(props, "simulation_linear_velocity", (0.0, 0.0, 0.0)))
+        angular_velocity = _vector_to_tuple(getattr(props, "simulation_angular_velocity", (0.0, 0.0, 0.0)))
+    else:
+        linear_velocity, angular_velocity = velocity_override
     body = MagneticBodyState.from_source(
         source,
-        stable_id=_stable_object_id(obj),
-        linear_velocity=_vector_to_tuple(getattr(props, "simulation_linear_velocity", (0.0, 0.0, 0.0))),
-        angular_velocity=_vector_to_tuple(getattr(props, "simulation_angular_velocity", (0.0, 0.0, 0.0))),
+        stable_id=stable_id or _stable_object_id(obj),
+        linear_velocity=linear_velocity,
+        angular_velocity=angular_velocity,
         mass=_resolve_mass(obj),
         linear_damping=float(getattr(props, "simulation_linear_damping", 0.0)),
         angular_damping=float(getattr(props, "simulation_angular_damping", 0.0)),
@@ -138,19 +167,25 @@ def evaluate_scene_force_torque(scene) -> tuple[list[ForceTorqueResult], str, Na
     return results, backend_name, native_status
 
 
-def step_scene_magnetic_simulation(scene) -> SimulationStepResult:
+def step_scene_magnetic_simulation(scene, *, reset_runtime_state: bool = False) -> SimulationStepResult:
     """Advance the MagSim-owned magnetic bodies and sync Blender transforms."""
+
+    state = runtime_state()
+    if reset_runtime_state:
+        state.clear_magnetic_simulation_state()
 
     pairs = iter_scene_magnetic_bodies(scene)
     if not pairs:
         status = NativeMagSimCore.status()
         _set_scene_status(scene, "No dynamics-enabled magnets in the scene.", status)
+        state.clear_magnetic_simulation_state()
         return SimulationStepResult(0, "None", status)
 
     bodies = tuple(body for _obj, body in pairs)
+    state.prune_magnetic_simulation_state(body.stable_id for body in bodies)
     backend, backend_name, native_status = _select_backend(scene)
     options = magnetic_dynamics_options_from_scene(scene)
-    next_bodies = step_dynamics_reference(bodies, options, backend=backend)
+    next_bodies, step_backend_name = _step_bodies(bodies, options, backend, backend_name, native_status)
     results = evaluate_force_torque(
         next_bodies,
         options,
@@ -161,14 +196,27 @@ def step_scene_magnetic_simulation(scene) -> SimulationStepResult:
 
     for (obj, _old_body), body in zip(pairs, next_bodies, strict=True):
         _apply_body_to_object(obj, body, options.fixed_timestep)
+        state.set_magnetic_simulation_velocity(
+            body.stable_id,
+            linear_velocity=body.linear_velocity,
+            angular_velocity=body.angular_velocity,
+        )
 
-    _record_results(pairs, list(results), scene, backend_name, native_status)
-    return SimulationStepResult(len(next_bodies), backend_name, native_status)
+    _record_results(pairs, list(results), scene, step_backend_name, native_status)
+    return SimulationStepResult(len(next_bodies), step_backend_name, native_status)
 
 
-def bake_scene_magnetic_simulation(scene, *, frame_count: int) -> SimulationStepResult:
+def bake_scene_magnetic_simulation(
+    scene,
+    *,
+    frame_count: int,
+    refresh_field_lines: bool = False,
+) -> SimulationStepResult:
     """Step the simulation for ``frame_count`` frames and insert transform keys."""
 
+    runtime_state().clear_magnetic_simulation_state()
+    if refresh_field_lines:
+        _clear_legacy_baked_field_line_collection(scene)
     frame_start = int(scene.frame_current)
     last_result = SimulationStepResult(0, "None", NativeMagSimCore.status())
     for offset in range(max(0, int(frame_count))):
@@ -178,6 +226,8 @@ def bake_scene_magnetic_simulation(scene, *, frame_count: int) -> SimulationStep
             obj.keyframe_insert(data_path="location", frame=scene.frame_current)
             obj.keyframe_insert(data_path="rotation_euler", frame=scene.frame_current)
             obj.keyframe_insert(data_path="rotation_quaternion", frame=scene.frame_current)
+        if refresh_field_lines:
+            _refresh_live_field_lines_for_frame(scene, frame=scene.frame_current)
     return last_result
 
 
@@ -204,6 +254,24 @@ def _select_backend(scene):
     return DirectDipoleDynamicsBackend(), "Python Reference", status
 
 
+def _step_bodies(
+    bodies: tuple[MagneticBodyState, ...],
+    options: MagneticDynamicsOptions,
+    backend,
+    backend_name: str,
+    native_status: NativeCoreStatus,
+) -> tuple[tuple[MagneticBodyState, ...], str]:
+    if isinstance(backend, NativeMagneticDynamicsBackend) and native_status.bullet_available:
+        try:
+            return backend.step_bodies(bodies, options), "Native Bullet"
+        except MagsimNativeError:
+            # Fall back to the reference stepper if a development DLL reports
+            # Bullet support but the step entry point fails at runtime.
+            pass
+
+    return step_dynamics_reference(bodies, options, backend=backend), backend_name
+
+
 def _record_results(
     pairs: list[tuple[object, MagneticBodyState]],
     results: list[ForceTorqueResult],
@@ -226,21 +294,12 @@ def _record_results(
 
 
 def _apply_body_to_object(obj, body: MagneticBodyState, dt: float) -> None:
-    obj.location = body.position
-    props = obj.magnetic_sandbox
-    props.simulation_linear_velocity = body.linear_velocity
-    props.simulation_angular_velocity = body.angular_velocity
-
-    angular_speed = length(body.angular_velocity)
-    if angular_speed <= 1.0e-12:
-        return
-
-    axis = Vector(body.angular_velocity).normalized()
-    delta = Quaternion(axis, angular_speed * max(float(dt), 0.0)).to_matrix().to_4x4()
+    del dt
     current = obj.matrix_world.copy()
-    translation = Matrix.Translation(current.translation)
-    rotation_scale = translation.inverted_safe() @ current
-    obj.matrix_world = Matrix.Translation(Vector(body.position)) @ delta @ rotation_scale
+    _location, _rotation, scale_vector = current.decompose()
+    rotation = Matrix(body.orientation).to_4x4()
+    scale_matrix = Matrix.Diagonal((scale_vector[0], scale_vector[1], scale_vector[2], 1.0))
+    obj.matrix_world = Matrix.Translation(Vector(body.position)) @ rotation @ scale_matrix
 
 
 def _resolve_mass(obj) -> float:
@@ -265,6 +324,33 @@ def _set_scene_status(scene, message: str, status: NativeCoreStatus) -> None:
     settings.simulation_backend_status = message[:1024]
     settings.simulation_native_available = bool(status.available)
     settings.simulation_native_bullet_available = bool(status.bullet_available)
+
+
+def _refresh_live_field_lines_for_frame(scene, *, frame: int) -> None:
+    settings = getattr(scene, "magnetic_sandbox", None)
+    if settings is None or not bool(getattr(settings, "enable_visualization", True)):
+        return
+
+    state = runtime_state()
+    state.invalidate_field_line_preview_cache()
+    state.mark_dirty(f"simulation:refresh_field_lines:{int(frame)}")
+
+
+def _clear_legacy_baked_field_line_collection(scene) -> None:
+    import bpy
+
+    collection = bpy.data.collections.get(LEGACY_BAKED_FIELD_LINE_COLLECTION_NAME)
+    if collection is None:
+        return
+
+    for obj in tuple(collection.objects):
+        if not bool(obj.get(LEGACY_BAKED_FIELD_LINE_FLAG, False)):
+            continue
+        data = getattr(obj, "data", None)
+        bpy.data.objects.remove(obj, do_unlink=True)
+        if data is not None and int(getattr(data, "users", 0)) == 0:
+            if getattr(data, "bl_rna", None) is not None and data.bl_rna.identifier == "Curve":
+                bpy.data.curves.remove(data)
 
 
 def _native_status_label(status: NativeCoreStatus, *, backend_name: str | None = None) -> str:

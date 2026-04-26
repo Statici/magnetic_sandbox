@@ -3,8 +3,10 @@
 ## Status
 
 In progress: first force/torque seam, Blender bridge surface, and native C ABI
-scaffold exist. Bullet-backed native contact solving is still the next major
-implementation step.
+scaffold exist. The packaged native core can report Bullet availability and now
+exposes a first Bullet-backed dynamic-body stepper for magnet-magnet contacts.
+Persistent native worlds and Blender static/kinematic collider mirroring are
+still upcoming.
 
 ## Purpose
 
@@ -38,8 +40,8 @@ The serious path is a FLIP-Fluids-style native add-on engine:
 
 - Python owns Blender UI, scene extraction, viewport drawing, and cache
   invalidation
-- a C ABI native core owns reusable force/torque queries and, next, Bullet
-  rigid-body stepping/contact solving
+- a C ABI native core owns reusable force/torque queries and the first Bullet
+  rigid-body stepping/contact solving path
 - Blender force fields are not the canonical integration path
 - the current Python reference stepper is only a validation bridge until the
   Bullet-backed native stepper is available
@@ -183,9 +185,17 @@ The current implementation pieces are:
   - backend selection
   - debug force/torque recording
   - reference stepping and keyframe baking
+  - transient live velocity storage via `RuntimeState`, keeping object velocity
+    properties as authored initial conditions
+  - optional live field-line overlay refresh during playback of baked
+    simulation motion
 - `native/magsim_core`
   - C++17 C ABI structs and ordered force/torque evaluation
-  - Bullet detection and availability reporting
+  - Bullet detection and availability reporting, with the local packaged DLL now
+    loading in a Bullet-available configuration
+  - first Bullet-backed dynamic-body stepper that builds a native world for a
+    step, applies magnetic force/torque per substep, solves contacts, and
+    returns ordered body-state readback
 
 The force law is the point-dipole pair force:
 
@@ -199,16 +209,15 @@ The force law is the point-dipole pair force:
 
 ## Immediate Native Step
 
-The native core currently evaluates force/torque but does not yet own a
-Bullet-backed world. The next implementation step is to build the native project
-with Bullet available and add:
+The native core currently evaluates force/torque and can step dynamic magnetic
+bodies through a Bullet-backed contact world. The next implementation step is
+to deepen that bridge with:
 
 - persistent native world/context handles
-- creation/update of dynamic magnetic bodies
 - mirroring of static/kinematic Blender colliders
-- per-substep magnetic force/torque accumulation
-- Bullet stepping/contact solving
-- ordered body-state readback for Blender transform sync
+- creation/update of dynamic magnetic bodies without rebuilding the world every
+  step
+- richer contact/material settings and diagnostics
 
 ## Data Model Requirements
 

@@ -12,10 +12,12 @@ import platform
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
 
 FIELD_LINE_EXPORT_SCHEMA_VERSION = 1
+Vec3Value = tuple[float, float, float]
+MagneticSimulationVelocityState = tuple[Vec3Value, Vec3Value]
 
 
 def _utc_now_isoformat() -> str:
@@ -118,6 +120,7 @@ class RuntimeState:
     field_line_build_history: list[FieldLinePreviewBuildRecord] = field(default_factory=list)
     field_line_build_history_limit: int = 64
     field_line_selected_build_index: int = -1
+    magnetic_simulation_velocities: dict[str, MagneticSimulationVelocityState] = field(default_factory=dict)
     _next_field_line_build_id: int = 1
 
     @property
@@ -218,6 +221,34 @@ class RuntimeState:
         self.field_line_selected_build_index = -1
         self._next_field_line_build_id = 1
 
+    def magnetic_simulation_velocity(self, stable_id: str) -> MagneticSimulationVelocityState | None:
+        """Return transient live velocity for one simulated body, if any."""
+        return self.magnetic_simulation_velocities.get(str(stable_id))
+
+    def set_magnetic_simulation_velocity(
+        self,
+        stable_id: str,
+        *,
+        linear_velocity: Sequence[float],
+        angular_velocity: Sequence[float],
+    ) -> None:
+        """Store live simulation velocity without mutating serialized UI defaults."""
+        self.magnetic_simulation_velocities[str(stable_id)] = (
+            _vec3_tuple(linear_velocity),
+            _vec3_tuple(angular_velocity),
+        )
+
+    def prune_magnetic_simulation_state(self, stable_ids: Iterable[str]) -> None:
+        """Forget live body state for magnets that no longer participate."""
+        keep = {str(stable_id) for stable_id in stable_ids}
+        for stable_id in tuple(self.magnetic_simulation_velocities):
+            if stable_id not in keep:
+                del self.magnetic_simulation_velocities[stable_id]
+
+    def clear_magnetic_simulation_state(self) -> None:
+        """Drop transient live velocities so the next run starts from UI defaults."""
+        self.magnetic_simulation_velocities.clear()
+
     def build_field_line_export_payload(
         self,
         *,
@@ -252,6 +283,11 @@ class RuntimeState:
         self.field_line_preview_snapshot = None
         self.field_line_preview_trace_cache = None
         self.clear_field_line_build_history()
+        self.clear_magnetic_simulation_state()
+
+
+def _vec3_tuple(value: Sequence[float]) -> Vec3Value:
+    return (float(value[0]), float(value[1]), float(value[2]))
 
 
 _RUNTIME = RuntimeState()

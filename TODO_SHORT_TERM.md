@@ -32,7 +32,7 @@
   `TRACE_PARALLEL`, forced `EPOCH`, and `OVERLAP_DYNAMIC`
 - Use the new last-build debug readout in Blender to confirm when interactive edits are really exercising GPU work versus just hitting the raw-trace cache
 - Decide what the second GPU provider path should look like so the adaptive backend is not CUDA-only in long-term shape
-- Build and validate the native MagSim core on a machine with CMake/Bullet, then wire the next native step toward Bullet-backed contact solving instead of the current reference stepper
+- Extend the first Bullet-backed contact stepper from dynamic magnet-magnet collisions to mirrored static/kinematic Blender colliders and persistent native world handles
 - Extend the first fluid drag provider from scene-level velocity to sampled fluid velocity adapters
 
 ## Recently Completed
@@ -111,11 +111,14 @@
   with pairwise dipole force, torque from external field, softening, drag, a
   Python reference backend, and tests
 - the first native MagSim C ABI scaffold now exists with a ctypes loader and
-  native parity test hook; it reports Bullet availability but still needs a
-  Bullet-enabled build before it can become the serious contact solver
+  native parity test hook; the packaged DLL now reports Bullet availability and
+  exposes a first native Bullet-backed stepper for dynamic magnetic bodies
 - the Blender UI now exposes scene-level magnetic simulation controls,
   per-magnet dynamic body controls, force/torque debug readouts, and
   sample/step/bake operators
+- magnetic simulation bakes now reset transient live velocities from the
+  authored object defaults, and an optional playback refresh path keeps the
+  live field-line overlay in sync with keyed magnet motion
 
 ## Recommended V1 Scope
 
@@ -140,7 +143,8 @@
 - Decide whether benchmark-run metadata should later become a first-class
   exported field beyond the current `benchmark:*` dirty-reason labels
 - Decide how live updates should work during object transforms
-- Decide what is baked geometry versus temporary viewport overlay
+- Keep per-frame field-line curve/object baking as a later export-style option
+  only; the normal animation workflow should use the live viewport overlay
 - Decide how field-line clutter reduction should work in v1
 - Decide how to bias seeding toward lines that connect to other magnets without exploding cost
 - Tune and validate the current sink heuristic against more magnet layouts
@@ -152,7 +156,7 @@
 - Tune field-line seeding around poles and add safeguards against redundant lines
 - Add viewport controls for line appearance once the defaults are validated
 - Build a reference solver for one primitive
-- Replace the current dynamics reference stepper path with a native Bullet-backed stepper once the native core is built with Bullet
+- Expand the native Bullet-backed stepper beyond dynamic magnet-magnet collisions: persistent world handles, static/kinematic collider mirroring, and richer contact/material settings
 - Add a native dynamics benchmark matrix for 2, 10, 100, and 500 magnetic bodies
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
 - Keep the adaptive CPU/GPU dispatch thresholds conservative until cached incremental benchmarks show a strong reason to move them
@@ -175,8 +179,8 @@
 - Add Blender-side smoke coverage for the new multi-panel layout if that proves
   practical without brittle UI coupling
 - Extend the current unit tests to cover source aggregation and seed tracing
-- Add Blender-side smoke tests for magnetic simulation properties, one-step transform sync, and bake key insertion when `bpy` is available
-- Add native C ABI parity coverage to CI or local scripts once CMake and the native library are available
+- Add Blender-side smoke tests for magnetic simulation properties, one-step transform sync, bake key insertion, transient velocity reset, and optional baked-motion field-line overlay refresh when `bpy` is available
+- Add native C ABI parity and Bullet-step coverage to CI or local scripts once CMake, vcpkg, and the native library are available
 - Add a test for object property creation and persistence
 - Add more benchmark scene families beyond the current circular stress arrangement
 - Add cache-aware GPU-vs-CPU benchmark cases that vary both uncached trace counts and magnet counts so dispatch thresholds are based on incremental work instead of total visible traces

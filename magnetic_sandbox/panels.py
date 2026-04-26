@@ -281,6 +281,10 @@ class VIEW3D_PT_magnetic_sandbox_simulation(Panel):
         row.enabled = scene_settings.simulation_enabled
         row.operator("magnetic_sandbox.sample_magnetic_forces", icon="INFO")
         row.operator("magnetic_sandbox.step_magnetic_simulation", icon="PLAY")
+        row.operator("magnetic_sandbox.reset_magnetic_simulation", text="", icon="FILE_REFRESH")
+        trace_bake_row = layout.row()
+        trace_bake_row.enabled = scene_settings.simulation_enabled
+        trace_bake_row.prop(scene_settings, "simulation_bake_field_lines")
         bake_row = layout.row(align=True)
         bake_row.enabled = scene_settings.simulation_enabled
         bake_row.prop(scene_settings, "simulation_bake_frame_count")

@@ -116,6 +116,44 @@ def test_runtime_state_can_invalidate_preview_cache_without_dropping_history() -
     assert len(state.field_line_build_history) == 1
 
 
+def test_runtime_state_stores_live_simulation_velocities_separately() -> None:
+    state = RuntimeState()
+
+    state.set_magnetic_simulation_velocity(
+        "magnet-a",
+        linear_velocity=(1, 2, 3),
+        angular_velocity=(4, 5, 6),
+    )
+
+    assert state.magnetic_simulation_velocity("magnet-a") == (
+        (1.0, 2.0, 3.0),
+        (4.0, 5.0, 6.0),
+    )
+
+
+def test_runtime_state_can_clear_and_prune_live_simulation_velocities() -> None:
+    state = RuntimeState()
+    state.set_magnetic_simulation_velocity(
+        "keep",
+        linear_velocity=(1.0, 0.0, 0.0),
+        angular_velocity=(0.0, 1.0, 0.0),
+    )
+    state.set_magnetic_simulation_velocity(
+        "drop",
+        linear_velocity=(2.0, 0.0, 0.0),
+        angular_velocity=(0.0, 2.0, 0.0),
+    )
+
+    state.prune_magnetic_simulation_state(("keep",))
+
+    assert state.magnetic_simulation_velocity("keep") is not None
+    assert state.magnetic_simulation_velocity("drop") is None
+
+    state.clear_magnetic_simulation_state()
+
+    assert state.magnetic_simulation_velocity("keep") is None
+
+
 def test_runtime_state_can_build_selected_build_export_payload() -> None:
     state = RuntimeState()
     for index in range(2):

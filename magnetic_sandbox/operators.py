@@ -377,6 +377,21 @@ class MAGNETIC_SANDBOX_OT_step_magnetic_simulation(Operator):
         return {"FINISHED"}
 
 
+class MAGNETIC_SANDBOX_OT_reset_magnetic_simulation(Operator):
+    """Clear transient MagSim velocities so the next step starts from object defaults."""
+
+    bl_idname = "magnetic_sandbox.reset_magnetic_simulation"
+    bl_label = "Reset Magnetic Simulation"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        runtime_state().clear_magnetic_simulation_state()
+        runtime_state().mark_dirty("simulation:reset")
+        request_field_line_redraw(context)
+        self.report({"INFO"}, "Magnetic simulation live velocities reset to object initial values.")
+        return {"FINISHED"}
+
+
 class MAGNETIC_SANDBOX_OT_sample_magnetic_forces(Operator):
     """Evaluate force/torque debug values without advancing transforms."""
 
@@ -404,7 +419,12 @@ class MAGNETIC_SANDBOX_OT_bake_magnetic_simulation(Operator):
 
         scene = context.scene
         frame_count = int(getattr(scene.magnetic_sandbox, "simulation_bake_frame_count", 120))
-        result = bake_scene_magnetic_simulation(scene, frame_count=frame_count)
+        refresh_field_lines = bool(getattr(scene.magnetic_sandbox, "simulation_bake_field_lines", False))
+        result = bake_scene_magnetic_simulation(
+            scene,
+            frame_count=frame_count,
+            refresh_field_lines=refresh_field_lines,
+        )
         runtime_state().mark_dirty("simulation:bake")
         request_field_line_redraw(context)
         self.report(
@@ -603,6 +623,7 @@ CLASSES = (
     MAGNETIC_SANDBOX_OT_unmark_active_as_magnet,
     MAGNETIC_SANDBOX_OT_refresh_field,
     MAGNETIC_SANDBOX_OT_step_magnetic_simulation,
+    MAGNETIC_SANDBOX_OT_reset_magnetic_simulation,
     MAGNETIC_SANDBOX_OT_sample_magnetic_forces,
     MAGNETIC_SANDBOX_OT_bake_magnetic_simulation,
     MAGNETIC_SANDBOX_OT_metric_help,

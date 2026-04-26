@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 project(magsim_core LANGUAGES CXX)
 
 option(MAGSIM_REQUIRE_BULLET "Fail configure if Bullet is not found" OFF)
+option(MAGSIM_BULLET_DOUBLE_PRECISION "Compile against a Bullet build that uses double precision" ON)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,6 +25,9 @@ target_include_directories(magsim_core
 
 if(Bullet_FOUND)
     target_compile_definitions(magsim_core PRIVATE MAGSIM_HAS_BULLET=1)
+    if(MAGSIM_BULLET_DOUBLE_PRECISION)
+        target_compile_definitions(magsim_core PRIVATE BT_USE_DOUBLE_PRECISION=1)
+    endif()
     target_include_directories(magsim_core PRIVATE ${BULLET_INCLUDE_DIRS})
     target_link_libraries(magsim_core PRIVATE ${BULLET_LIBRARIES})
 else()
