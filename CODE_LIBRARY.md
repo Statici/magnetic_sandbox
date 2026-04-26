@@ -40,6 +40,9 @@ retired.
 - [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md)
   - the intentionally small batched field-evaluation seam for upcoming acceleration work
   - defines the current request/result/backend interface that multicore work should start from
+- [scripts/create_levitron_scene.py](/c:/Users/htregill/Downloads/Blender_magsim/scripts/create_levitron_scene.py)
+  - self-contained Blender-run script that creates a 100x scaled Levitron-style demo scene using locked base magnets and one spinning dynamic top
+  - includes the preset constants, force-balance helper, body builder, and short simulation summary used by the focused preset tests
 
 ## Blender Integration
 
@@ -259,6 +262,8 @@ retired.
 
 - [tests/unit/test_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_dynamics.py)
   - unit tests for pairwise dipole force symmetry, attraction/repulsion, torque alignment, zero-moment behavior, softening, drag, and backend order
+- [tests/unit/test_levitron_preset.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_levitron_preset.py)
+  - unit/native-smoke coverage for the Levitron-style preset force balance, centered Bullet-backed hover stability, and a small perturbed long-run check
 - [tests/unit/test_native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_native_dynamics.py)
   - native loader status test plus optional native-vs-Python force/torque parity when the C ABI library is built
 - [tests/unit/test_field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_field_lines.py)
