@@ -89,16 +89,31 @@ def magnet_source_from_object(obj) -> MagnetSource:
     orientation_matrix = obj.matrix_world.to_quaternion().to_matrix()
     axis_world = orientation_matrix @ Vector(_AXIS_TO_VECTOR[magnet_props.magnetization_axis])
 
+    size = tuple(max(abs(component), 1.0e-6) for component in obj.dimensions)
+    strength = float(magnet_props.magnetization_strength)
+    if getattr(magnet_props, "simulation_moment_mode", "LEGACY_STRENGTH") == "EXPLICIT_MOMENT":
+        volume_source = MagnetSource(
+            name=obj.name,
+            shape=_SHAPE_LOOKUP[magnet_props.shape],
+            position=_vector_to_tuple(obj.matrix_world.translation),
+            size=size,
+            orientation=tuple(_vector_to_tuple(row) for row in orientation_matrix),
+            magnetization_axis=normalize(_vector_to_tuple(axis_world)),
+            magnetization_strength=1.0,
+        )
+        volume = volume_source.estimated_volume()
+        strength = 0.0 if volume <= 0.0 else float(magnet_props.simulation_explicit_moment) / volume
+
     return MagnetSource(
         name=obj.name,
         shape=_SHAPE_LOOKUP[magnet_props.shape],
         position=_vector_to_tuple(obj.matrix_world.translation),
         # A tiny minimum size avoids zero-volume edge cases when users flatten
         # or collapse an object in Blender.
-        size=tuple(max(abs(component), 1.0e-6) for component in obj.dimensions),
+        size=size,
         orientation=tuple(_vector_to_tuple(row) for row in orientation_matrix),
         magnetization_axis=normalize(_vector_to_tuple(axis_world)),
-        magnetization_strength=float(magnet_props.magnetization_strength),
+        magnetization_strength=strength,
     )
 
 

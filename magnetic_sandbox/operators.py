@@ -358,6 +358,62 @@ class MAGNETIC_SANDBOX_OT_refresh_field(Operator):
         return {"FINISHED"}
 
 
+class MAGNETIC_SANDBOX_OT_step_magnetic_simulation(Operator):
+    """Advance MagSim-owned magnetic bodies by one configured step."""
+
+    bl_idname = "magnetic_sandbox.step_magnetic_simulation"
+    bl_label = "Step Magnetic Simulation"
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        from .simulation_bridge import step_scene_magnetic_simulation
+
+        scene = context.scene
+        result = step_scene_magnetic_simulation(scene)
+        runtime_state().mark_dirty("simulation:step")
+        if scene.magnetic_sandbox.update_policy == "AUTO":
+            rebuild_field_line_preview(scene)
+        request_field_line_redraw(context)
+        self.report({"INFO"}, f"Stepped {result.body_count} magnetic body/bodies using {result.backend_name}.")
+        return {"FINISHED"}
+
+
+class MAGNETIC_SANDBOX_OT_sample_magnetic_forces(Operator):
+    """Evaluate force/torque debug values without advancing transforms."""
+
+    bl_idname = "magnetic_sandbox.sample_magnetic_forces"
+    bl_label = "Sample Magnetic Forces"
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        from .simulation_bridge import evaluate_scene_force_torque
+
+        results, backend_name, _native_status = evaluate_scene_force_torque(context.scene)
+        request_field_line_redraw(context)
+        self.report({"INFO"}, f"Sampled {len(results)} magnetic force/torque result(s) using {backend_name}.")
+        return {"FINISHED"}
+
+
+class MAGNETIC_SANDBOX_OT_bake_magnetic_simulation(Operator):
+    """Bake magnetic simulation steps into object transform keyframes."""
+
+    bl_idname = "magnetic_sandbox.bake_magnetic_simulation"
+    bl_label = "Bake Magnetic Simulation"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        from .simulation_bridge import bake_scene_magnetic_simulation
+
+        scene = context.scene
+        frame_count = int(getattr(scene.magnetic_sandbox, "simulation_bake_frame_count", 120))
+        result = bake_scene_magnetic_simulation(scene, frame_count=frame_count)
+        runtime_state().mark_dirty("simulation:bake")
+        request_field_line_redraw(context)
+        self.report(
+            {"INFO"},
+            f"Baked {frame_count} magnetic simulation frame(s) for {result.body_count} body/bodies using {result.backend_name}.",
+        )
+        return {"FINISHED"}
+
+
 class MAGNETIC_SANDBOX_OT_metric_help(Operator):
     """No-op operator used to attach hover help to metric rows."""
 
@@ -546,6 +602,9 @@ CLASSES = (
     MAGNETIC_SANDBOX_OT_mark_active_as_magnet,
     MAGNETIC_SANDBOX_OT_unmark_active_as_magnet,
     MAGNETIC_SANDBOX_OT_refresh_field,
+    MAGNETIC_SANDBOX_OT_step_magnetic_simulation,
+    MAGNETIC_SANDBOX_OT_sample_magnetic_forces,
+    MAGNETIC_SANDBOX_OT_bake_magnetic_simulation,
     MAGNETIC_SANDBOX_OT_metric_help,
     MAGNETIC_SANDBOX_OT_select_previous_build,
     MAGNETIC_SANDBOX_OT_select_next_build,

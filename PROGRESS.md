@@ -11,6 +11,9 @@ The repository now contains:
 - a pure Python solver seam
 - a minimal backend-neutral batch field-evaluation seam
 - a separate backend-neutral complete-trace seam for field-line jobs
+- a first magnetic dynamics force/torque seam with a Python reference backend
+- an optional native C ABI MagSim core scaffold and ctypes loader for force/torque parity
+- Blender-side magnetic simulation settings, per-magnet body settings, force/torque debug readouts, and sample/step/bake operators
 - a point-dipole helper for preview work
 - a field-line preview builder that submits unified complete trace requests
 - a reusable stable-id raw-trace and visibility cache for compatible preview rebuilds
@@ -51,6 +54,9 @@ The repository now contains:
 - Visualization should be viewport-driven and avoid excessive scene clutter
 - Python is expected to manage Blender integration; heavier numeric work should remain separable for future acceleration
 - Current solver and acceleration work must remain compatible with a future rigid-body permanent-magnet simulation bridge
+- The serious simulation path is a native add-on engine with a C ABI boundary, not a Blender force-field adapter
+- The first native core should expose stable force/torque queries even before Bullet-backed contact solving is available everywhere
+- The first fluid compatibility step is a drag-provider seam with scene-level velocity defaults, leaving sampled Mantaflow/FLIP adapters for later
 - The first explicit field-line acceleration boundary should be a backend API for complete traces from seed to finished polyline
 - The first visible preview path still uses dipole field evaluation, but field-line tracing now runs through complete trace requests
 - The first multicore field-line backend uses a worker-process pool and keeps worker count config separate from quality configuration
@@ -117,6 +123,8 @@ The repository now contains:
 - The refreshed uncached GPU benchmark matrix now includes `GPU overlap dynamic`: it first beats CPU at 4 seeds/magnet for 4 magnets, at 1 seed/magnet for 8 magnets, at 32 seeds/magnet for 20 magnets, and at 1 seed/magnet for 32 magnets, while still leaving tiled or epoch-only GPU paths as the best options in several heavier uncached scenarios
 - Performance export is best built on the runtime history model itself so Blender save operators stay thin and the JSON schema can be unit-tested without depending on Blender imports
 - A practical phase-4 tuning loop benefits from generating benchmark histories inside Blender itself so one fixed scene arrangement can be swept across CPU/GPU settings without hand-running every rebuild
+- Pairwise point-dipole dynamics can be tested cleanly outside Blender: the first reference backend now verifies equal/opposite forces, end-to-end attraction/repulsion, torque alignment, zero-moment behavior, finite softening, and drag response
+- The native dynamics loader must fail soft inside Blender because users may not have a built DLL yet; when unavailable, the bridge falls back to the Python reference backend and records a status string
 
 ## Risks Identified
 
@@ -126,6 +134,7 @@ The repository now contains:
 - Overcommitting to Blender physics integration too early could slow core progress
 - Optimizing only for visualization output could make later rigid-body bridge work significantly harder
 - Sink heuristics may terminate lines in visually surprising ways until tuned against more scenes
+- Treating the current reference stepper as the final contact solver would undermine the serious simulation goal; Bullet-backed native stepping is still the required next integration step for collision behavior
 
 ## What Has Been Produced
 
@@ -137,11 +146,17 @@ The repository now contains:
 - Blender integration scaffold in [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
 - solver scaffold in [magnetic_sandbox/solver/models.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/models.py)
 - minimal batch seam in [magnetic_sandbox/solver/backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/backend.py)
+- magnetic dynamics seam in [magnetic_sandbox/solver/dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/dynamics.py)
+- optional native dynamics loader in [magnetic_sandbox/solver/native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/native_dynamics.py)
+- Blender simulation bridge in [magnetic_sandbox/simulation_bridge.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/simulation_bridge.py)
+- native C ABI scaffold in [native/magsim_core](/c:/Users/htregill/Downloads/Blender_magsim/native/magsim_core)
 - direct-evaluation preview builder in [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
 - complete-trace field-line backend in [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
 - viewport field-line drawing path in [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
 - preview geometry tests in [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
 - batch seam tests in [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)
+- magnetic dynamics tests in [tests/unit/test_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_dynamics.py)
+- native dynamics status/parity tests in [tests/unit/test_native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_native_dynamics.py)
 - trace backend tests in [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
 - incremental preview cache tests in [tests/unit/test_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_cache.py)
 - performance benchmark test in [tests/performance/test_multicore_trace_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_multicore_trace_benchmarks.py)

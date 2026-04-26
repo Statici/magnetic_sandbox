@@ -59,6 +59,12 @@ In short:
 
 This ADR should be read alongside [DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md), because current acceleration work must remain reusable for future force/torque queries rather than only viewport rendering.
 
+Update: the first force/torque seam now exists in
+`magnetic_sandbox.solver.dynamics`, with an optional native C ABI core scaffold
+under `native/magsim_core`. The native bridge direction remains compatible with
+this ADR: Python orchestrates Blender state, while reusable numeric work moves
+behind backend boundaries.
+
 ## Why This Decision
 
 ### Native multicore comes first

@@ -2,16 +2,18 @@
 
 ## Status
 
-Planned
+In progress: first force/torque seam, Blender bridge surface, and native C ABI
+scaffold exist. Bullet-backed native contact solving is still the next major
+implementation step.
 
 ## Purpose
 
 This document describes the intended long-term path for connecting the magnetic
 solver to dynamic rigid-body simulation.
 
-The bridge is not an immediate implementation target, but it is important
-enough to shape present-day solver and acceleration work. Current optimization
-and architecture decisions must remain compatible with this future bridge.
+The bridge is now an active architecture track. Current optimization and
+architecture decisions must remain compatible with this add-on-owned native
+engine path.
 
 ## Why This Matters Now
 
@@ -30,19 +32,17 @@ If current optimization work only accelerates visualization-specific paths, it
 can accidentally make the later dynamics work harder. This document exists to
 prevent that.
 
-## Non-Goal For The First Milestone
+## Current Bridge Direction
 
-This project should not block early progress on full deep Blender physics
-integration.
+The serious path is a FLIP-Fluids-style native add-on engine:
 
-The first milestone remains:
-
-- interactive field visualization
-- readable field-line output
-- performance-oriented field evaluation
-
-The rigid-body bridge is a design constraint for current work, not a demand to
-build the whole simulation system immediately.
+- Python owns Blender UI, scene extraction, viewport drawing, and cache
+  invalidation
+- a C ABI native core owns reusable force/torque queries and, next, Bullet
+  rigid-body stepping/contact solving
+- Blender force fields are not the canonical integration path
+- the current Python reference stepper is only a validation bridge until the
+  Bullet-backed native stepper is available
 
 ## Problem Statement
 
@@ -63,16 +63,18 @@ So the future target is not just "sample a field for visualization." It is:
 
 ## Likely Future Integration Shapes
 
-### Preferred: custom rigid-body coupling
+### Preferred: add-on-owned native rigid-body coupling
 
-The most likely long-term path is a custom bridge that computes magnetic forces
-and torques per simulated body and applies them during a simulation step.
+The chosen long-term path is a custom bridge that computes magnetic forces and
+torques per simulated body and applies them during an add-on-owned simulation
+step.
 
 This could take several forms:
 
-- a native extension that hooks into a simulation loop
-- a custom simulation system that reads body states and writes updated forces
-- a bridge layer that cooperates with Blender rigid bodies at a higher level
+- a native C ABI core that can be packaged with the add-on
+- Bullet-backed rigid-body dynamics and contact solving inside that core
+- a Blender bridge layer that mirrors authored scene state into MagSim-owned
+  bodies and writes stepped transforms back to Blender
 
 This is the most flexible option because it can treat every magnet as:
 
@@ -88,6 +90,10 @@ An earlier intermediate path may be:
 - bake them into animation, cached transforms, or helper data
 
 This is less interactive, but it may be a useful stepping stone.
+
+The current bridge includes a simple bake operator that steps the MagSim body
+state and inserts transform keys. It is a workflow feature, not the primary
+physics architecture.
 
 ### Limited: adapter to Blender's force-field system
 
@@ -129,15 +135,16 @@ This supports:
 
 ### Force and torque queries
 
-The solver must eventually be able to answer something like:
+The first implementation now answers:
 
-- `sample_force_torque(body_state, scene_state)`
+- `evaluate_force_torque(bodies, options)`
 
-At minimum this should support:
+The initial implementation supports:
 
 - force on a magnetic body
 - torque on a magnetic body
 - batched evaluation for many bodies in one step
+- first fluid drag force/torque terms
 
 ### Body-state-aware queries
 
@@ -152,6 +159,56 @@ The simulation bridge will need body state, not just position:
 
 Even if the first force/torque model ignores some of those terms, the interface
 should leave room for them.
+
+The current solver-facing body record is `MagneticBodyState`, with stable id,
+shape, position, orientation, size, dipole moment, linear/angular velocity,
+mass, damping, collision-shape hint, and fluid-drag settings.
+
+## Current Implementation
+
+The current implementation pieces are:
+
+- `magnetic_sandbox.solver.dynamics`
+  - `MagneticBodyState`
+  - `MagneticDynamicsOptions`
+  - `ForceTorqueRequest`
+  - `ForceTorqueResult`
+  - `DirectDipoleDynamicsBackend`
+- `magnetic_sandbox.solver.native_dynamics`
+  - `NativeMagSimCore`
+  - `NativeMagneticDynamicsBackend`
+  - soft fallback when the native library is not built
+- `magnetic_sandbox.simulation_bridge`
+  - scene/object translation
+  - backend selection
+  - debug force/torque recording
+  - reference stepping and keyframe baking
+- `native/magsim_core`
+  - C++17 C ABI structs and ordered force/torque evaluation
+  - Bullet detection and availability reporting
+
+The force law is the point-dipole pair force:
+
+- force uses a closed-form pairwise dipole expression with equal/opposite pair
+  convention
+- torque is `m x B_external`
+- softening keeps near-coincident bodies finite
+- zero-moment bodies can still exist as bodies but do not produce magnetic
+  force
+- drag opposes relative linear velocity and angular velocity
+
+## Immediate Native Step
+
+The native core currently evaluates force/torque but does not yet own a
+Bullet-backed world. The next implementation step is to build the native project
+with Bullet available and add:
+
+- persistent native world/context handles
+- creation/update of dynamic magnetic bodies
+- mirroring of static/kinematic Blender colliders
+- per-substep magnetic force/torque accumulation
+- Bullet stepping/contact solving
+- ordered body-state readback for Blender transform sync
 
 ## Data Model Requirements
 

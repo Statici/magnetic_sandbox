@@ -33,9 +33,9 @@
 - decide later whether any of the explicit `OVERLAP_DYNAMIC` policy should be
   folded into `AUTO` once the overlap benchmark story is stable enough to stop
   treating it as an experimental expert strategy
-- add batched GPU field and gradient evaluation paths that can later support force and torque queries without forcing tracing work onto dense field grids
-- add batch force/torque queries for magnetic rigid bodies
-- add shared source/body models so moving magnets can be both emitters and receivers
+- add batched GPU field and gradient evaluation paths that can accelerate force and torque queries without forcing tracing work onto dense field grids
+- extend the first force/torque query seam from point-dipole dynamics toward finite-shape body queries
+- add shared source/body acceleration models so moving magnets can be both emitters and receivers at large counts
 
 ## Future Blender Integration
 
@@ -44,8 +44,9 @@
 - add field-following helper objects or probes
 - explore bridges to simulation systems without promising full native force-field parity
 - keep field visualization synchronized during animation playback
-- prototype a true rigid-body permanent-magnet bridge with force and torque support
-- keep future integration options open: custom solver loop, bake path, or limited Blender-physics adapter
+- harden the native MagSim add-on engine into a Bullet-backed rigid-body bridge with force and torque support
+- add deeper fluid adapters for sampled velocity/pressure feedback once a stable fluid data source is available
+- keep future integration options open for bake/export and limited Blender-physics adapters, but do not make Blender force fields the primary magnetic dynamics path
 
 ## Future Testing And Tooling
 

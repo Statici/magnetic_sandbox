@@ -251,6 +251,85 @@ class VIEW3D_PT_magnetic_sandbox_visualization_trace_settings(Panel):
         cap_row.prop(scene_settings, "field_line_global_seed_cap")
 
 
+class VIEW3D_PT_magnetic_sandbox_simulation(Panel):
+    """Scene-level magnetic dynamics controls."""
+
+    bl_label = "Magnetic Simulation"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_simulation"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox"
+    bl_order = 20
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.use_property_split = True
+        layout.prop(scene_settings, "simulation_enabled")
+        layout.prop(scene_settings, "simulation_prefer_native")
+        layout.prop(scene_settings, "simulation_fixed_timestep")
+        layout.prop(scene_settings, "simulation_substeps")
+        layout.prop(scene_settings, "simulation_gravity")
+        layout.prop(scene_settings, "simulation_soften_radius")
+        layout.prop(scene_settings, "simulation_force_scale")
+        layout.prop(scene_settings, "simulation_torque_scale")
+        layout.prop(scene_settings, "simulation_interaction_cutoff")
+        layout.prop(scene_settings, "simulation_solver_iterations")
+        row = layout.row(align=True)
+        row.enabled = scene_settings.simulation_enabled
+        row.operator("magnetic_sandbox.sample_magnetic_forces", icon="INFO")
+        row.operator("magnetic_sandbox.step_magnetic_simulation", icon="PLAY")
+        bake_row = layout.row(align=True)
+        bake_row.enabled = scene_settings.simulation_enabled
+        bake_row.prop(scene_settings, "simulation_bake_frame_count")
+        bake_row.operator("magnetic_sandbox.bake_magnetic_simulation", text="", icon="REC")
+
+
+class VIEW3D_PT_magnetic_sandbox_simulation_fluid(Panel):
+    """First fluid-drag adapter controls."""
+
+    bl_label = "Fluid Drag"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_simulation_fluid"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_simulation"
+    bl_order = 21
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.use_property_split = True
+        layout.prop(scene_settings, "simulation_fluid_velocity")
+        layout.prop(scene_settings, "simulation_default_fluid_linear_drag")
+        layout.prop(scene_settings, "simulation_default_fluid_angular_drag")
+
+
+class VIEW3D_PT_magnetic_sandbox_simulation_status(Panel):
+    """Native backend status for magnetic dynamics."""
+
+    bl_label = "Simulation Status"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_simulation_status"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = VIEW3D_CATEGORY
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_simulation"
+    bl_order = 22
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        scene_settings = context.scene.magnetic_sandbox
+
+        layout.label(text=scene_settings.simulation_backend_status)
+        layout.label(text=f"Native: {'Yes' if scene_settings.simulation_native_available else 'No'}")
+        layout.label(text=f"Bullet: {'Yes' if scene_settings.simulation_native_bullet_available else 'No'}")
+
+
 class VIEW3D_PT_magnetic_sandbox_active_object(_MagneticSandboxPhysicsPanel, Panel):
     """Active-object magnet controls."""
 
@@ -275,6 +354,72 @@ class VIEW3D_PT_magnetic_sandbox_active_object(_MagneticSandboxPhysicsPanel, Pan
         layout.label(text="Shape dimensions come from the object transform.")
 
         layout.label(text="Dipole preview LOD is code-configured for now.")
+
+
+class VIEW3D_PT_magnetic_sandbox_active_object_simulation(_MagneticSandboxPhysicsPanel, Panel):
+    """Per-magnet simulation controls."""
+
+    bl_label = "Magnetic Simulation"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object_simulation"
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_active_object"
+    bl_order = 20
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        obj = context.active_object
+        return obj is not None and getattr(obj.magnetic_sandbox, "is_source", False)
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        magnet = context.active_object.magnetic_sandbox
+
+        layout.use_property_split = True
+        layout.prop(magnet, "simulation_enabled")
+        layout.prop(magnet, "simulation_use_rigid_body_mass")
+        mass_row = layout.row()
+        mass_row.enabled = not magnet.simulation_use_rigid_body_mass
+        mass_row.prop(magnet, "simulation_mass")
+        layout.prop(magnet, "simulation_moment_mode")
+        moment_row = layout.row()
+        moment_row.enabled = magnet.simulation_moment_mode == "EXPLICIT_MOMENT"
+        moment_row.prop(magnet, "simulation_explicit_moment")
+        layout.prop(magnet, "simulation_collision_shape")
+        layout.prop(magnet, "simulation_linear_velocity")
+        layout.prop(magnet, "simulation_angular_velocity")
+        layout.prop(magnet, "simulation_linear_damping")
+        layout.prop(magnet, "simulation_angular_damping")
+        layout.prop(magnet, "simulation_fluid_drag_enabled")
+        drag_box = layout.column()
+        drag_box.enabled = magnet.simulation_fluid_drag_enabled
+        drag_box.prop(magnet, "simulation_fluid_linear_drag")
+        drag_box.prop(magnet, "simulation_fluid_angular_drag")
+
+
+class VIEW3D_PT_magnetic_sandbox_active_object_simulation_debug(_MagneticSandboxPhysicsPanel, Panel):
+    """Per-magnet dynamics debug readout."""
+
+    bl_label = "Simulation Debug"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object_simulation_debug"
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_active_object_simulation"
+    bl_order = 21
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        obj = context.active_object
+        return obj is not None and getattr(obj.magnetic_sandbox, "is_source", False)
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        magnet = context.active_object.magnetic_sandbox
+
+        layout.use_property_split = True
+        readout = layout.column()
+        readout.enabled = False
+        readout.prop(magnet, "simulation_last_force")
+        readout.prop(magnet, "simulation_last_torque")
+        readout.prop(magnet, "simulation_last_field")
+        readout.prop(magnet, "simulation_last_pair_count")
 
 
 class VIEW3D_PT_magnetic_sandbox_active_object_seed_budget(_MagneticSandboxPhysicsPanel, Panel):
@@ -1137,7 +1282,12 @@ CLASSES = (
     VIEW3D_PT_magnetic_sandbox,
     VIEW3D_PT_magnetic_sandbox_visualization,
     VIEW3D_PT_magnetic_sandbox_visualization_trace_settings,
+    VIEW3D_PT_magnetic_sandbox_simulation,
+    VIEW3D_PT_magnetic_sandbox_simulation_fluid,
+    VIEW3D_PT_magnetic_sandbox_simulation_status,
     VIEW3D_PT_magnetic_sandbox_active_object,
+    VIEW3D_PT_magnetic_sandbox_active_object_simulation,
+    VIEW3D_PT_magnetic_sandbox_active_object_simulation_debug,
     VIEW3D_PT_magnetic_sandbox_active_object_seed_budget,
     VIEW3D_PT_magnetic_sandbox_active_object_trace_settings,
     VIEW3D_PT_magnetic_sandbox_active_object_seed_sink_settings,

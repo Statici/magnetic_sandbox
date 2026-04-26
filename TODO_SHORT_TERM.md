@@ -32,7 +32,8 @@
   `TRACE_PARALLEL`, forced `EPOCH`, and `OVERLAP_DYNAMIC`
 - Use the new last-build debug readout in Blender to confirm when interactive edits are really exercising GPU work versus just hitting the raw-trace cache
 - Decide what the second GPU provider path should look like so the adaptive backend is not CUDA-only in long-term shape
-- Make sure the next solver API work is shaped for future force/torque queries, not just field-line rendering
+- Build and validate the native MagSim core on a machine with CMake/Bullet, then wire the next native step toward Bullet-backed contact solving instead of the current reference stepper
+- Extend the first fluid drag provider from scene-level velocity to sampled fluid velocity adapters
 
 ## Recently Completed
 
@@ -106,6 +107,15 @@
 - phase 4 now also includes overlap-focused tuning support: overlap settings are
   exposed in the UI, overlap build records export checkpoint and migration
   metrics, and the benchmark sweep can now vary overlap-specific knobs
+- the first simulation-facing force/torque seam now exists in pure solver code,
+  with pairwise dipole force, torque from external field, softening, drag, a
+  Python reference backend, and tests
+- the first native MagSim C ABI scaffold now exists with a ctypes loader and
+  native parity test hook; it reports Bullet availability but still needs a
+  Bullet-enabled build before it can become the serious contact solver
+- the Blender UI now exposes scene-level magnetic simulation controls,
+  per-magnet dynamic body controls, force/torque debug readouts, and
+  sample/step/bake operators
 
 ## Recommended V1 Scope
 
@@ -134,7 +144,7 @@
 - Decide how field-line clutter reduction should work in v1
 - Decide how to bias seeding toward lines that connect to other magnets without exploding cost
 - Tune and validate the current sink heuristic against more magnet layouts
-- Define the first body-state record and force/torque query seam that future acceleration backends should preserve
+- Specify the next native body-state fields needed by Bullet contact solving and static/kinematic Blender collider mirroring
 
 ## Near-Term Engineering Tasks
 
@@ -142,6 +152,8 @@
 - Tune field-line seeding around poles and add safeguards against redundant lines
 - Add viewport controls for line appearance once the defaults are validated
 - Build a reference solver for one primitive
+- Replace the current dynamics reference stepper path with a native Bullet-backed stepper once the native core is built with Bullet
+- Add a native dynamics benchmark matrix for 2, 10, 100, and 500 magnetic bodies
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
 - Keep the adaptive CPU/GPU dispatch thresholds conservative until cached incremental benchmarks show a strong reason to move them
 - Compare `AUTO`, forced `EPOCH`, and forced `HYBRID` in representative cached Blender scenes before changing dispatch defaults again
@@ -163,6 +175,8 @@
 - Add Blender-side smoke coverage for the new multi-panel layout if that proves
   practical without brittle UI coupling
 - Extend the current unit tests to cover source aggregation and seed tracing
+- Add Blender-side smoke tests for magnetic simulation properties, one-step transform sync, and bake key insertion when `bpy` is available
+- Add native C ABI parity coverage to CI or local scripts once CMake and the native library are available
 - Add a test for object property creation and persistence
 - Add more benchmark scene families beyond the current circular stress arrangement
 - Add cache-aware GPU-vs-CPU benchmark cases that vary both uncached trace counts and magnet counts so dispatch thresholds are based on incremental work instead of total visible traces

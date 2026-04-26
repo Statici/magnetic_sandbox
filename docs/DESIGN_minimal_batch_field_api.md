@@ -21,11 +21,12 @@ It does not yet attempt to define:
 
 - field-line trace-job APIs
 - cache update APIs
-- force/torque APIs
 - full simulation stepping APIs
 - GPU-specific execution details
 
-Those can be layered on later once the first multicore path is working.
+Force/torque APIs now live beside this seam in
+`magnetic_sandbox.solver.dynamics`. Full simulation stepping APIs can be layered
+on later once the native dynamics core grows Bullet-backed contact solving.
 
 This seam is also not intended to imply that accelerated field-line tracing
 should be implemented through this API at all.

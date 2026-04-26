@@ -14,6 +14,18 @@ from .backend import (
     evaluate_field_at_point,
 )
 from .dipole import aggregate_dipole_field_at_point, aggregate_dipole_field_at_points, dipole_field_at_point
+from .dynamics import (
+    DirectDipoleDynamicsBackend,
+    ForceTorqueBatchResult,
+    ForceTorqueRequest,
+    ForceTorqueResult,
+    MagneticBodyState,
+    MagneticDynamicsBackend,
+    MagneticDynamicsOptions,
+    evaluate_force_torque,
+    pairwise_dipole_force,
+    step_dynamics_reference,
+)
 from .field_lines import TraceSegmentTerminator, trace_bidirectional_field_line, trace_field_line
 from .models import FieldLineSettings, IntegratorMode, MagnetShape, MagnetSource
 from .preview_lines import (
@@ -47,6 +59,7 @@ from .trace_backend import (
 
 __all__ = [
     "DirectDipoleFieldBackend",
+    "DirectDipoleDynamicsBackend",
     "DirectFieldLineTraceBackend",
     "FieldEvaluationBackend",
     "FieldEvaluationOptions",
@@ -58,12 +71,18 @@ __all__ = [
     "FieldLineTraceSeed",
     "FieldLineTraceStats",
     "FieldLineSettings",
+    "ForceTorqueBatchResult",
+    "ForceTorqueRequest",
+    "ForceTorqueResult",
     "FieldLinePreviewDrawGroup",
     "FieldLinePreviewGeometry",
     "FieldLinePreviewParameters",
     "FieldLinePreviewRingStyle",
     "FieldLineSink",
     "IntegratorMode",
+    "MagneticBodyState",
+    "MagneticDynamicsBackend",
+    "MagneticDynamicsOptions",
     "MagnetShape",
     "MagnetSource",
     "ParallelFieldLineTraceBackend",
@@ -83,7 +102,10 @@ __all__ = [
     "distribute_seeds_across_rings",
     "evaluate_field",
     "evaluate_field_at_point",
+    "evaluate_force_torque",
+    "pairwise_dipole_force",
     "source_seed_plane_basis",
+    "step_dynamics_reference",
     "trace_field_lines",
     "trace_bidirectional_field_line",
     "trace_field_line",

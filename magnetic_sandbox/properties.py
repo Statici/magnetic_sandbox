@@ -126,6 +126,18 @@ GPU_SUMMATION_STRATEGY_ITEMS = (
     ("TILED", "Tiled", "Always use tiled field summation inside GPU epochs"),
 )
 
+SIMULATION_MOMENT_MODE_ITEMS = (
+    ("LEGACY_STRENGTH", "Strength x Volume", "Map the existing magnet strength and primitive volume to dipole moment"),
+    ("EXPLICIT_MOMENT", "Explicit Moment", "Use the explicit dipole moment magnitude in SI-ish units"),
+)
+
+SIMULATION_COLLISION_SHAPE_ITEMS = (
+    ("AUTO", "Auto", "Use the analytic magnet shape as the collision primitive"),
+    ("BOX", "Box", "Use a box collision primitive"),
+    ("CYLINDER", "Cylinder", "Use a cylinder collision primitive"),
+    ("SPHERE", "Sphere", "Use a sphere collision primitive"),
+)
+
 
 def _mark_preview_dirty(context, reason: str) -> None:
     """Mark the field preview dirty and request a redraw when context is valid."""
@@ -181,6 +193,13 @@ def _on_update_policy_changed(_self, context) -> None:
         return
 
     request_field_line_redraw(context)
+
+
+def _on_simulation_setting_changed(_self, context) -> None:
+    """Mark simulated previews dirty when dynamics settings may affect motion."""
+    if getattr(context, "scene", None) is None:
+        return
+    _mark_preview_dirty(context, "property:simulation")
 
 
 class MagneticSandboxFieldLineRingStyle(PropertyGroup):
@@ -361,6 +380,127 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         items=QUALITY_MODE_ITEMS,
         default="BALANCED",
         update=_on_field_setting_changed,
+    )
+    simulation_enabled: BoolProperty(
+        name="Enable Magnetic Simulation",
+        description="Allow MagSim-owned magnetic dynamics to step enabled magnets",
+        default=False,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_prefer_native: BoolProperty(
+        name="Prefer Native Core",
+        description="Use the native C ABI dynamics core when it is available, with Python reference fallback",
+        default=True,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_fixed_timestep: FloatProperty(
+        name="Fixed Timestep",
+        description="Simulation timestep in seconds; Blender units are treated as meters",
+        default=1.0 / 120.0,
+        min=1.0e-5,
+        soft_max=1.0 / 24.0,
+        precision=5,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_substeps: IntProperty(
+        name="Substeps",
+        description="Magnetic dynamics substeps per simulation step",
+        default=4,
+        min=1,
+        soft_max=256,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_gravity: FloatVectorProperty(
+        name="Gravity",
+        description="Gravity acceleration in Blender units per second squared",
+        subtype="ACCELERATION",
+        size=3,
+        default=(0.0, 0.0, -9.81),
+        update=_on_simulation_setting_changed,
+    )
+    simulation_soften_radius: FloatProperty(
+        name="Softening Radius",
+        description="Minimum effective pair distance used to keep dipole forces finite",
+        default=1.0e-4,
+        min=1.0e-9,
+        soft_max=1.0,
+        precision=6,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_force_scale: FloatProperty(
+        name="Force Scale",
+        description="Artist multiplier applied to magnetic forces after SI-ish dipole evaluation",
+        default=1.0,
+        min=0.0,
+        soft_max=1000.0,
+        precision=4,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_torque_scale: FloatProperty(
+        name="Torque Scale",
+        description="Artist multiplier applied to magnetic torques after SI-ish dipole evaluation",
+        default=1.0,
+        min=0.0,
+        soft_max=1000.0,
+        precision=4,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_interaction_cutoff: FloatProperty(
+        name="Interaction Cutoff",
+        description="Optional maximum interaction distance; 0 disables cutoff",
+        default=0.0,
+        min=0.0,
+        soft_max=100.0,
+        precision=3,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_solver_iterations: IntProperty(
+        name="Solver Iterations",
+        description="Native rigid-body solver iteration count target for the Bullet-backed bridge",
+        default=10,
+        min=1,
+        soft_max=1000,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_fluid_velocity: FloatVectorProperty(
+        name="Fluid Velocity",
+        description="Scene-level fluid velocity used by the first drag adapter",
+        subtype="VELOCITY",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+        update=_on_simulation_setting_changed,
+    )
+    simulation_default_fluid_linear_drag: FloatProperty(
+        name="Default Linear Drag",
+        description="Scene default linear drag coefficient for fluid-coupled magnetic bodies",
+        default=0.0,
+        min=0.0,
+        soft_max=100.0,
+        precision=4,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_default_fluid_angular_drag: FloatProperty(
+        name="Default Angular Drag",
+        description="Scene default angular drag coefficient for fluid-coupled magnetic bodies",
+        default=0.0,
+        min=0.0,
+        soft_max=100.0,
+        precision=4,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_bake_frame_count: IntProperty(
+        name="Bake Frames",
+        description="Number of frames to bake when using the magnetic simulation bake operator",
+        default=120,
+        min=1,
+        soft_max=10000,
+    )
+    simulation_native_available: BoolProperty(default=False, options={"HIDDEN"})
+    simulation_native_bullet_available: BoolProperty(default=False, options={"HIDDEN"})
+    simulation_backend_status: StringProperty(
+        name="Backend Status",
+        description="Last magnetic simulation backend status",
+        default="Magnetic simulation has not stepped yet.",
     )
     field_line_settings_migration_version: IntProperty(default=0, options={"HIDDEN"})
     field_line_global_seed_cap_enabled: BoolProperty(
@@ -986,6 +1126,134 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
         soft_max=10.0,
         precision=4,
         update=_on_field_setting_changed,
+    )
+    simulation_enabled: BoolProperty(
+        name="Simulate Body",
+        description="Let the MagSim dynamics bridge advance this magnet as a magnetic rigid body",
+        default=False,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_use_rigid_body_mass: BoolProperty(
+        name="Use Rigid Body Mass",
+        description="Use Blender rigid-body mass as the authoring value when available",
+        default=True,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_mass: FloatProperty(
+        name="Mass",
+        description="MagSim body mass in kilograms when not using Blender rigid-body mass",
+        default=1.0,
+        min=0.001,
+        soft_max=1000.0,
+        precision=4,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_moment_mode: EnumProperty(
+        name="Moment",
+        description="How this magnet's simulation dipole moment is authored",
+        items=SIMULATION_MOMENT_MODE_ITEMS,
+        default="LEGACY_STRENGTH",
+        update=_on_field_setting_changed,
+    )
+    simulation_explicit_moment: FloatProperty(
+        name="Dipole Moment",
+        description="Explicit dipole moment magnitude in SI-ish ampere square meter units",
+        default=1.0,
+        min=0.0,
+        soft_max=1000.0,
+        precision=4,
+        update=_on_field_setting_changed,
+    )
+    simulation_collision_shape: EnumProperty(
+        name="Collision Shape",
+        description="Collision primitive requested from the native dynamics core",
+        items=SIMULATION_COLLISION_SHAPE_ITEMS,
+        default="AUTO",
+        update=_on_simulation_setting_changed,
+    )
+    simulation_linear_velocity: FloatVectorProperty(
+        name="Linear Velocity",
+        description="MagSim-owned body velocity in Blender units per second",
+        subtype="VELOCITY",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+        update=_on_simulation_setting_changed,
+    )
+    simulation_angular_velocity: FloatVectorProperty(
+        name="Angular Velocity",
+        description="MagSim-owned angular velocity in radians per second",
+        subtype="XYZ",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+        update=_on_simulation_setting_changed,
+    )
+    simulation_linear_damping: FloatProperty(
+        name="Linear Damping",
+        description="Reference-step linear damping coefficient",
+        default=0.0,
+        min=0.0,
+        soft_max=10.0,
+        precision=4,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_angular_damping: FloatProperty(
+        name="Angular Damping",
+        description="Reference-step angular damping coefficient",
+        default=0.0,
+        min=0.0,
+        soft_max=10.0,
+        precision=4,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_fluid_drag_enabled: BoolProperty(
+        name="Fluid Drag",
+        description="Apply the first fluid-coupling drag model to this magnetic body",
+        default=False,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_fluid_linear_drag: FloatProperty(
+        name="Fluid Linear Drag",
+        description="Per-body fluid linear drag coefficient; 0 uses the scene default",
+        default=0.0,
+        min=0.0,
+        soft_max=100.0,
+        precision=4,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_fluid_angular_drag: FloatProperty(
+        name="Fluid Angular Drag",
+        description="Per-body fluid angular drag coefficient; 0 uses the scene default",
+        default=0.0,
+        min=0.0,
+        soft_max=100.0,
+        precision=4,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_last_force: FloatVectorProperty(
+        name="Last Force",
+        description="Last computed magnetic simulation force",
+        subtype="XYZ",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+    )
+    simulation_last_torque: FloatVectorProperty(
+        name="Last Torque",
+        description="Last computed magnetic simulation torque",
+        subtype="XYZ",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+    )
+    simulation_last_field: FloatVectorProperty(
+        name="Last Field",
+        description="Last sampled external magnetic field at this body center",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+    )
+    simulation_last_pair_count: IntProperty(
+        name="Last Pair Count",
+        description="Number of other magnetic bodies that contributed to the last dynamics result",
+        default=0,
+        min=0,
     )
     field_line: PointerProperty(type=MagneticSandboxMagnetFieldLineSettings)
 

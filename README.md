@@ -118,12 +118,21 @@ removed once its work has been folded back into the normal project docs.
   - minimal backend-neutral seam for batched field evaluation
   - intended for non-tracing workloads only
   - accelerated field-line tracing should use a separate backend API that accepts complete trace jobs and returns completed traces
+- [magnetic_sandbox/solver/dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/dynamics.py)
+  - Blender-independent magnetic rigid-body force/torque API, including `MagneticBodyState`, `MagneticDynamicsOptions`, `ForceTorqueResult`, pairwise dipole force, torque from external field, and the Python reference backend
+- [magnetic_sandbox/solver/native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/native_dynamics.py)
+  - optional ctypes loader for the native MagSim C ABI dynamics core
+- [magnetic_sandbox/simulation_bridge.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/simulation_bridge.py)
+  - Blender scene/object translation for magnetic dynamics, backend selection, debug readout updates, stepping, and keyframe baking
 - [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
   - backend-neutral complete-trace API for field-line jobs
   - includes the direct Python reference tracer, the worker-process parallel CPU backend, the adaptive CPU/GPU dispatch backend, the hybrid GPU-prefix/CPU-tail backend, the newer dynamic overlap backend, and the current optional CuPy/CUDA providers for trace-parallel, tiled, epoch-compacted, and cooperative warp-per-trace GPU tracing
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
   - viewport drawing for the current field-line preview
   - chooses the current trace backend and worker count from scene settings
+- [native/magsim_core](/c:/Users/htregill/Downloads/Blender_magsim/native/magsim_core)
+  - C++17 C ABI native core scaffold for ordered batched force/torque evaluation
+  - detects Bullet at configure time and reports whether the built library is linked with Bullet support
 
 ## Current Data Flow
 
@@ -178,12 +187,14 @@ The visual output should stay understandable, not just dense. Readability featur
 The project is visualization-first today, but it is not visualization-only in
 its long-term intent.
 
-Current solver and acceleration work must remain compatible with a future
-rigid-body permanent-magnet bridge that can:
+The first magnetic dynamics bridge seam now exists. Current solver and
+acceleration work must remain compatible with a native add-on engine path that
+can:
 
 - compute forces and torques on moving magnets
 - keep moving magnets synchronized as field sources
 - cooperate with gravity, momentum, and collision-driven motion
+- expose fluid-drag coupling hooks before deeper fluid-solver feedback exists
 
 That future plan is described in [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md).
 
@@ -216,6 +227,8 @@ As of the current prototype:
 - the metrics panel now also exposes provider-side GPU staging detail, including CuPy import/context time, source and sink packing/upload time, device allocation, field sampling, direction normalization, sink-hit testing, explicit sync wait, device download, and host record rebuilding
 - the metrics panel now also exposes overlap-specific checkpoint, bucket, migration, and cooperative-kernel counters so mixed CPU/GPU behavior can be tuned from Blender instead of inferred from totals alone
 - the `Magnetics` UI is now split into dedicated visualization, magnet, performance, and metrics sections, with nested performance and metrics subsections so the growing tuning surface does not collapse back into one long panel
+- the first magnetic simulation controls now exist beside visualization: scene-level fixed timestep/substep/force/torque/drag settings, per-magnet dynamic body settings, debug force/torque readouts, and sample/step/bake operators
+- a Python reference dynamics backend now computes pairwise dipole force, torque from external field, optional gravity, and the first fluid drag model; the optional native C ABI core has matching force/torque structs and a parity-test hook
 - seed offset, north/south seed angles, sink offset, and sink radius are now exposed as scene-level tuning controls
 - seed rings now support configurable inner/outer radii and a max-seeds-per-ring control
 - seed ring distribution can now be driven either by `Max Seeds/Ring` or by an explicit `Number of Rings`
@@ -252,6 +265,8 @@ Based on current testing, the most likely next improvements are:
 - compare the uncached GPU benchmark report against real cached incremental Blender workloads before moving the auto-dispatch thresholds much
 - if more GPU work is justified after the new overlap/cooperative pass, move next toward better overlap bucketing, broader cooperative-kernel use, smarter survivor partitioning, or more aggressive sink culling rather than more minor threshold tuning
 - eventually replace dipole-only preview evaluation with a better finite-shape approximation
+- build and validate the native MagSim core with Bullet available, then replace the current reference-step bridge with a Bullet-backed substep/contact path
+- extend the first fluid drag provider from scene-level velocity to sampled fluid velocity adapters
 - keep all new solver backends reusable for future force/torque queries, not just viewport drawing
 
 ## Accuracy Philosophy

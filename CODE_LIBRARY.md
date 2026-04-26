@@ -35,8 +35,8 @@ retired.
   - accepted architecture decision for solver acceleration
   - chooses native multicore acceleration first and optional GPU acceleration second
 - [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md)
-  - long-term design plan for a true rigid-body permanent-magnet simulation bridge
-  - defines compatibility requirements that current solver work must preserve
+  - design plan for the true rigid-body permanent-magnet simulation bridge
+  - now reflects the add-on-owned native engine direction plus the first force/torque seam
 - [docs/DESIGN_minimal_batch_field_api.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_minimal_batch_field_api.md)
   - the intentionally small batched field-evaluation seam for upcoming acceleration work
   - defines the current request/result/backend interface that multicore work should start from
@@ -60,8 +60,10 @@ retired.
     - now includes advanced dispatch, GPU Auto, GPU Epoch, Hybrid, and GPU Overlap tuning controls so the current backend thresholds no longer stay hardcoded in the UI layer
     - overlap controls now also include a per-checkpoint CPU handoff multiplier so long-tail routing cannot dump an entire survivor frontier onto CPU in one checkpoint
     - now includes CSV-backed benchmark sweep fields for both trace-workload variants (`Global Seed Caps`, `Max Steps`, `Step Size`, quality) and CPU/AUTO/GPU performance runs on the current scene layout
+    - now includes magnetic simulation controls for fixed timestep, substeps, gravity, softening, force/torque scale, interaction cutoff, native backend preference, first fluid-drag defaults, bake frame count, and backend status
   - `MagneticSandboxMagnetFieldLineSettings`: per-magnet field-line budget, seed/sink placement, ring-style, and optional max-step-override settings
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings plus a `field_line` pointer to the per-magnet preview controls
+    - now includes per-magnet simulation enable, mass/moment/collision settings, linear/angular velocity, damping, fluid drag, and last force/torque/field debug readouts
   - `ensure_field_line_ring_styles()`: lazily creates default north/south ring-style entries for the UI
   - `field_line_ring_style()`: lookup helper for one pole/ring style entry
   - `ensure_scene_field_line_settings_migrated()`: one-time migration from the older scene-level seed-budget controls into the new scene-global seed-cap fields
@@ -74,6 +76,9 @@ retired.
   - `MAGNETIC_SANDBOX_OT_mark_active_as_magnet`: tags the active object as a source
   - `MAGNETIC_SANDBOX_OT_unmark_active_as_magnet`: removes source tagging
   - `MAGNETIC_SANDBOX_OT_refresh_field`: manual cold-rebuild operator that clears the preview trace cache before rebuilding
+  - `MAGNETIC_SANDBOX_OT_sample_magnetic_forces`: evaluates force/torque debug output without stepping transforms
+  - `MAGNETIC_SANDBOX_OT_step_magnetic_simulation`: advances MagSim-owned magnetic bodies by one configured step and invalidates the field-line preview
+  - `MAGNETIC_SANDBOX_OT_bake_magnetic_simulation`: steps magnetic dynamics over a frame range and inserts transform keyframes
   - `MAGNETIC_SANDBOX_OT_metric_help`: tooltip-backed no-op operator used to attach hover explanations to performance metrics rows
     - now also documents the provider-stage GPU timing keys used to explain hidden CuPy-provider latency, including the newer direction-normalization rows after weak-field termination was removed
     - now also documents overlap warmup, checkpoint, bucket, migration, CPU-cap, CPU-overflow, and cooperative-kernel usage metrics
@@ -84,9 +89,14 @@ retired.
   - `VIEW3D_PT_magnetic_sandbox`: top-level shell panel in the `Magnetics` sidebar
   - `VIEW3D_PT_magnetic_sandbox_visualization`: visualization controls parent section
   - `VIEW3D_PT_magnetic_sandbox_visualization_trace_settings`: trace settings subsection
+  - `VIEW3D_PT_magnetic_sandbox_simulation`: scene-level magnetic dynamics controls and sample/step/bake buttons
+  - `VIEW3D_PT_magnetic_sandbox_simulation_fluid`: first fluid-drag adapter controls
+  - `VIEW3D_PT_magnetic_sandbox_simulation_status`: native core and Bullet availability readout
   - `_draw_magnetic_sandbox_physics_add()`: appends the Magnetic Source toggle into Blender's built-in `PHYSICS_PT_add` physics-button grid so the feature is added/removed the same way as the native physics systems
   - `VIEW3D_PT_magnetic_sandbox_active_object`: object-level magnet/source panel in `Properties > Physics`, shown only after the active object is marked as a magnetic source
     - owns the per-magnet seed budget, max-step override, seed/sink, ring, and ring-style child panels instead of leaving them in the `Magnetics` sidebar
+  - `VIEW3D_PT_magnetic_sandbox_active_object_simulation`: per-magnet simulation body settings
+  - `VIEW3D_PT_magnetic_sandbox_active_object_simulation_debug`: last sampled force/torque/field readout
   - `VIEW3D_PT_magnetic_sandbox_performance`: performance settings parent panel, with nested dispatch/GPU Auto/GPU Epoch/Hybrid/GPU Overlap subsections
   - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with build-history navigation plus export buttons for the selected build or full history
   - `VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider`: detailed GPU provider staging metrics for pack/upload/allocation/compute/download/host-marshaling analysis
@@ -116,6 +126,14 @@ retired.
   - `iter_scene_magnet_sources()`: collects tagged Blender objects as solver sources
   - `iter_scene_field_line_preview_sources()`: collects tagged Blender objects as solver sources paired with their per-magnet field-line preview settings
   - `magnet_source_from_object()`: converts one Blender object into a `MagnetSource`
+    - now maps explicit simulation dipole moment back into effective magnetization strength so visualization and dynamics share the same source state
+- [magnetic_sandbox/simulation_bridge.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/simulation_bridge.py)
+  - `magnetic_dynamics_options_from_scene()`: translates scene simulation properties into solver options
+  - `iter_scene_magnetic_bodies()`: collects tagged, simulation-enabled magnets as body records
+  - `magnetic_body_state_from_object()`: builds one dynamics body from Blender object state
+  - `evaluate_scene_force_torque()`: evaluates and records object debug force/torque values
+  - `step_scene_magnetic_simulation()`: advances the current magnetic bodies and syncs transforms back to Blender
+  - `bake_scene_magnetic_simulation()`: steps and keyframes magnetic simulation motion
 
 ## Solver
 
@@ -140,6 +158,18 @@ retired.
   - `dipole_field_at_point()`: field of one source under the dipole approximation
   - `aggregate_dipole_field_at_point()`: sum of multiple dipole sources at one point
   - `aggregate_dipole_field_at_points()`: ordered batched reference implementation for many points
+- [magnetic_sandbox/solver/dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/dynamics.py)
+  - `MagneticBodyState`: simulation-facing state for one magnetic rigid body
+  - `MagneticDynamicsOptions`: force/torque and stepping options
+  - `ForceTorqueRequest` / `ForceTorqueResult` / `ForceTorqueBatchResult`: ordered dynamics query records
+  - `DirectDipoleDynamicsBackend`: Python reference backend for pairwise dipole force, torque from external field, gravity, and drag
+  - `pairwise_dipole_force()`: closed-form point-dipole force using equal/opposite pair convention
+  - `evaluate_force_torque()`: one-shot ordered force/torque helper
+  - `step_dynamics_reference()`: reference integrator used until the native Bullet-backed stepper is available
+- [magnetic_sandbox/solver/native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/native_dynamics.py)
+  - `NativeMagSimCore`: ctypes loader and ABI validator for the native dynamics library
+  - `NativeCoreStatus`: load/availability status used by UI and tests
+  - `NativeMagneticDynamicsBackend`: dynamics backend backed by the native C ABI
 - [magnetic_sandbox/solver/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/field_lines.py)
   - `FieldSampler`: callable type for field evaluation
   - `TraceSegmentTerminator`: optional callback type for early line termination
@@ -223,6 +253,10 @@ retired.
 
 ## Tests And Benchmarks
 
+- [tests/unit/test_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_dynamics.py)
+  - unit tests for pairwise dipole force symmetry, attraction/repulsion, torque alignment, zero-moment behavior, softening, drag, and backend order
+- [tests/unit/test_native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_native_dynamics.py)
+  - native loader status test plus optional native-vs-Python force/torque parity when the C ABI library is built
 - [tests/unit/test_field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_field_lines.py)
   - unit tests for streamline tracing behavior
 - [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)
@@ -263,3 +297,11 @@ retired.
   - reusable helpers for benchmarking cache-hit and incremental preview rebuild cases
   - measures isolated rebuild cost after a primed cache instead of folding warmup time into the reported incremental timings
   - writes the current report to [magsim_incremental_preview_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_incremental_preview_perf_tests.md)
+
+## Native Core
+
+- [native/magsim_core](/c:/Users/htregill/Downloads/Blender_magsim/native/magsim_core)
+  - C++17 C ABI scaffold for native magnetic force/torque evaluation
+  - `include/magsim_core.h`: ABI structs and exported functions
+  - `src/magsim_core.cpp`: native implementation matching the Python point-dipole reference
+  - `CMakeLists.txt`: builds `magsim_core` and detects Bullet; configure with `MAGSIM_REQUIRE_BULLET=ON` for full Bullet validation
