@@ -116,6 +116,9 @@
 - the Blender UI now exposes scene-level magnetic simulation controls,
   per-magnet dynamic body controls, force/torque debug readouts, and
   sample/step/bake operators
+- per-magnet `Locked Body` simulation controls now keep selected magnets fixed
+  while they still act as field sources and fixed collision bodies for unlocked
+  simulated magnets
 - magnetic simulation bakes now reset transient live velocities from the
   authored object defaults, and an optional playback refresh path keeps the
   live field-line overlay in sync with keyed magnet motion
@@ -157,6 +160,8 @@
 - Add viewport controls for line appearance once the defaults are validated
 - Build a reference solver for one primitive
 - Expand the native Bullet-backed stepper beyond dynamic magnet-magnet collisions: persistent world handles, static/kinematic collider mirroring, and richer contact/material settings
+- Add non-magnetic static environment colliders by mirroring passive Blender
+  rigid-body/collision objects into the native Bullet world
 - Add a native dynamics benchmark matrix for 2, 10, 100, and 500 magnetic bodies
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
 - Keep the adaptive CPU/GPU dispatch thresholds conservative until cached incremental benchmarks show a strong reason to move them
@@ -179,7 +184,7 @@
 - Add Blender-side smoke coverage for the new multi-panel layout if that proves
   practical without brittle UI coupling
 - Extend the current unit tests to cover source aggregation and seed tracing
-- Add Blender-side smoke tests for magnetic simulation properties, one-step transform sync, bake key insertion, transient velocity reset, and optional baked-motion field-line overlay refresh when `bpy` is available
+- Add Blender-side smoke tests for magnetic simulation properties, one-step transform sync, locked magnet behavior, bake key insertion, transient velocity reset, and optional baked-motion field-line overlay refresh when `bpy` is available
 - Add native C ABI parity and Bullet-step coverage to CI or local scripts once CMake, vcpkg, and the native library are available
 - Add a test for object property creation and persistence
 - Add more benchmark scene families beyond the current circular stress arrangement

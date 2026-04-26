@@ -5,7 +5,8 @@
 In progress: first force/torque seam, Blender bridge surface, and native C ABI
 scaffold exist. The packaged native core can report Bullet availability and now
 exposes a first Bullet-backed dynamic-body stepper for magnet-magnet contacts.
-Persistent native worlds and Blender static/kinematic collider mirroring are
+Locked magnets can already act as fixed magnetic sources/colliders. Persistent
+native worlds and non-magnetic Blender static/kinematic collider mirroring are
 still upcoming.
 
 ## Purpose
@@ -25,6 +26,8 @@ However, one of the long-term goals of the project is much more ambitious:
 - magnets that attract and repel each other
 - magnets that rotate to align with the field
 - magnets that remain field sources while moving
+- locked magnets that remain fixed while still contributing to fields and
+  contacts
 - magnets that interact with gravity, collisions, and momentum
 
 That future requires more than sampled field visualization. It requires a
@@ -164,7 +167,7 @@ should leave room for them.
 
 The current solver-facing body record is `MagneticBodyState`, with stable id,
 shape, position, orientation, size, dipole moment, linear/angular velocity,
-mass, damping, collision-shape hint, and fluid-drag settings.
+mass, locked state, damping, collision-shape hint, and fluid-drag settings.
 
 ## Current Implementation
 
@@ -194,8 +197,9 @@ The current implementation pieces are:
   - Bullet detection and availability reporting, with the local packaged DLL now
     loading in a Bullet-available configuration
   - first Bullet-backed dynamic-body stepper that builds a native world for a
-    step, applies magnetic force/torque per substep, solves contacts, and
-    returns ordered body-state readback
+    step, treats locked magnets as fixed bodies, applies magnetic force/torque
+    to unlocked bodies per substep, solves contacts, and returns ordered
+    body-state readback
 
 The force law is the point-dipole pair force:
 
@@ -215,6 +219,7 @@ to deepen that bridge with:
 
 - persistent native world/context handles
 - mirroring of static/kinematic Blender colliders
+- non-magnetic static environment colliders such as terrain
 - creation/update of dynamic magnetic bodies without rebuilding the world every
   step
 - richer contact/material settings and diagnostics

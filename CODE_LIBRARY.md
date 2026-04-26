@@ -60,10 +60,10 @@ retired.
     - now includes advanced dispatch, GPU Auto, GPU Epoch, Hybrid, and GPU Overlap tuning controls so the current backend thresholds no longer stay hardcoded in the UI layer
     - overlap controls now also include a per-checkpoint CPU handoff multiplier so long-tail routing cannot dump an entire survivor frontier onto CPU in one checkpoint
     - now includes CSV-backed benchmark sweep fields for both trace-workload variants (`Global Seed Caps`, `Max Steps`, `Step Size`, quality) and CPU/AUTO/GPU performance runs on the current scene layout
-    - now includes magnetic simulation controls for fixed timestep, substeps, gravity, softening, force/torque scale, interaction cutoff, native backend preference, first fluid-drag defaults, bake frame count, optional line-trace curve baking, and backend status
+    - now includes magnetic simulation controls for fixed timestep, substeps, gravity, softening, force/torque scale, interaction cutoff, native backend preference, first fluid-drag defaults, bake frame count, optional baked-motion line overlay refresh, and backend status
   - `MagneticSandboxMagnetFieldLineSettings`: per-magnet field-line budget, seed/sink placement, ring-style, and optional max-step-override settings
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings plus a `field_line` pointer to the per-magnet preview controls
-    - now includes per-magnet simulation enable, mass/moment/collision settings, linear/angular velocity, damping, fluid drag, and last force/torque/field debug readouts
+    - now includes per-magnet simulation enable, locked-body mode, mass/moment/collision settings, linear/angular velocity, damping, fluid drag, and last force/torque/field debug readouts
   - `ensure_field_line_ring_styles()`: lazily creates default north/south ring-style entries for the UI
   - `field_line_ring_style()`: lookup helper for one pole/ring style entry
   - `ensure_scene_field_line_settings_migrated()`: one-time migration from the older scene-level seed-budget controls into the new scene-global seed-cap fields
@@ -162,10 +162,10 @@ retired.
   - `aggregate_dipole_field_at_point()`: sum of multiple dipole sources at one point
   - `aggregate_dipole_field_at_points()`: ordered batched reference implementation for many points
 - [magnetic_sandbox/solver/dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/dynamics.py)
-  - `MagneticBodyState`: simulation-facing state for one magnetic rigid body
+  - `MagneticBodyState`: simulation-facing state for one magnetic rigid body, including a locked flag for fixed field sources/colliders
   - `MagneticDynamicsOptions`: force/torque and stepping options
   - `ForceTorqueRequest` / `ForceTorqueResult` / `ForceTorqueBatchResult`: ordered dynamics query records
-  - `DirectDipoleDynamicsBackend`: Python reference backend for pairwise dipole force, torque from external field, gravity, and drag
+  - `DirectDipoleDynamicsBackend`: Python reference backend for pairwise dipole force, torque from external field, gravity, drag, and locked-body force suppression
   - `pairwise_dipole_force()`: closed-form point-dipole force using equal/opposite pair convention
   - `evaluate_force_torque()`: one-shot ordered force/torque helper
   - `step_dynamics_reference()`: fallback reference integrator used when the native Bullet-backed stepper is unavailable
@@ -173,7 +173,7 @@ retired.
   - `NativeMagSimCore`: ctypes loader and ABI validator for the native dynamics library
   - `NativeCoreStatus`: load/availability status used by UI and tests
   - `NativeMagneticDynamicsBackend`: dynamics backend backed by the native C ABI
-  - `NativeMagSimCore.step_bodies()`: calls the native Bullet-backed stepper and returns ordered updated `MagneticBodyState` records
+  - `NativeMagSimCore.step_bodies()`: calls the native Bullet-backed stepper and returns ordered updated `MagneticBodyState` records; locked bodies are passed as fixed bodies
 - [magnetic_sandbox/solver/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/field_lines.py)
   - `FieldSampler`: callable type for field evaluation
   - `TraceSegmentTerminator`: optional callback type for early line termination
@@ -307,5 +307,5 @@ retired.
 - [native/magsim_core](/c:/Users/htregill/Downloads/Blender_magsim/native/magsim_core)
   - C++17 C ABI scaffold for native magnetic force/torque evaluation and Bullet-backed dynamic body stepping
   - `include/magsim_core.h`: ABI v2 structs and exported functions, including orientation/collision-shape body state and `magsim_step_bodies`
-  - `src/magsim_core.cpp`: native implementation matching the Python point-dipole reference plus a first Bullet world/contact stepper for dynamic magnetic bodies
+  - `src/magsim_core.cpp`: native implementation matching the Python point-dipole reference plus a first Bullet world/contact stepper for dynamic and locked magnetic bodies
   - `CMakeLists.txt`: builds `magsim_core`, detects Bullet, and defaults to `BT_USE_DOUBLE_PRECISION` for the vcpkg `bullet3[double-precision]` build; configure with `MAGSIM_REQUIRE_BULLET=ON` for full Bullet validation

@@ -15,6 +15,7 @@ namespace {
 
 constexpr double kMu0Over4Pi = 1.0e-7;
 constexpr uint32_t kFlagFluidDragEnabled = 1u;
+constexpr uint32_t kFlagLocked = 2u;
 
 constexpr int32_t kShapeCuboid = 1;
 constexpr int32_t kShapeCylinder = 2;
@@ -65,6 +66,11 @@ double length(MagsimVec3 v)
 bool is_zero(MagsimVec3 v)
 {
     return dot(v, v) <= 1.0e-30;
+}
+
+bool is_locked(const MagsimBodyState &body)
+{
+    return (body.flags & kFlagLocked) != 0u;
 }
 
 double softened_radius(MagsimVec3 offset, double soften_radius)
@@ -183,6 +189,15 @@ int32_t evaluate_force_torque_into(
         MagsimVec3 field = make_vec(0.0, 0.0, 0.0);
         double energy = 0.0;
         uint32_t pair_count = 0u;
+
+        if (is_locked(body)) {
+            out_results[i].force = force;
+            out_results[i].torque = make_vec(0.0, 0.0, 0.0);
+            out_results[i].field_at_center = field;
+            out_results[i].potential_energy = energy;
+            out_results[i].pair_count = pair_count;
+            continue;
+        }
 
         for (uint32_t j = 0; j < body_count; ++j) {
             if (i == j) {
@@ -396,9 +411,12 @@ MAGSIM_API int32_t magsim_step_bodies(
         shapes.push_back(make_collision_shape(body));
         local_moments.push_back(mat3_transpose_mul(body.orientation, body.dipole_moment));
 
-        const btScalar mass = scalar(std::max(body.mass, 1.0e-9));
+        const bool locked = is_locked(body);
+        const btScalar mass = locked ? scalar(0.0) : scalar(std::max(body.mass, 1.0e-9));
         btVector3 local_inertia(0, 0, 0);
-        shapes.back()->calculateLocalInertia(mass, local_inertia);
+        if (!locked) {
+            shapes.back()->calculateLocalInertia(mass, local_inertia);
+        }
 
         motion_states.push_back(std::make_unique<btDefaultMotionState>(to_bt_transform(body)));
         btRigidBody::btRigidBodyConstructionInfo construction_info(
@@ -417,6 +435,11 @@ MAGSIM_API int32_t magsim_step_bodies(
         rigid_body.setSpinningFriction(scalar(0.05));
         rigid_body.setRestitution(scalar(0.05));
         rigid_body.setActivationState(DISABLE_DEACTIVATION);
+        if (locked) {
+            rigid_body.setCollisionFlags(rigid_body.getCollisionFlags() | btCollisionObject::CF_STATIC_OBJECT);
+            rigid_body.setLinearVelocity(btVector3(0, 0, 0));
+            rigid_body.setAngularVelocity(btVector3(0, 0, 0));
+        }
         world.addRigidBody(&rigid_body);
     }
 
@@ -434,6 +457,9 @@ MAGSIM_API int32_t magsim_step_bodies(
             step_results.data());
 
         for (uint32_t i = 0; i < body_count; ++i) {
+            if (is_locked(active[i])) {
+                continue;
+            }
             btRigidBody &rigid_body = *rigid_bodies[i];
             rigid_body.clearForces();
             rigid_body.activate(true);

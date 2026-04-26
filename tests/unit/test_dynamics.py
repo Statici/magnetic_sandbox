@@ -7,6 +7,7 @@ from magnetic_sandbox.solver.dynamics import (
     MagneticDynamicsOptions,
     evaluate_force_torque,
     pairwise_dipole_force,
+    step_dynamics_reference,
 )
 from magnetic_sandbox.solver.models import MagnetShape, identity_matrix
 
@@ -83,6 +84,54 @@ def test_zero_strength_body_can_receive_no_magnetic_force() -> None:
     assert_vec_close(results[0].force, (0.0, 0.0, 0.0))
     assert_vec_close(results[1].force, (0.0, 0.0, 0.0))
     assert results[1].pair_count == 0
+
+
+def test_locked_body_sources_field_but_receives_no_force_or_torque() -> None:
+    locked = make_body(
+        stable_id="locked",
+        position=(0.0, 0.0, 0.0),
+        dipole_moment=(0.0, 0.0, 2.0),
+        locked=True,
+    )
+    free = make_body(
+        stable_id="free",
+        position=(0.0, 0.0, 2.0),
+        dipole_moment=(0.0, 0.0, 1.0),
+    )
+
+    locked_result, free_result = evaluate_force_torque((locked, free))
+
+    assert_vec_close(locked_result.force, (0.0, 0.0, 0.0))
+    assert_vec_close(locked_result.torque, (0.0, 0.0, 0.0))
+    assert free_result.force[2] < 0.0
+    assert free_result.pair_count == 1
+
+
+def test_reference_step_keeps_locked_body_fixed() -> None:
+    locked = make_body(
+        stable_id="locked",
+        position=(0.0, 0.0, 0.0),
+        dipole_moment=(0.0, 0.0, 2.0),
+        linear_velocity=(10.0, 0.0, 0.0),
+        angular_velocity=(0.0, 5.0, 0.0),
+        locked=True,
+    )
+    free = make_body(
+        stable_id="free",
+        position=(0.0, 0.0, 2.0),
+        dipole_moment=(0.0, 0.0, 1.0),
+    )
+
+    next_locked, next_free = step_dynamics_reference(
+        (locked, free),
+        MagneticDynamicsOptions(fixed_timestep=1.0 / 30.0, substeps=2, gravity=(0.0, 0.0, 0.0)),
+    )
+
+    assert next_locked.position == locked.position
+    assert next_locked.orientation == locked.orientation
+    assert next_locked.linear_velocity == locked.linear_velocity
+    assert next_locked.angular_velocity == locked.angular_velocity
+    assert next_free.position != free.position
 
 
 def test_softening_keeps_coincident_bodies_finite() -> None:

@@ -379,6 +379,7 @@ class VIEW3D_PT_magnetic_sandbox_active_object_simulation(_MagneticSandboxPhysic
 
         layout.use_property_split = True
         layout.prop(magnet, "simulation_enabled")
+        layout.prop(magnet, "simulation_locked")
         layout.prop(magnet, "simulation_use_rigid_body_mass")
         mass_row = layout.row()
         mass_row.enabled = not magnet.simulation_use_rigid_body_mass

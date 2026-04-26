@@ -8,6 +8,7 @@ The exported C ABI is intentionally small and stable:
 - Bullet availability discovery
 - ordered batched force/torque evaluation
 - Bullet-backed rigid-body stepping for dynamic magnetic bodies
+- locked magnetic bodies that act as fixed field sources and collision bodies
 
 Bullet is detected with `find_package(Bullet)`. The library can still build
 without Bullet so Python/native force parity can be tested on machines that do

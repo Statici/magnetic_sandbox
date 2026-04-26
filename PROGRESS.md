@@ -15,6 +15,7 @@ The repository now contains:
 - an optional native C ABI MagSim core scaffold and ctypes loader for force/torque parity
 - a packaged native MagSim DLL that now loads with Bullet availability enabled
 - a first native Bullet-backed body stepper for dynamic magnetic bodies, including contact solving for magnet-magnet collisions
+- per-magnet simulation locking so fixed magnets still contribute magnetic field and collision geometry without receiving forces or moving
 - Blender-side magnetic simulation settings, per-magnet body settings, force/torque debug readouts, and sample/step/bake operators
 - transient runtime velocities for stepped magnetic bodies, so the visible object velocity fields remain reusable initial conditions for new runs
 - optional live field-line overlay refresh during playback of baked magnetic simulation motion, without per-frame generated curve objects
@@ -61,6 +62,7 @@ The repository now contains:
 - The serious simulation path is a native add-on engine with a C ABI boundary, not a Blender force-field adapter
 - The first native core should expose stable force/torque queries even before Bullet-backed contact solving is available everywhere
 - The native core can now be built and packaged with Bullet available, and the Blender bridge prefers its Bullet-backed stepper for simulation steps when available
+- Locked magnetic bodies are the first static-contact bridge: they act as field sources and fixed collision bodies, while unlocked bodies receive the magnetic force/torque and motion
 - The first fluid compatibility step is a drag-provider seam with scene-level velocity defaults, leaving sampled Mantaflow/FLIP adapters for later
 - The first explicit field-line acceleration boundary should be a backend API for complete traces from seed to finished polyline
 - The first visible preview path still uses dipole field evaluation, but field-line tracing now runs through complete trace requests
@@ -141,7 +143,7 @@ The repository now contains:
 - Overcommitting to Blender physics integration too early could slow core progress
 - Optimizing only for visualization output could make later rigid-body bridge work significantly harder
 - Sink heuristics may terminate lines in visually surprising ways until tuned against more scenes
-- The first Bullet stepper only mirrors dynamic magnetic bodies into a per-step native world; static/kinematic Blender collider mirroring and persistent native world handles are still needed for richer scene collisions
+- The first Bullet stepper only mirrors magnetic bodies into a per-step native world; locked magnets can act as fixed magnetic colliders, but non-magnetic static/kinematic Blender collider mirroring and persistent native world handles are still needed for richer scene collisions
 
 ## What Has Been Produced
 

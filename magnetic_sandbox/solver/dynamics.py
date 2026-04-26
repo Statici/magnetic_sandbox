@@ -34,6 +34,7 @@ class MagneticBodyState:
     linear_velocity: Vec3 = (0.0, 0.0, 0.0)
     angular_velocity: Vec3 = (0.0, 0.0, 0.0)
     mass: float = 1.0
+    locked: bool = False
     linear_damping: float = 0.0
     angular_damping: float = 0.0
     fluid_drag_enabled: bool = False
@@ -51,6 +52,7 @@ class MagneticBodyState:
         linear_velocity: Vec3 = (0.0, 0.0, 0.0),
         angular_velocity: Vec3 = (0.0, 0.0, 0.0),
         mass: float = 1.0,
+        locked: bool = False,
         linear_damping: float = 0.0,
         angular_damping: float = 0.0,
         fluid_drag_enabled: bool = False,
@@ -71,6 +73,7 @@ class MagneticBodyState:
             linear_velocity=linear_velocity,
             angular_velocity=angular_velocity,
             mass=mass,
+            locked=locked,
             linear_damping=linear_damping,
             angular_damping=angular_damping,
             fluid_drag_enabled=fluid_drag_enabled,
@@ -217,6 +220,10 @@ def step_dynamics_reference(
         )
         next_bodies: list[MagneticBodyState] = []
         for body, result in zip(active, results, strict=True):
+            if body.locked:
+                next_bodies.append(body)
+                continue
+
             mass = max(float(body.mass), 1.0e-12)
             acceleration = scale(result.force, 1.0 / mass)
             next_velocity = add(body.linear_velocity, scale(acceleration, dt))
@@ -246,6 +253,7 @@ def step_dynamics_reference(
                     linear_velocity=next_velocity,
                     angular_velocity=next_angular_velocity,
                     mass=body.mass,
+                    locked=body.locked,
                     linear_damping=body.linear_damping,
                     angular_damping=body.angular_damping,
                     fluid_drag_enabled=body.fluid_drag_enabled,
@@ -332,6 +340,16 @@ def _evaluate_body_force_torque(
     include_drag: bool,
 ) -> ForceTorqueResult:
     body = bodies[index]
+    if body.locked:
+        return ForceTorqueResult(
+            stable_id=body.stable_id,
+            force=(0.0, 0.0, 0.0),
+            torque=(0.0, 0.0, 0.0),
+            field_at_center=(0.0, 0.0, 0.0),
+            potential_energy=0.0,
+            pair_count=0,
+        )
+
     total_force = (0.0, 0.0, 0.0)
     total_energy = 0.0
     pair_count = 0

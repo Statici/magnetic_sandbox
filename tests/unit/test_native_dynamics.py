@@ -118,3 +118,41 @@ def test_native_bullet_step_resolves_overlapping_boxes_when_available() -> None:
 
     assert stepped_distance > initial_distance
     assert stepped_distance >= 1.0
+
+
+def test_native_locked_body_stays_fixed_and_blocks_dynamic_body_when_available() -> None:
+    status = NativeMagSimCore.status()
+    if not status.available:
+        pytest.skip(status.reason or "native core unavailable")
+    if not status.bullet_available:
+        pytest.skip("native core was not built with Bullet")
+
+    locked = make_body(
+        stable_id="locked",
+        position=(0.0, 0.0, 0.0),
+        size=(1.0, 1.0, 1.0),
+        dipole_moment=(0.0, 0.0, 0.0),
+        mass=1.0,
+        locked=True,
+    )
+    dynamic = make_body(
+        stable_id="dynamic",
+        position=(0.4, 0.0, 0.0),
+        size=(1.0, 1.0, 1.0),
+        dipole_moment=(0.0, 0.0, 0.0),
+        mass=1.0,
+    )
+    options = MagneticDynamicsOptions(
+        fixed_timestep=1.0 / 30.0,
+        substeps=8,
+        gravity=(0.0, 0.0, 0.0),
+        solver_iterations=50,
+    )
+    core = NativeMagSimCore.load()
+
+    stepped = (locked, dynamic)
+    for _ in range(10):
+        stepped = core.step_bodies(stepped, options)
+
+    assert_vec_close(stepped[0].position, locked.position)
+    assert stepped[1].position[0] - stepped[0].position[0] >= 1.0

@@ -107,12 +107,17 @@ def magnetic_body_state_from_object(
         angular_velocity = _vector_to_tuple(getattr(props, "simulation_angular_velocity", (0.0, 0.0, 0.0)))
     else:
         linear_velocity, angular_velocity = velocity_override
+    locked = bool(getattr(props, "simulation_locked", False))
+    if locked:
+        linear_velocity = (0.0, 0.0, 0.0)
+        angular_velocity = (0.0, 0.0, 0.0)
     body = MagneticBodyState.from_source(
         source,
         stable_id=stable_id or _stable_object_id(obj),
         linear_velocity=linear_velocity,
         angular_velocity=angular_velocity,
         mass=_resolve_mass(obj),
+        locked=locked,
         linear_damping=float(getattr(props, "simulation_linear_damping", 0.0)),
         angular_damping=float(getattr(props, "simulation_angular_damping", 0.0)),
         fluid_drag_enabled=bool(getattr(props, "simulation_fluid_drag_enabled", False)),
@@ -135,6 +140,7 @@ def magnetic_body_state_from_object(
             linear_velocity=body.linear_velocity,
             angular_velocity=body.angular_velocity,
             mass=body.mass,
+            locked=body.locked,
             linear_damping=body.linear_damping,
             angular_damping=body.angular_damping,
             fluid_drag_enabled=body.fluid_drag_enabled,
@@ -196,11 +202,18 @@ def step_scene_magnetic_simulation(scene, *, reset_runtime_state: bool = False) 
 
     for (obj, _old_body), body in zip(pairs, next_bodies, strict=True):
         _apply_body_to_object(obj, body, options.fixed_timestep)
-        state.set_magnetic_simulation_velocity(
-            body.stable_id,
-            linear_velocity=body.linear_velocity,
-            angular_velocity=body.angular_velocity,
-        )
+        if body.locked:
+            state.set_magnetic_simulation_velocity(
+                body.stable_id,
+                linear_velocity=(0.0, 0.0, 0.0),
+                angular_velocity=(0.0, 0.0, 0.0),
+            )
+        else:
+            state.set_magnetic_simulation_velocity(
+                body.stable_id,
+                linear_velocity=body.linear_velocity,
+                angular_velocity=body.angular_velocity,
+            )
 
     _record_results(pairs, list(results), scene, step_backend_name, native_status)
     return SimulationStepResult(len(next_bodies), step_backend_name, native_status)

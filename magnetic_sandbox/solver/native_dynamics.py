@@ -274,7 +274,11 @@ def _native_library_names() -> tuple[str, ...]:
 
 
 def _pack_body(body: MagneticBodyState) -> _BodyState:
-    flags = 1 if body.fluid_drag_enabled else 0
+    flags = 0
+    if body.fluid_drag_enabled:
+        flags |= 1
+    if body.locked:
+        flags |= 2
     return _BodyState(
         shape=_shape_code(body.shape),
         collision_shape=_collision_shape_code(body.collision_shape),
@@ -305,6 +309,7 @@ def _unpack_body(template: MagneticBodyState, body: _BodyState) -> MagneticBodyS
         linear_velocity=_unpack_vec3(body.linear_velocity),
         angular_velocity=_unpack_vec3(body.angular_velocity),
         mass=float(body.mass),
+        locked=template.locked,
         linear_damping=float(body.linear_damping),
         angular_damping=float(body.angular_damping),
         fluid_drag_enabled=template.fluid_drag_enabled,

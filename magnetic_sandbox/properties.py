@@ -1142,6 +1142,12 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
         default=False,
         update=_on_simulation_setting_changed,
     )
+    simulation_locked: BoolProperty(
+        name="Locked Body",
+        description="Keep this magnet fixed while it still contributes magnetic field and collision geometry to other simulated magnets",
+        default=False,
+        update=_on_simulation_setting_changed,
+    )
     simulation_use_rigid_body_mass: BoolProperty(
         name="Use Rigid Body Mass",
         description="Use Blender rigid-body mass as the authoring value when available",
