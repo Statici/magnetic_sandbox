@@ -18,6 +18,10 @@ The repository now contains:
 - per-magnet simulation locking so fixed magnets still contribute magnetic field and collision geometry without receiving forces or moving
 - Blender-side magnetic simulation settings, per-magnet body settings, force/torque debug readouts, and sample/step/bake operators
 - transient runtime velocities for stepped magnetic bodies, so the visible object velocity fields remain reusable initial conditions for new runs
+- per-magnet force/torque/precession diagnostic overlays plus fast predicted center trajectories for one probe magnet against fixed sources
+- a fast non-contact one-unlocked-body free-flight simulation path for Levitron-style scenes before falling back to native Bullet/Python reference stepping
+- passive magnetic sources are now included as locked dynamics sources, so field-line/diagnostic sources and simulation force sources no longer diverge by default
+- timer-driven live magnetic simulation playback with a scene `Live Speed` multiplier so users can run the simulation interactively without baking or repeatedly pressing Step
 - optional live field-line overlay refresh during playback of baked magnetic simulation motion, without per-frame generated curve objects
 - a point-dipole helper for preview work
 - a field-line preview builder that submits unified complete trace requests
@@ -63,6 +67,9 @@ The repository now contains:
 - The first native core should expose stable force/torque queries even before Bullet-backed contact solving is available everywhere
 - The native core can now be built and packaged with Bullet available, and the Blender bridge prefers its Bullet-backed stepper for simulation steps when available
 - Locked magnetic bodies are the first static-contact bridge: they act as field sources and fixed collision bodies, while unlocked bodies receive the magnetic force/torque and motion
+- A one-unlocked-body Levitron/probe workflow should not pay Bullet contact-world overhead; the bridge now uses a tested point-dipole free-flight path for that non-contact case and reserves Bullet for contact or multi-body motion
+- A trajectory overlay intended to compare with live/baked motion must use the same body collection and one-step integration function as the simulation path; separate "nearby source" collection is too easy to make visually plausible but physically wrong
+- Live magnetic simulation playback should advance simulation time from a viewport timer and a speed multiplier rather than tying the solver to Blender timeline frame stepping
 - The first fluid compatibility step is a drag-provider seam with scene-level velocity defaults, leaving sampled Mantaflow/FLIP adapters for later
 - The first explicit field-line acceleration boundary should be a backend API for complete traces from seed to finished polyline
 - The first visible preview path still uses dipole field evaluation, but field-line tracing now runs through complete trace requests
@@ -134,6 +141,7 @@ The repository now contains:
 - The native dynamics loader must fail soft inside Blender because users may not have a built DLL yet; when unavailable, the bridge falls back to the Python reference backend and records a status string
 - Magnetic simulation velocity UI fields should behave as authored initial values, not as the live integrator state; live velocities now stay in transient runtime memory and bakes clear that state before starting
 - Per-frame curve-object field-line bakes are too memory-heavy for the default workflow; baked magnetic motion should normally drive the live viewport overlay from keyed transforms instead
+- The initial slow Levitron bake path had two avoidable costs: the native stepper rebuilt a Bullet world every frame for a single non-contact top, and the bake loop keyed locked base magnets plus both rotation representations every frame
 
 ## Risks Identified
 
@@ -156,8 +164,10 @@ The repository now contains:
 - solver scaffold in [magnetic_sandbox/solver/models.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/models.py)
 - minimal batch seam in [magnetic_sandbox/solver/backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/backend.py)
 - magnetic dynamics seam in [magnetic_sandbox/solver/dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/dynamics.py)
+- free-flight trajectory/probe solver in [magnetic_sandbox/solver/trajectory.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trajectory.py)
 - optional native dynamics loader in [magnetic_sandbox/solver/native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/native_dynamics.py)
 - Blender simulation bridge in [magnetic_sandbox/simulation_bridge.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/simulation_bridge.py)
+- live simulation playback scheduler in [magnetic_sandbox/simulation_playback.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/simulation_playback.py)
 - native C ABI scaffold in [native/magsim_core](/c:/Users/htregill/Downloads/Blender_magsim/native/magsim_core)
 - direct-evaluation preview builder in [magnetic_sandbox/solver/preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/preview_lines.py)
 - complete-trace field-line backend in [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
@@ -165,6 +175,8 @@ The repository now contains:
 - preview geometry tests in [tests/unit/test_preview_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_lines.py)
 - batch seam tests in [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)
 - magnetic dynamics tests in [tests/unit/test_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_dynamics.py)
+- trajectory/probe diagnostic tests in [tests/unit/test_trajectory.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trajectory.py)
+- live simulation playback scheduler tests in [tests/unit/test_simulation_playback.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_simulation_playback.py)
 - native dynamics status/parity tests in [tests/unit/test_native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_native_dynamics.py)
 - trace backend tests in [tests/unit/test_trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trace_backend.py)
 - incremental preview cache tests in [tests/unit/test_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_preview_cache.py)

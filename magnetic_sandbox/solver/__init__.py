@@ -56,6 +56,15 @@ from .trace_backend import (
     ParallelFieldLineTraceBackend,
     trace_field_lines,
 )
+from .trajectory import (
+    ProbeDynamicsSample,
+    TrajectoryPrediction,
+    estimate_body_moments_of_inertia,
+    evaluate_probe_dynamics,
+    predict_dipole_trajectory,
+    predict_free_flight_trajectory,
+    step_free_flight_dipole,
+)
 
 __all__ = [
     "DirectDipoleFieldBackend",
@@ -86,7 +95,9 @@ __all__ = [
     "MagnetShape",
     "MagnetSource",
     "ParallelFieldLineTraceBackend",
+    "ProbeDynamicsSample",
     "TraceSegmentTerminator",
+    "TrajectoryPrediction",
     "aggregate_dipole_field_at_point",
     "aggregate_dipole_field_at_points",
     "build_negative_pole_seeds",
@@ -100,11 +111,16 @@ __all__ = [
     "build_sink_terminator",
     "dipole_field_at_point",
     "distribute_seeds_across_rings",
+    "estimate_body_moments_of_inertia",
     "evaluate_field",
     "evaluate_field_at_point",
     "evaluate_force_torque",
+    "evaluate_probe_dynamics",
     "pairwise_dipole_force",
+    "predict_dipole_trajectory",
+    "predict_free_flight_trajectory",
     "source_seed_plane_basis",
+    "step_free_flight_dipole",
     "step_dynamics_reference",
     "trace_field_lines",
     "trace_bidirectional_field_line",

@@ -12,7 +12,9 @@ the solver package so it can be tested outside Blender.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from dataclasses import replace
 from time import perf_counter
 
 import bpy
@@ -21,12 +23,19 @@ from ..constants import DEFAULT_FIELD_LINE_COLOR, DEFAULT_FIELD_LINE_WIDTH
 from ..properties import ensure_scene_field_line_settings_migrated
 from ..runtime import runtime_state
 from ..scene_bridge import iter_scene_field_line_preview_sources
+from ..simulation_bridge import iter_scene_magnetic_bodies, magnetic_dynamics_options_from_scene
+from ..solver.math import Vec3, add, cross, length, normalize, scale
 from ..solver.models import FieldLineSettings, IntegratorMode
 from ..solver.preview_lines import (
     FieldLinePreviewParameters,
     FieldLineScenePreviewSettings,
     FieldLinePreviewRingStyle,
     build_cached_field_line_preview,
+)
+from ..solver.trajectory import (
+    estimate_body_moments_of_inertia,
+    evaluate_probe_dynamics,
+    predict_free_flight_trajectory,
 )
 from ..solver.trace_backend import (
     AdaptiveFieldLineTraceBackend,
@@ -677,10 +686,367 @@ def _draw_field_lines() -> None:
         rebuild_field_line_preview(scene)
 
     snapshot = state.field_line_preview_snapshot
+    if snapshot and snapshot["draw_groups"]:
+        _draw_snapshot(snapshot)
+
+    _draw_diagnostic_overlay(scene)
+
+
+def _draw_diagnostic_overlay(scene) -> None:
+    """Draw per-magnet force/torque/precession diagnostics."""
+    snapshot = _diagnostic_overlay_snapshot(scene)
     if not snapshot or not snapshot["draw_groups"]:
         return
+    _draw_diagnostic_snapshot(snapshot)
 
-    _draw_snapshot(snapshot)
+
+def _diagnostic_overlay_snapshot(scene) -> dict[str, object] | None:
+    state = runtime_state()
+    signature = _diagnostic_overlay_signature(scene)
+    if signature == state.diagnostic_overlay_signature:
+        return state.diagnostic_overlay_snapshot
+
+    state.diagnostic_overlay_signature = signature
+    if not signature:
+        state.diagnostic_overlay_snapshot = None
+        return None
+
+    options = magnetic_dynamics_options_from_scene(scene)
+    body_records = _diagnostic_body_records(scene)
+    draw_groups: list[dict[str, object]] = []
+    for index, (obj, receiver) in enumerate(body_records):
+        props = obj.magnetic_sandbox
+        if not bool(getattr(props, "diagnostic_overlay_enabled", False)):
+            continue
+        receiver = replace(receiver, locked=False)
+        sources = tuple(
+            replace(
+                body,
+                locked=True,
+                linear_velocity=(0.0, 0.0, 0.0),
+                angular_velocity=(0.0, 0.0, 0.0),
+            )
+            for source_index, (_source_obj, body) in enumerate(body_records)
+            if source_index != index
+        )
+        inertia_override = float(getattr(props, "diagnostic_moment_of_inertia", 0.0))
+        spin_inertia, tilt_inertia = estimate_body_moments_of_inertia(receiver)
+        if inertia_override > 0.0:
+            spin_inertia = inertia_override
+            tilt_inertia = inertia_override
+        sample = evaluate_probe_dynamics(
+            receiver,
+            sources,
+            options,
+            include_gravity=True,
+            include_drag=True,
+            spin_moment_of_inertia=spin_inertia,
+            tilt_moment_of_inertia=tilt_inertia,
+        )
+        _append_receiver_diagnostics(draw_groups, receiver, props, sample)
+        if bool(getattr(props, "diagnostic_show_trajectory", True)):
+            prediction_bodies = tuple(
+                receiver if body_index == index else source_body
+                for body_index, (_source_obj, source_body) in enumerate(body_records)
+            )
+            prediction = predict_free_flight_trajectory(
+                prediction_bodies,
+                index,
+                options,
+                step_count=int(getattr(props, "diagnostic_trajectory_steps", 240)),
+                spin_moment_of_inertia=spin_inertia,
+                tilt_moment_of_inertia=tilt_inertia,
+            )
+            if prediction is not None:
+                _append_polyline_group(
+                    draw_groups,
+                    prediction.points,
+                    _rgb_prop(props.diagnostic_trajectory_color, alpha=0.9),
+                )
+
+    snapshot = {"draw_groups": tuple(draw_groups), "batches": None, "line_width": 2.0}
+    state.diagnostic_overlay_snapshot = snapshot
+    return snapshot
+
+
+def _diagnostic_body_records(scene) -> tuple[tuple[object, object], ...]:
+    return tuple(iter_scene_magnetic_bodies(scene))
+
+
+def _diagnostic_overlay_signature(scene) -> tuple[object, ...]:
+    scene_settings = getattr(scene, "magnetic_sandbox", None)
+    if scene_settings is None or not bool(getattr(scene_settings, "enable_visualization", True)):
+        return ()
+    object_parts = []
+    any_enabled = False
+    for obj in scene.objects:
+        props = getattr(obj, "magnetic_sandbox", None)
+        if props is None or not bool(getattr(props, "is_source", False)):
+            continue
+        diagnostic_enabled = bool(getattr(props, "diagnostic_overlay_enabled", False))
+        any_enabled = any_enabled or diagnostic_enabled
+        object_parts.append(
+            (
+                _stable_object_id(obj),
+                diagnostic_enabled,
+                tuple(float(component) for component in obj.matrix_world.translation),
+                tuple(float(component) for component in obj.matrix_world.to_quaternion()),
+                tuple(float(component) for component in obj.dimensions),
+                getattr(props, "shape", "CUBOID"),
+                getattr(props, "magnetization_axis", "POS_Z"),
+                getattr(props, "simulation_moment_mode", "EXPLICIT_MOMENT"),
+                float(getattr(props, "simulation_explicit_moment", 0.0)),
+                float(getattr(props, "magnetization_strength", 0.0)),
+                bool(getattr(props, "simulation_enabled", False)),
+                bool(getattr(props, "simulation_locked", False)),
+                float(getattr(props, "simulation_mass", 1.0)),
+                tuple(float(component) for component in getattr(props, "simulation_linear_velocity", (0.0, 0.0, 0.0))),
+                tuple(float(component) for component in getattr(props, "simulation_angular_velocity", (0.0, 0.0, 0.0))),
+                float(getattr(props, "simulation_linear_damping", 0.0)),
+                float(getattr(props, "simulation_angular_damping", 0.0)),
+                bool(getattr(props, "simulation_fluid_drag_enabled", False)),
+                float(getattr(props, "simulation_fluid_linear_drag", 0.0)),
+                float(getattr(props, "simulation_fluid_angular_drag", 0.0)),
+                float(getattr(props, "diagnostic_moment_of_inertia", 0.0)),
+                bool(getattr(props, "diagnostic_show_force", True)),
+                float(getattr(props, "diagnostic_force_scale", 1.0)),
+                tuple(float(component) for component in getattr(props, "diagnostic_force_color", (0.0, 1.0, 0.0))),
+                bool(getattr(props, "diagnostic_show_torque", True)),
+                float(getattr(props, "diagnostic_torque_scale", 1.0)),
+                tuple(float(component) for component in getattr(props, "diagnostic_torque_color", (1.0, 0.5, 0.0))),
+                bool(getattr(props, "diagnostic_show_precession", True)),
+                float(getattr(props, "diagnostic_precession_scale", 1.0)),
+                tuple(float(component) for component in getattr(props, "diagnostic_precession_color", (0.0, 0.5, 1.0))),
+                bool(getattr(props, "diagnostic_show_angular_response", True)),
+                float(getattr(props, "diagnostic_angular_response_scale", 1.0)),
+                tuple(
+                    float(component)
+                    for component in getattr(props, "diagnostic_angular_response_color", (1.0, 1.0, 0.0))
+                ),
+                bool(getattr(props, "diagnostic_show_trajectory", True)),
+                int(getattr(props, "diagnostic_trajectory_steps", 240)),
+                tuple(float(component) for component in getattr(props, "diagnostic_trajectory_color", (1.0, 0.0, 1.0))),
+            )
+        )
+    if not any_enabled:
+        return ()
+    velocity_parts = tuple(sorted(runtime_state().magnetic_simulation_velocities.items()))
+    return (
+        runtime_state().revision,
+        float(getattr(scene_settings, "simulation_fixed_timestep", 1.0 / 120.0)),
+        int(getattr(scene_settings, "simulation_substeps", 1)),
+        tuple(float(component) for component in getattr(scene_settings, "simulation_gravity", (0.0, 0.0, -9.81))),
+        float(getattr(scene_settings, "simulation_soften_radius", 1.0e-4)),
+        float(getattr(scene_settings, "simulation_force_scale", 1.0)),
+        float(getattr(scene_settings, "simulation_torque_scale", 1.0)),
+        float(getattr(scene_settings, "simulation_interaction_cutoff", 0.0)),
+        tuple(float(component) for component in getattr(scene_settings, "simulation_fluid_velocity", (0.0, 0.0, 0.0))),
+        float(getattr(scene_settings, "simulation_default_fluid_linear_drag", 0.0)),
+        float(getattr(scene_settings, "simulation_default_fluid_angular_drag", 0.0)),
+        velocity_parts,
+        tuple(object_parts),
+    )
+
+
+def _append_receiver_diagnostics(
+    draw_groups: list[dict[str, object]],
+    receiver,
+    props,
+    sample,
+) -> None:
+    if bool(getattr(props, "diagnostic_show_force", True)):
+        _append_vector_arrow_group(
+            draw_groups,
+            receiver.position,
+            sample.force,
+            float(getattr(props, "diagnostic_force_scale", 1.0)),
+            _rgb_prop(props.diagnostic_force_color, alpha=0.95),
+            receiver.size,
+        )
+    if bool(getattr(props, "diagnostic_show_torque", True)):
+        _append_arc_arrow_group(
+            draw_groups,
+            receiver.position,
+            sample.torque,
+            float(getattr(props, "diagnostic_torque_scale", 1.0)),
+            _rgb_prop(props.diagnostic_torque_color, alpha=0.95),
+            receiver.size,
+        )
+    if bool(getattr(props, "diagnostic_show_precession", True)):
+        _append_arc_arrow_group(
+            draw_groups,
+            receiver.position,
+            sample.precession_rate,
+            float(getattr(props, "diagnostic_precession_scale", 1.0)),
+            _rgb_prop(props.diagnostic_precession_color, alpha=0.95),
+            receiver.size,
+        )
+    if bool(getattr(props, "diagnostic_show_angular_response", True)):
+        _append_arc_arrow_group(
+            draw_groups,
+            receiver.position,
+            sample.angular_acceleration,
+            float(getattr(props, "diagnostic_angular_response_scale", 1.0)),
+            _rgb_prop(props.diagnostic_angular_response_color, alpha=0.95),
+            receiver.size,
+        )
+
+
+def _append_vector_arrow_group(
+    draw_groups: list[dict[str, object]],
+    origin: Vec3,
+    vector: Vec3,
+    scale_value: float,
+    color: tuple[float, float, float, float],
+    size: Vec3,
+) -> None:
+    vector_length = length(vector)
+    if vector_length <= 1.0e-12 or scale_value <= 0.0:
+        return
+    arrow_vector = scale(vector, float(scale_value))
+    end = add(origin, arrow_vector)
+    head_length = max(max(size) * 0.18, length(arrow_vector) * 0.12)
+    direction = normalize(arrow_vector)
+    side_a, side_b = _arrowhead_side_vectors(direction, head_length)
+    points = (
+        origin,
+        end,
+        end,
+        add(add(end, scale(direction, -head_length)), side_a),
+        end,
+        add(add(end, scale(direction, -head_length)), side_b),
+    )
+    _append_segments_group(draw_groups, points, color)
+
+
+def _append_arc_arrow_group(
+    draw_groups: list[dict[str, object]],
+    center: Vec3,
+    axis_vector: Vec3,
+    scale_value: float,
+    color: tuple[float, float, float, float],
+    size: Vec3,
+) -> None:
+    axis_length = length(axis_vector)
+    if axis_length <= 1.0e-12 or scale_value <= 0.0:
+        return
+    axis = normalize(axis_vector)
+    basis_a, basis_b = _orthonormal_basis(axis)
+    base_radius = max(max(size) * 0.35, 1.0e-6)
+    radius = base_radius + axis_length * float(scale_value)
+    sweep = math.radians(250.0)
+    point_count = 24
+    arc_points = tuple(
+        add(center, add(scale(basis_a, radius * math.cos(sweep * index / (point_count - 1))), scale(basis_b, radius * math.sin(sweep * index / (point_count - 1)))))
+        for index in range(point_count)
+    )
+    _append_polyline_group(draw_groups, arc_points, color)
+    direction = normalize(add(scale(basis_a, -math.sin(sweep)), scale(basis_b, math.cos(sweep))))
+    end = arc_points[-1]
+    head_length = max(radius * 0.16, max(size) * 0.08)
+    side_a, side_b = _arrowhead_side_vectors(direction, head_length, normal=axis)
+    _append_segments_group(
+        draw_groups,
+        (
+            end,
+            add(add(end, scale(direction, -head_length)), side_a),
+            end,
+            add(add(end, scale(direction, -head_length)), side_b),
+        ),
+        color,
+    )
+
+
+def _append_polyline_group(
+    draw_groups: list[dict[str, object]],
+    points: tuple[Vec3, ...],
+    color: tuple[float, float, float, float],
+) -> None:
+    if len(points) < 2:
+        return
+    coords = list(points)
+    indices = tuple((index, index + 1) for index in range(len(points) - 1))
+    draw_groups.append({"color": color, "coords": tuple(coords), "indices": indices})
+
+
+def _append_segments_group(
+    draw_groups: list[dict[str, object]],
+    points: tuple[Vec3, ...],
+    color: tuple[float, float, float, float],
+) -> None:
+    if len(points) < 2:
+        return
+    indices = tuple((index, index + 1) for index in range(0, len(points) - 1, 2))
+    draw_groups.append({"color": color, "coords": tuple(points), "indices": indices})
+
+
+def _draw_diagnostic_snapshot(snapshot: dict[str, object]) -> None:
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+
+    shader = _get_line_shader()
+    batches = snapshot["batches"]
+    if batches is None:
+        batches = tuple(
+            (
+                draw_group["color"],
+                batch_for_shader(
+                    shader,
+                    "LINES",
+                    {"pos": draw_group["coords"]},
+                    indices=draw_group["indices"],
+                ),
+            )
+            for draw_group in snapshot["draw_groups"]
+            if draw_group["indices"]
+        )
+        snapshot["batches"] = batches
+
+    previous_blend = gpu.state.blend_get()
+    previous_depth_test = gpu.state.depth_test_get()
+    try:
+        gpu.state.blend_set("ALPHA")
+        gpu.state.depth_test_set("LESS_EQUAL")
+        shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+        shader.uniform_float("lineWidth", snapshot["line_width"])
+        for color, batch in batches:
+            shader.uniform_float("color", color)
+            batch.draw(shader)
+    finally:
+        gpu.state.depth_test_set(previous_depth_test)
+        gpu.state.blend_set(previous_blend)
+
+
+def _arrowhead_side_vectors(
+    direction: Vec3,
+    head_length: float,
+    *,
+    normal: Vec3 | None = None,
+) -> tuple[Vec3, Vec3]:
+    if normal is None:
+        side, _other = _orthonormal_basis(direction)
+    else:
+        side = normalize(cross(normal, direction))
+        if length(side) <= 1.0e-12:
+            side, _other = _orthonormal_basis(direction)
+    return scale(side, head_length * 0.45), scale(side, -head_length * 0.45)
+
+
+def _orthonormal_basis(axis: Vec3) -> tuple[Vec3, Vec3]:
+    helper = (0.0, 0.0, 1.0) if abs(axis[2]) < 0.9 else (1.0, 0.0, 0.0)
+    basis_a = normalize(cross(axis, helper))
+    if length(basis_a) <= 1.0e-12:
+        basis_a = (1.0, 0.0, 0.0)
+    basis_b = normalize(cross(axis, basis_a))
+    return basis_a, basis_b
+
+
+def _rgb_prop(value, *, alpha: float) -> tuple[float, float, float, float]:
+    return (float(value[0]), float(value[1]), float(value[2]), float(alpha))
+
+
+def _stable_object_id(obj) -> str:
+    return str(getattr(obj, "session_uid", "") or obj.name_full or obj.name)
 
 
 def _draw_snapshot(snapshot: dict[str, object]) -> None:

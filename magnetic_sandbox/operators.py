@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from time import perf_counter
 
 import bpy
 from bpy.props import StringProperty
@@ -17,7 +18,11 @@ from bpy_extras.io_utils import ExportHelper
 
 from .benchmark_sweep import build_benchmark_sweep_cases, parse_benchmark_sweep_config
 from .runtime import runtime_state, serialize_field_line_export_payload
+from .simulation_playback import schedule_live_simulation_tick
 from .visualization import rebuild_field_line_preview, request_field_line_redraw
+
+LIVE_SIMULATION_TIMER_INTERVAL = 1.0 / 60.0
+LIVE_SIMULATION_MAX_STEPS_PER_TICK = 64
 
 
 METRIC_TOOLTIPS = {
@@ -377,6 +382,101 @@ class MAGNETIC_SANDBOX_OT_step_magnetic_simulation(Operator):
         return {"FINISHED"}
 
 
+class MAGNETIC_SANDBOX_OT_toggle_magnetic_simulation_playback(Operator):
+    """Run MagSim-owned magnetic bodies continuously from a viewport timer."""
+
+    bl_idname = "magnetic_sandbox.toggle_magnetic_simulation_playback"
+    bl_label = "Run Magnetic Simulation"
+
+    _timer = None
+    _last_tick_seconds = 0.0
+    _accumulated_sim_seconds = 0.0
+    _step_total = 0
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        scene = getattr(context, "scene", None)
+        return scene is not None and getattr(scene, "magnetic_sandbox", None) is not None
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        scene_settings = context.scene.magnetic_sandbox
+        if bool(getattr(scene_settings, "simulation_live_running", False)):
+            scene_settings.simulation_live_running = False
+            request_field_line_redraw(context)
+            self.report({"INFO"}, "Stopping live magnetic simulation.")
+            return {"FINISHED"}
+
+        if not bool(getattr(scene_settings, "simulation_enabled", False)):
+            self.report({"WARNING"}, "Enable Magnetic Simulation before running live playback.")
+            return {"CANCELLED"}
+
+        window_manager = context.window_manager
+        self._timer = window_manager.event_timer_add(
+            LIVE_SIMULATION_TIMER_INTERVAL,
+            window=getattr(context, "window", None),
+        )
+        self._last_tick_seconds = perf_counter()
+        self._accumulated_sim_seconds = 0.0
+        self._step_total = 0
+        scene_settings.simulation_live_running = True
+        window_manager.modal_handler_add(self)
+        self.report({"INFO"}, "Live magnetic simulation started.")
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context: bpy.types.Context, event) -> set[str]:
+        scene = getattr(context, "scene", None)
+        scene_settings = getattr(scene, "magnetic_sandbox", None) if scene is not None else None
+        if event.type == "ESC":
+            return self._finish(context, scene_settings, cancelled=True)
+        if scene_settings is None or not bool(getattr(scene_settings, "simulation_live_running", False)):
+            return self._finish(context, scene_settings)
+        if not bool(getattr(scene_settings, "simulation_enabled", False)):
+            return self._finish(context, scene_settings)
+        if event.type != "TIMER":
+            return {"PASS_THROUGH"}
+
+        now = perf_counter()
+        elapsed = min(max(now - self._last_tick_seconds, 0.0), 0.25)
+        self._last_tick_seconds = now
+        tick = schedule_live_simulation_tick(
+            accumulated_seconds=self._accumulated_sim_seconds,
+            elapsed_real_seconds=elapsed,
+            speed_multiplier=float(getattr(scene_settings, "simulation_live_speed_multiplier", 1.0)),
+            fixed_timestep=float(getattr(scene_settings, "simulation_fixed_timestep", 1.0 / 120.0)),
+            max_steps_per_tick=LIVE_SIMULATION_MAX_STEPS_PER_TICK,
+        )
+        self._accumulated_sim_seconds = tick.accumulated_seconds
+        if tick.step_count <= 0:
+            return {"RUNNING_MODAL"}
+
+        from .simulation_bridge import step_scene_magnetic_simulation
+
+        result = None
+        for _step_index in range(tick.step_count):
+            result = step_scene_magnetic_simulation(scene)
+        self._step_total += tick.step_count
+        if result is not None and result.body_count <= 0:
+            return self._finish(context, scene_settings)
+
+        if bool(getattr(scene_settings, "simulation_bake_field_lines", False)):
+            runtime_state().mark_dirty(f"simulation:live:{self._step_total}")
+        request_field_line_redraw(context)
+        return {"RUNNING_MODAL"}
+
+    def _finish(self, context: bpy.types.Context, scene_settings, *, cancelled: bool = False) -> set[str]:
+        if scene_settings is not None:
+            scene_settings.simulation_live_running = False
+        if self._timer is not None:
+            context.window_manager.event_timer_remove(self._timer)
+            self._timer = None
+        request_field_line_redraw(context)
+        if cancelled:
+            self.report({"INFO"}, "Live magnetic simulation cancelled.")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Live magnetic simulation stopped after {self._step_total} step(s).")
+        return {"FINISHED"}
+
+
 class MAGNETIC_SANDBOX_OT_reset_magnetic_simulation(Operator):
     """Clear transient MagSim velocities so the next step starts from object defaults."""
 
@@ -385,6 +485,7 @@ class MAGNETIC_SANDBOX_OT_reset_magnetic_simulation(Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context: bpy.types.Context) -> set[str]:
+        context.scene.magnetic_sandbox.simulation_live_running = False
         runtime_state().clear_magnetic_simulation_state()
         runtime_state().mark_dirty("simulation:reset")
         request_field_line_redraw(context)
@@ -418,6 +519,7 @@ class MAGNETIC_SANDBOX_OT_bake_magnetic_simulation(Operator):
         from .simulation_bridge import bake_scene_magnetic_simulation
 
         scene = context.scene
+        scene.magnetic_sandbox.simulation_live_running = False
         frame_count = int(getattr(scene.magnetic_sandbox, "simulation_bake_frame_count", 120))
         refresh_field_lines = bool(getattr(scene.magnetic_sandbox, "simulation_bake_field_lines", False))
         result = bake_scene_magnetic_simulation(
@@ -623,6 +725,7 @@ CLASSES = (
     MAGNETIC_SANDBOX_OT_unmark_active_as_magnet,
     MAGNETIC_SANDBOX_OT_refresh_field,
     MAGNETIC_SANDBOX_OT_step_magnetic_simulation,
+    MAGNETIC_SANDBOX_OT_toggle_magnetic_simulation_playback,
     MAGNETIC_SANDBOX_OT_reset_magnetic_simulation,
     MAGNETIC_SANDBOX_OT_sample_magnetic_forces,
     MAGNETIC_SANDBOX_OT_bake_magnetic_simulation,

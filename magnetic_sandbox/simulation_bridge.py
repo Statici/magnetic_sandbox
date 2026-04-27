@@ -7,7 +7,7 @@ records debug output back onto objects, and syncs stepped transforms.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mathutils import Matrix, Vector
 
@@ -23,6 +23,7 @@ from .solver.dynamics import (
 )
 from .solver.math import Vec3, normalize, scale
 from .solver.native_dynamics import MagsimNativeError, NativeCoreStatus, NativeMagneticDynamicsBackend, NativeMagSimCore
+from .solver.trajectory import step_free_flight_dipole
 
 
 LEGACY_BAKED_FIELD_LINE_COLLECTION_NAME = "MagSim Baked Field Lines"
@@ -73,19 +74,26 @@ def iter_scene_magnetic_bodies(scene, *, use_runtime_velocities: bool = True) ->
         props = getattr(obj, "magnetic_sandbox", None)
         if props is None or not getattr(props, "is_source", False):
             continue
-        if not getattr(props, "simulation_enabled", False):
-            continue
+        simulation_enabled = bool(getattr(props, "simulation_enabled", False))
         stable_id = _stable_object_id(obj)
         runtime_velocity = None if state is None else state.magnetic_simulation_velocity(stable_id)
+        body = magnetic_body_state_from_object(
+            obj,
+            scene_fluid_velocity=scene_fluid_velocity,
+            stable_id=stable_id,
+            velocity_override=runtime_velocity,
+        )
+        if not simulation_enabled:
+            body = replace(
+                body,
+                locked=True,
+                linear_velocity=(0.0, 0.0, 0.0),
+                angular_velocity=(0.0, 0.0, 0.0),
+            )
         bodies.append(
             (
                 obj,
-                magnetic_body_state_from_object(
-                    obj,
-                    scene_fluid_velocity=scene_fluid_velocity,
-                    stable_id=stable_id,
-                    velocity_override=runtime_velocity,
-                ),
+                body,
             )
         )
     return bodies
@@ -189,9 +197,56 @@ def step_scene_magnetic_simulation(scene, *, reset_runtime_state: bool = False) 
 
     bodies = tuple(body for _obj, body in pairs)
     state.prune_magnetic_simulation_state(body.stable_id for body in bodies)
-    backend, backend_name, native_status = _select_backend(scene)
     options = magnetic_dynamics_options_from_scene(scene)
+    if bool(getattr(scene.magnetic_sandbox, "simulation_fast_free_flight", True)):
+        inertia_override = _free_flight_moment_of_inertia_override(pairs, bodies)
+        next_bodies = step_free_flight_dipole(
+            bodies,
+            options,
+            spin_moment_of_inertia=inertia_override,
+            tilt_moment_of_inertia=inertia_override,
+        )
+        if next_bodies is not None:
+            native_status = NativeCoreStatus(
+                available=False,
+                reason="native core not used by the fast free-flight path",
+            )
+            backend = DirectDipoleDynamicsBackend()
+            return _sync_step_results(
+                pairs,
+                next_bodies,
+                options,
+                backend,
+                scene,
+                "Python Free Flight",
+                native_status,
+                state,
+            )
+
+    backend, backend_name, native_status = _select_backend(scene)
     next_bodies, step_backend_name = _step_bodies(bodies, options, backend, backend_name, native_status)
+    return _sync_step_results(
+        pairs,
+        next_bodies,
+        options,
+        backend,
+        scene,
+        step_backend_name,
+        native_status,
+        state,
+    )
+
+
+def _sync_step_results(
+    pairs: list[tuple[object, MagneticBodyState]],
+    next_bodies: tuple[MagneticBodyState, ...],
+    options: MagneticDynamicsOptions,
+    backend,
+    scene,
+    backend_name: str,
+    native_status: NativeCoreStatus,
+    state,
+) -> SimulationStepResult:
     results = evaluate_force_torque(
         next_bodies,
         options,
@@ -215,8 +270,22 @@ def step_scene_magnetic_simulation(scene, *, reset_runtime_state: bool = False) 
                 angular_velocity=body.angular_velocity,
             )
 
-    _record_results(pairs, list(results), scene, step_backend_name, native_status)
-    return SimulationStepResult(len(next_bodies), step_backend_name, native_status)
+    _record_results(pairs, list(results), scene, backend_name, native_status)
+    return SimulationStepResult(len(next_bodies), backend_name, native_status)
+
+
+def _free_flight_moment_of_inertia_override(
+    pairs: list[tuple[object, MagneticBodyState]],
+    bodies: tuple[MagneticBodyState, ...],
+) -> float | None:
+    moving_indices = [index for index, body in enumerate(bodies) if not body.locked]
+    if len(moving_indices) != 1:
+        return None
+    moving_props = getattr(pairs[moving_indices[0]][0], "magnetic_sandbox", None)
+    if moving_props is None:
+        return None
+    value = float(getattr(moving_props, "diagnostic_moment_of_inertia", 0.0))
+    return value if value > 0.0 else None
 
 
 def bake_scene_magnetic_simulation(
@@ -236,9 +305,9 @@ def bake_scene_magnetic_simulation(
         scene.frame_set(frame_start + offset)
         last_result = step_scene_magnetic_simulation(scene)
         for obj, _body in iter_scene_magnetic_bodies(scene):
-            obj.keyframe_insert(data_path="location", frame=scene.frame_current)
-            obj.keyframe_insert(data_path="rotation_euler", frame=scene.frame_current)
-            obj.keyframe_insert(data_path="rotation_quaternion", frame=scene.frame_current)
+            if bool(getattr(obj.magnetic_sandbox, "simulation_locked", False)):
+                continue
+            _insert_body_keyframes(obj, frame=scene.frame_current)
         if refresh_field_lines:
             _refresh_live_field_lines_for_frame(scene, frame=scene.frame_current)
     return last_result
@@ -315,6 +384,17 @@ def _apply_body_to_object(obj, body: MagneticBodyState, dt: float) -> None:
     obj.matrix_world = Matrix.Translation(Vector(body.position)) @ rotation @ scale_matrix
 
 
+def _insert_body_keyframes(obj, *, frame: int) -> None:
+    obj.keyframe_insert(data_path="location", frame=frame)
+    rotation_mode = getattr(obj, "rotation_mode", "XYZ")
+    if rotation_mode == "QUATERNION":
+        obj.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+    elif rotation_mode == "AXIS_ANGLE":
+        obj.keyframe_insert(data_path="rotation_axis_angle", frame=frame)
+    else:
+        obj.keyframe_insert(data_path="rotation_euler", frame=frame)
+
+
 def _resolve_mass(obj) -> float:
     props = obj.magnetic_sandbox
     if bool(getattr(props, "simulation_use_rigid_body_mass", True)):
@@ -367,6 +447,8 @@ def _clear_legacy_baked_field_line_collection(scene) -> None:
 
 
 def _native_status_label(status: NativeCoreStatus, *, backend_name: str | None = None) -> str:
+    if backend_name == "Python Free Flight":
+        return "Python Free Flight: non-contact one-body point-dipole step; native core not used."
     prefix = f"{backend_name}: " if backend_name else ""
     if status.available:
         bullet = "Bullet available" if status.bullet_available else "Bullet not linked"

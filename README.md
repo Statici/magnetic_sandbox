@@ -122,13 +122,17 @@ removed once its work has been folded back into the normal project docs.
   - Blender-independent magnetic rigid-body force/torque API, including `MagneticBodyState`, `MagneticDynamicsOptions`, `ForceTorqueResult`, pairwise dipole force, torque from external field, and the Python reference backend
 - [magnetic_sandbox/solver/native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/native_dynamics.py)
   - optional ctypes loader for the native MagSim C ABI dynamics core
+- [magnetic_sandbox/solver/trajectory.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trajectory.py)
+  - fast non-contact probe dynamics and center-path prediction for one moving dipole against fixed sources
 - [magnetic_sandbox/simulation_bridge.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/simulation_bridge.py)
-  - Blender scene/object translation for magnetic dynamics, backend selection, debug readout updates, stepping, and keyframe baking
+  - Blender scene/object translation for magnetic dynamics, backend selection, debug readout updates, fast one-body free-flight stepping, and keyframe baking
+- [magnetic_sandbox/simulation_playback.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/simulation_playback.py)
+  - live simulation playback step scheduling from wall-clock time and speed multiplier
 - [magnetic_sandbox/solver/trace_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trace_backend.py)
   - backend-neutral complete-trace API for field-line jobs
   - includes the direct Python reference tracer, the worker-process parallel CPU backend, the adaptive CPU/GPU dispatch backend, the hybrid GPU-prefix/CPU-tail backend, the newer dynamic overlap backend, and the current optional CuPy/CUDA providers for trace-parallel, tiled, epoch-compacted, and cooperative warp-per-trace GPU tracing
 - [magnetic_sandbox/visualization/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/visualization/field_lines.py)
-  - viewport drawing for the current field-line preview
+  - viewport drawing for the current field-line preview plus force/torque/precession diagnostic overlays
   - chooses the current trace backend and worker count from scene settings
 - [native/magsim_core](/c:/Users/htregill/Downloads/Blender_magsim/native/magsim_core)
   - C++17 C ABI native core scaffold for ordered batched force/torque evaluation
@@ -230,8 +234,12 @@ As of the current prototype:
 - the first magnetic simulation controls now exist beside visualization: scene-level fixed timestep/substep/force/torque/drag settings, per-magnet dynamic body settings, debug force/torque readouts, and sample/step/bake operators
 - a Python reference dynamics backend now computes pairwise dipole force, torque from external field, optional gravity, and the first fluid drag model; the optional native C ABI core has matching force/torque structs, a parity-test hook, and a first Bullet-backed dynamic-body stepper
 - per-magnet simulation locking now keeps selected magnets fixed while they still contribute magnetic field and collision geometry to unlocked simulated magnets
+- a per-magnet force/torque visualizer can draw net force, magnetic torque, gyroscopic precession rate, angular response, and a magenta free-flight center trajectory for one probe magnet against the current source layout
+- one-unlocked-body simulation steps can use a fast non-contact point-dipole free-flight path before falling back to the native Bullet/Python reference paths
+- magnetic sources now participate in dynamics as locked field sources even when their own `Simulate Body` control is off, so passive base magnets still influence moving simulated magnets
+- magnetic simulation can now run live from a timer-driven Run/Stop button with a `Live Speed` multiplier, independent of baking and Blender timeline playback
 - magnetic simulation object velocity fields now act as initial values; stepped live velocities stay in transient runtime state, and bakes reset from the authored defaults before running
-- simulation bakes can optionally refresh the live field-line overlay during playback of keyed magnet motion without creating per-frame curve objects
+- simulation bakes can optionally refresh the live field-line overlay during playback of keyed magnet motion without creating per-frame curve objects, and they now key only moving bodies on their active rotation channel
 - seed offset, north/south seed angles, sink offset, and sink radius are now exposed as scene-level tuning controls
 - seed rings now support configurable inner/outer radii and a max-seeds-per-ring control
 - seed ring distribution can now be driven either by `Max Seeds/Ring` or by an explicit `Number of Rings`

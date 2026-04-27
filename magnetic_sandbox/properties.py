@@ -205,6 +205,15 @@ def _on_simulation_setting_changed(_self, context) -> None:
     _mark_preview_dirty(context, "property:simulation")
 
 
+def _on_diagnostic_setting_changed(_self, context) -> None:
+    """Redraw diagnostic overlays without resetting authored simulation state."""
+    if getattr(context, "scene", None) is None:
+        return
+    from .visualization import request_field_line_redraw
+
+    request_field_line_redraw(context)
+
+
 class MagneticSandboxFieldLineRingStyle(PropertyGroup):
     """Per-pole ring styling and optional ring-local seed caps."""
 
@@ -396,6 +405,21 @@ class MagneticSandboxSceneProperties(PropertyGroup):
         default=True,
         update=_on_simulation_setting_changed,
     )
+    simulation_fast_free_flight: BoolProperty(
+        name="Fast Free-Flight",
+        description="Use a lightweight non-contact point-dipole step when exactly one simulated magnet is unlocked",
+        default=True,
+        update=_on_simulation_setting_changed,
+    )
+    simulation_live_speed_multiplier: FloatProperty(
+        name="Live Speed",
+        description="Simulation seconds advanced per real second while live magnetic playback is running",
+        default=1.0,
+        min=0.0,
+        soft_max=20.0,
+        precision=3,
+    )
+    simulation_live_running: BoolProperty(default=False, options={"HIDDEN"})
     simulation_fixed_timestep: FloatProperty(
         name="Fixed Timestep",
         description="Simulation timestep in seconds; Blender units are treated as meters",
@@ -1243,6 +1267,145 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
         soft_max=100.0,
         precision=4,
         update=_on_simulation_setting_changed,
+    )
+    diagnostic_overlay_enabled: BoolProperty(
+        name="Force/Torque Overlay",
+        description="Draw force, torque, precession, angular-response, and predicted center-path diagnostics for this magnet",
+        default=False,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_show_force: BoolProperty(
+        name="Force",
+        description="Draw the net force vector used by the free-flight diagnostic predictor",
+        default=True,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_force_scale: FloatProperty(
+        name="Force Scale",
+        description="Viewport scale applied to the diagnostic force vector",
+        default=1.0,
+        min=0.0,
+        soft_max=100.0,
+        precision=4,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_force_color: FloatVectorProperty(
+        name="Force Color",
+        description="Color for the diagnostic force vector",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.2, 1.0, 0.25),
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_show_torque: BoolProperty(
+        name="Torque",
+        description="Draw a curved arrow around the magnetic torque axis",
+        default=True,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_torque_scale: FloatProperty(
+        name="Torque Scale",
+        description="Viewport scale applied to the magnetic torque curved arrow",
+        default=0.2,
+        min=0.0,
+        soft_max=100.0,
+        precision=4,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_torque_color: FloatVectorProperty(
+        name="Torque Color",
+        description="Color for the diagnostic torque curved arrow",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(1.0, 0.55, 0.05),
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_show_precession: BoolProperty(
+        name="Precession",
+        description="Draw the gyroscopic precession-rate curved arrow derived from angular momentum and torque",
+        default=True,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_precession_scale: FloatProperty(
+        name="Precession Scale",
+        description="Viewport scale applied to the precession-rate curved arrow",
+        default=1.0,
+        min=0.0,
+        soft_max=100.0,
+        precision=4,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_precession_color: FloatVectorProperty(
+        name="Precession Color",
+        description="Color for the diagnostic precession curved arrow",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.15, 0.6, 1.0),
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_show_angular_response: BoolProperty(
+        name="Angular Response",
+        description="Draw the torque divided by moment of inertia as a curved angular-response arrow",
+        default=True,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_angular_response_scale: FloatProperty(
+        name="Response Scale",
+        description="Viewport scale applied to the angular-response curved arrow",
+        default=0.005,
+        min=0.0,
+        soft_max=100.0,
+        precision=6,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_angular_response_color: FloatVectorProperty(
+        name="Response Color",
+        description="Color for the diagnostic angular-response curved arrow",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(1.0, 0.95, 0.15),
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_show_trajectory: BoolProperty(
+        name="Trajectory",
+        description="Draw the predicted free-flight center path for this magnet against the current fixed source layout",
+        default=True,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_trajectory_steps: IntProperty(
+        name="Trajectory Steps",
+        description="Number of scene-timestep samples in the predicted free-flight center path",
+        default=240,
+        min=1,
+        soft_max=10000,
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_trajectory_color: FloatVectorProperty(
+        name="Trajectory Color",
+        description="Color for the predicted free-flight center path",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(1.0, 0.0, 1.0),
+        update=_on_diagnostic_setting_changed,
+    )
+    diagnostic_moment_of_inertia: FloatProperty(
+        name="Moment Of Inertia",
+        description="Override scalar moment of inertia for diagnostic precession/response; 0 derives an approximation from mass and shape",
+        default=0.0,
+        min=0.0,
+        soft_max=1000.0,
+        precision=6,
+        update=_on_diagnostic_setting_changed,
     )
     simulation_last_force: FloatVectorProperty(
         name="Last Force",

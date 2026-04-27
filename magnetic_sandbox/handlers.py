@@ -43,6 +43,10 @@ def magnetic_sandbox_load_post(_dummy) -> None:
     """Clear transient runtime state after loading a file."""
     ensure_all_scene_ring_styles()
     runtime_state().clear_all()
+    for scene in bpy.data.scenes:
+        scene_settings = getattr(scene, "magnetic_sandbox", None)
+        if scene_settings is not None:
+            scene_settings.simulation_live_running = False
     request_field_line_redraw()
 
 

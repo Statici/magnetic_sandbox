@@ -122,6 +122,15 @@
 - magnetic simulation bakes now reset transient live velocities from the
   authored object defaults, and an optional playback refresh path keeps the
   live field-line overlay in sync with keyed magnet motion
+- per-magnet force/torque/precession diagnostics now draw viewport arrows plus
+  a magenta free-flight center trajectory for Levitron-style probe tuning
+- one-unlocked-body magnetic simulation can now use a fast non-contact
+  point-dipole free-flight path, and bakes now skip locked-body keyframes plus
+  unused rotation channels
+- live magnetic simulation playback now has a Run/Stop button and `Live Speed`
+  multiplier so users can iterate without baking or repeated manual steps
+- diagnostic trajectory prediction now uses the same passive-source collection
+  and free-flight stepper as live/baked one-body simulation
 
 ## Recommended V1 Scope
 
@@ -163,6 +172,11 @@
 - Add non-magnetic static environment colliders by mirroring passive Blender
   rigid-body/collision objects into the native Bullet world
 - Add a native dynamics benchmark matrix for 2, 10, 100, and 500 magnetic bodies
+- Add Blender-side timing coverage for one-unlocked-body free-flight bakes so
+  trajectory math, frame changes, and key insertion costs are visible separately
+- Add Blender-side smoke coverage for live magnetic simulation playback start,
+  timer stepping, speed multiplier behavior, and stop/reset interactions when
+  `bpy` is available
 - Keep any new cache, batching, or complete-trace work reusable for future rigid-body bridge queries
 - Keep the adaptive CPU/GPU dispatch thresholds conservative until cached incremental benchmarks show a strong reason to move them
 - Compare `AUTO`, forced `EPOCH`, and forced `HYBRID` in representative cached Blender scenes before changing dispatch defaults again

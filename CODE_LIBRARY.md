@@ -63,10 +63,10 @@ retired.
     - now includes advanced dispatch, GPU Auto, GPU Epoch, Hybrid, and GPU Overlap tuning controls so the current backend thresholds no longer stay hardcoded in the UI layer
     - overlap controls now also include a per-checkpoint CPU handoff multiplier so long-tail routing cannot dump an entire survivor frontier onto CPU in one checkpoint
     - now includes CSV-backed benchmark sweep fields for both trace-workload variants (`Global Seed Caps`, `Max Steps`, `Step Size`, quality) and CPU/AUTO/GPU performance runs on the current scene layout
-    - now includes magnetic simulation controls for fixed timestep, substeps, gravity, softening, force/torque scale, interaction cutoff, native backend preference, first fluid-drag defaults, bake frame count, optional baked-motion line overlay refresh, and backend status
+    - now includes magnetic simulation controls for fixed timestep, substeps, gravity, softening, force/torque scale, interaction cutoff, native backend preference, fast one-body free-flight stepping, live playback speed, first fluid-drag defaults, bake frame count, optional baked-motion line overlay refresh, and backend status
   - `MagneticSandboxMagnetFieldLineSettings`: per-magnet field-line budget, seed/sink placement, ring-style, and optional max-step-override settings
   - `MagneticSandboxMagnetProperties`: object-level magnet source settings plus a `field_line` pointer to the per-magnet preview controls
-    - now includes per-magnet simulation enable, locked-body mode, mass/moment/collision settings, linear/angular velocity, damping, fluid drag, and last force/torque/field debug readouts
+    - now includes per-magnet simulation enable, locked-body mode, mass/moment/collision settings, linear/angular velocity, damping, fluid drag, force/torque/precession diagnostic overlay controls, and last force/torque/field debug readouts
   - `ensure_field_line_ring_styles()`: lazily creates default north/south ring-style entries for the UI
   - `field_line_ring_style()`: lookup helper for one pole/ring style entry
   - `ensure_scene_field_line_settings_migrated()`: one-time migration from the older scene-level seed-budget controls into the new scene-global seed-cap fields
@@ -81,6 +81,7 @@ retired.
   - `MAGNETIC_SANDBOX_OT_refresh_field`: manual cold-rebuild operator that clears the preview trace cache before rebuilding
   - `MAGNETIC_SANDBOX_OT_sample_magnetic_forces`: evaluates force/torque debug output without stepping transforms
   - `MAGNETIC_SANDBOX_OT_step_magnetic_simulation`: advances MagSim-owned magnetic bodies by one configured step and invalidates the field-line preview
+  - `MAGNETIC_SANDBOX_OT_toggle_magnetic_simulation_playback`: starts/stops timer-driven live magnetic simulation playback using the scene live-speed multiplier
   - `MAGNETIC_SANDBOX_OT_reset_magnetic_simulation`: clears transient live simulation velocities so the next step starts from the object-authored initial values
   - `MAGNETIC_SANDBOX_OT_bake_magnetic_simulation`: steps magnetic dynamics over a frame range, inserts transform keyframes, and can optionally enable lightweight field-line overlay refresh for playback
   - `MAGNETIC_SANDBOX_OT_metric_help`: tooltip-backed no-op operator used to attach hover explanations to performance metrics rows
@@ -101,6 +102,7 @@ retired.
     - owns the per-magnet seed budget, max-step override, seed/sink, ring, and ring-style child panels instead of leaving them in the `Magnetics` sidebar
   - `VIEW3D_PT_magnetic_sandbox_active_object_simulation`: per-magnet simulation body settings
   - `VIEW3D_PT_magnetic_sandbox_active_object_simulation_debug`: last sampled force/torque/field readout
+  - `VIEW3D_PT_magnetic_sandbox_active_object_diagnostics`: per-magnet viewport controls for force arrows, torque/precession/angular-response curved arrows, and predicted center trajectory
   - `VIEW3D_PT_magnetic_sandbox_performance`: performance settings parent panel, with nested dispatch/GPU Auto/GPU Epoch/Hybrid/GPU Overlap subsections
   - `VIEW3D_PT_magnetic_sandbox_metrics`: performance metrics parent panel, with build-history navigation plus export buttons for the selected build or full history
   - `VIEW3D_PT_magnetic_sandbox_metrics_gpu_provider`: detailed GPU provider staging metrics for pack/upload/allocation/compute/download/host-marshaling analysis
@@ -119,7 +121,7 @@ retired.
 - [magnetic_sandbox/runtime.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/runtime.py)
   - `FieldLinePreviewBuildRecord`: structured runtime record for one preview rebuild, used as the foundation for later history navigation and export
     - now also includes `overlap_stats` for warmup, checkpoint, bucket, migration, CPU handoff cap, and cooperative-kernel metrics
-  - `RuntimeState`: transient dirty flags, preview snapshot cache, trace-cache state, trace-backend instance cache, recent field-line build history, and live magnetic simulation velocities
+  - `RuntimeState`: transient dirty flags, preview snapshot cache, diagnostic overlay cache, trace-cache state, trace-backend instance cache, recent field-line build history, and live magnetic simulation velocities
   - `invalidate_field_line_preview_cache()`: clears the reusable preview snapshot/trace cache without dropping recorded build-history entries
   - `set_magnetic_simulation_velocity()` / `clear_magnetic_simulation_state()`: keep stepped body velocities out of serialized object properties so those properties remain initial-value authoring fields
   - `build_field_line_export_payload()` / `serialize_field_line_export_payload()`: reusable versioned JSON export helpers for build-history data
@@ -135,11 +137,13 @@ retired.
     - now maps explicit simulation dipole moment back into effective magnetization strength so visualization and dynamics share the same source state
 - [magnetic_sandbox/simulation_bridge.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/simulation_bridge.py)
   - `magnetic_dynamics_options_from_scene()`: translates scene simulation properties into solver options
-  - `iter_scene_magnetic_bodies()`: collects tagged, simulation-enabled magnets as body records, using transient live velocities when a run is already in progress
+  - `iter_scene_magnetic_bodies()`: collects tagged magnets as body records, treating non-simulated sources as locked passive field sources while using transient live velocities for moving bodies when a run is already in progress
   - `magnetic_body_state_from_object()`: builds one dynamics body from Blender object state
   - `evaluate_scene_force_torque()`: evaluates and records object debug force/torque values
-  - `step_scene_magnetic_simulation()`: advances the current magnetic bodies, preferring the native Bullet-backed stepper when available, syncs transforms back to Blender, and stores live velocities in runtime state
-  - `bake_scene_magnetic_simulation()`: resets live velocities from object defaults, steps and keyframes magnetic simulation motion, and can optionally prepare lightweight live field-line overlay refresh for playback while clearing legacy generated curve objects
+  - `step_scene_magnetic_simulation()`: advances the current magnetic bodies, using the fast free-flight point-dipole step when exactly one body is unlocked before falling back to native Bullet/Python reference stepping, syncs transforms back to Blender, and stores live velocities in runtime state
+  - `bake_scene_magnetic_simulation()`: resets live velocities from object defaults, steps and keyframes moving magnetic simulation bodies, and can optionally prepare lightweight live field-line overlay refresh for playback while clearing legacy generated curve objects
+- [magnetic_sandbox/simulation_playback.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/simulation_playback.py)
+  - `schedule_live_simulation_tick()`: pure helper that turns elapsed wall-clock time, speed multiplier, fixed timestep, and per-tick cap into a step count plus remaining accumulator
 
 ## Solver
 
@@ -177,6 +181,12 @@ retired.
   - `NativeCoreStatus`: load/availability status used by UI and tests
   - `NativeMagneticDynamicsBackend`: dynamics backend backed by the native C ABI
   - `NativeMagSimCore.step_bodies()`: calls the native Bullet-backed stepper and returns ordered updated `MagneticBodyState` records; locked bodies are passed as fixed bodies
+- [magnetic_sandbox/solver/trajectory.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trajectory.py)
+  - `evaluate_probe_dynamics()`: fast one-receiver diagnostic force, torque, field, angular acceleration, spin angular momentum, and gyroscopic precession-rate query against fixed sources
+  - `predict_dipole_trajectory()`: non-contact point-dipole center-path predictor for interactive trajectory overlays
+  - `predict_free_flight_trajectory()`: trajectory predictor that repeatedly applies the same one-body free-flight step used by live/baked simulation
+  - `step_free_flight_dipole()`: one-step fast path for exactly one unlocked body against fixed magnetic sources
+  - `estimate_body_moments_of_inertia()`: shape-based scalar spin/tilt inertia estimate for diagnostics and free-flight stepping
 - [magnetic_sandbox/solver/field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/field_lines.py)
   - `FieldSampler`: callable type for field evaluation
   - `TraceSegmentTerminator`: optional callback type for early line termination
@@ -256,6 +266,7 @@ retired.
   - `build_field_line_preview_parameters()`: translates scene settings into seed/sink heuristics, including pole selection, seed-budget mode, and ring-style entries
     - now retained mainly as a legacy compatibility adapter
   - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings, now including the advanced dispatch/GPU Auto/GPU Epoch/Hybrid/GPU Overlap tuning controls
+  - `_draw_diagnostic_overlay()`: draws per-magnet diagnostic force, torque, precession, angular-response, and predicted trajectory overlays from cached draw groups
   - `request_field_line_redraw()`: tags all 3D viewports for redraw
 
 ## Tests And Benchmarks
@@ -266,6 +277,10 @@ retired.
   - unit/native-smoke coverage for the Levitron-style preset force balance, centered Bullet-backed hover stability, and a small perturbed long-run check
 - [tests/unit/test_native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_native_dynamics.py)
   - native loader status test plus optional native-vs-Python force/torque parity when the C ABI library is built
+- [tests/unit/test_trajectory.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trajectory.py)
+  - unit tests for probe dynamics parity, interaction cutoff handling, gyroscopic precession math, trajectory point output, and the one-unlocked-body free-flight guard
+- [tests/unit/test_simulation_playback.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_simulation_playback.py)
+  - unit tests for live playback step scheduling, speed multiplier behavior, and capped catch-up work
 - [tests/unit/test_field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_field_lines.py)
   - unit tests for streamline tracing behavior
 - [tests/unit/test_backend.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_backend.py)

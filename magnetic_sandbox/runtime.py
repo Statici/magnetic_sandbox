@@ -117,6 +117,8 @@ class RuntimeState:
     field_line_preview_snapshot: dict[str, Any] | None = None
     field_line_preview_trace_cache: Any | None = None
     field_line_trace_backend: Any | None = None
+    diagnostic_overlay_snapshot: dict[str, Any] | None = None
+    diagnostic_overlay_signature: tuple[Any, ...] | None = None
     field_line_build_history: list[FieldLinePreviewBuildRecord] = field(default_factory=list)
     field_line_build_history_limit: int = 64
     field_line_selected_build_index: int = -1
@@ -282,6 +284,8 @@ class RuntimeState:
         self.dirty_reasons.clear()
         self.field_line_preview_snapshot = None
         self.field_line_preview_trace_cache = None
+        self.diagnostic_overlay_snapshot = None
+        self.diagnostic_overlay_signature = None
         self.clear_field_line_build_history()
         self.clear_magnetic_simulation_state()
 

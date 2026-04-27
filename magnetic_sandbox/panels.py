@@ -269,6 +269,8 @@ class VIEW3D_PT_magnetic_sandbox_simulation(Panel):
         layout.use_property_split = True
         layout.prop(scene_settings, "simulation_enabled")
         layout.prop(scene_settings, "simulation_prefer_native")
+        layout.prop(scene_settings, "simulation_fast_free_flight")
+        layout.prop(scene_settings, "simulation_live_speed_multiplier")
         layout.prop(scene_settings, "simulation_fixed_timestep")
         layout.prop(scene_settings, "simulation_substeps")
         layout.prop(scene_settings, "simulation_gravity")
@@ -280,7 +282,10 @@ class VIEW3D_PT_magnetic_sandbox_simulation(Panel):
         row = layout.row(align=True)
         row.enabled = scene_settings.simulation_enabled
         row.operator("magnetic_sandbox.sample_magnetic_forces", icon="INFO")
-        row.operator("magnetic_sandbox.step_magnetic_simulation", icon="PLAY")
+        row.operator("magnetic_sandbox.step_magnetic_simulation", text="Step", icon="NEXT_KEYFRAME")
+        play_icon = "PAUSE" if scene_settings.simulation_live_running else "PLAY"
+        play_text = "Stop" if scene_settings.simulation_live_running else "Run"
+        row.operator("magnetic_sandbox.toggle_magnetic_simulation_playback", text=play_text, icon=play_icon)
         row.operator("magnetic_sandbox.reset_magnetic_simulation", text="", icon="FILE_REFRESH")
         trace_bake_row = layout.row()
         trace_bake_row.enabled = scene_settings.simulation_enabled
@@ -425,6 +430,57 @@ class VIEW3D_PT_magnetic_sandbox_active_object_simulation_debug(_MagneticSandbox
         readout.prop(magnet, "simulation_last_torque")
         readout.prop(magnet, "simulation_last_field")
         readout.prop(magnet, "simulation_last_pair_count")
+
+
+class VIEW3D_PT_magnetic_sandbox_active_object_diagnostics(_MagneticSandboxPhysicsPanel, Panel):
+    """Per-magnet viewport force/torque diagnostics."""
+
+    bl_label = "Force/Torque Visualizer"
+    bl_idname = "VIEW3D_PT_magnetic_sandbox_active_object_diagnostics"
+    bl_parent_id = "VIEW3D_PT_magnetic_sandbox_active_object_simulation"
+    bl_order = 22
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        obj = context.active_object
+        return obj is not None and getattr(obj.magnetic_sandbox, "is_source", False)
+
+    def draw(self, context: bpy.types.Context) -> None:
+        layout = self.layout
+        magnet = context.active_object.magnetic_sandbox
+
+        layout.use_property_split = True
+        layout.prop(magnet, "diagnostic_overlay_enabled")
+        controls = layout.column()
+        controls.enabled = magnet.diagnostic_overlay_enabled
+        controls.prop(magnet, "diagnostic_moment_of_inertia")
+
+        force_box = controls.box()
+        force_box.prop(magnet, "diagnostic_show_force")
+        force_box.enabled = magnet.diagnostic_overlay_enabled
+        force_box.prop(magnet, "diagnostic_force_scale")
+        force_box.prop(magnet, "diagnostic_force_color")
+
+        torque_box = controls.box()
+        torque_box.prop(magnet, "diagnostic_show_torque")
+        torque_box.prop(magnet, "diagnostic_torque_scale")
+        torque_box.prop(magnet, "diagnostic_torque_color")
+
+        precession_box = controls.box()
+        precession_box.prop(magnet, "diagnostic_show_precession")
+        precession_box.prop(magnet, "diagnostic_precession_scale")
+        precession_box.prop(magnet, "diagnostic_precession_color")
+
+        response_box = controls.box()
+        response_box.prop(magnet, "diagnostic_show_angular_response")
+        response_box.prop(magnet, "diagnostic_angular_response_scale")
+        response_box.prop(magnet, "diagnostic_angular_response_color")
+
+        trajectory_box = controls.box()
+        trajectory_box.prop(magnet, "diagnostic_show_trajectory")
+        trajectory_box.prop(magnet, "diagnostic_trajectory_steps")
+        trajectory_box.prop(magnet, "diagnostic_trajectory_color")
 
 
 class VIEW3D_PT_magnetic_sandbox_active_object_seed_budget(_MagneticSandboxPhysicsPanel, Panel):
@@ -1293,6 +1349,7 @@ CLASSES = (
     VIEW3D_PT_magnetic_sandbox_active_object,
     VIEW3D_PT_magnetic_sandbox_active_object_simulation,
     VIEW3D_PT_magnetic_sandbox_active_object_simulation_debug,
+    VIEW3D_PT_magnetic_sandbox_active_object_diagnostics,
     VIEW3D_PT_magnetic_sandbox_active_object_seed_budget,
     VIEW3D_PT_magnetic_sandbox_active_object_trace_settings,
     VIEW3D_PT_magnetic_sandbox_active_object_seed_sink_settings,
