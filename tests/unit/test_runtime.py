@@ -149,9 +149,26 @@ def test_runtime_state_can_clear_and_prune_live_simulation_velocities() -> None:
     assert state.magnetic_simulation_velocity("keep") is not None
     assert state.magnetic_simulation_velocity("drop") is None
 
+    state.magnetic_simulation_session = object()
     state.clear_magnetic_simulation_state()
 
     assert state.magnetic_simulation_velocity("keep") is None
+    assert state.magnetic_simulation_session is None
+
+
+def test_runtime_state_can_clear_live_session_without_clearing_velocities() -> None:
+    state = RuntimeState()
+    state.set_magnetic_simulation_velocity(
+        "keep",
+        linear_velocity=(1.0, 0.0, 0.0),
+        angular_velocity=(0.0, 1.0, 0.0),
+    )
+    state.magnetic_simulation_session = object()
+
+    state.clear_magnetic_simulation_session()
+
+    assert state.magnetic_simulation_velocity("keep") is not None
+    assert state.magnetic_simulation_session is None
 
 
 def test_runtime_state_can_build_selected_build_export_payload() -> None:

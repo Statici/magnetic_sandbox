@@ -20,8 +20,12 @@ The repository now contains:
 - transient runtime velocities for stepped magnetic bodies, so the visible object velocity fields remain reusable initial conditions for new runs
 - per-magnet force/torque/precession diagnostic overlays plus fast predicted center trajectories for one probe magnet against fixed sources
 - a fast non-contact one-unlocked-body free-flight simulation path for Levitron-style scenes before falling back to native Bullet/Python reference stepping
+- three fully standalone dipole-only Levitron Blender scene scripts for `axial_cap`, `side_cage`, and `hybrid_bowl` trap experiments
+- retuned dipole-only Levitron variants that now use same-polarity bias-cap shaping and a wider side-cage geometry instead of the earlier leakier presets
+- native Bullet-backed long-run validation coverage that now checks those three dipole-only variants over 30,000 steps with explicit early-vs-late window drift limits, not just "still trapped at the end"
 - passive magnetic sources are now included as locked dynamics sources, so field-line/diagnostic sources and simulation force sources no longer diverge by default
 - timer-driven live magnetic simulation playback with a scene `Live Speed` multiplier so users can run the simulation interactively without baking or repeatedly pressing Step
+- live magnetic simulation playback now reuses a cached scene/backend session across timer ticks and skips per-step debug force recomputation while running, so one-top verification scenes do not pay the full Blender scene-rebuild cost on every live step
 - optional live field-line overlay refresh during playback of baked magnetic simulation motion, without per-frame generated curve objects
 - a point-dipole helper for preview work
 - a field-line preview builder that submits unified complete trace requests
@@ -142,6 +146,9 @@ The repository now contains:
 - Magnetic simulation velocity UI fields should behave as authored initial values, not as the live integrator state; live velocities now stay in transient runtime memory and bakes clear that state before starting
 - Per-frame curve-object field-line bakes are too memory-heavy for the default workflow; baked magnetic motion should normally drive the live viewport overlay from keyed transforms instead
 - The initial slow Levitron bake path had two avoidable costs: the native stepper rebuilt a Bullet world every frame for a single non-contact top, and the bake loop keyed locked base magnets plus both rotation representations every frame
+- The current dipole-only Levitron variants can be made meaningfully more forgiving with composite trap geometry, but in long native runs they still benefit from a finer fixed timestep than the original `1/240 s` scene preset
+- A simple survival check at 10,000 steps was too weak for Levitron tuning: some traps that still looked acceptable there were already showing clear late-window wobble growth and only failed slightly later
+- The retuned `axial_cap`, `side_cage`, and `hybrid_bowl` presets now clear a much stronger 30,000-step native validation with late-window radius/tilt/height growth checks, but they are still long-horizon metastable in the current dipole-only model and can eventually fall out after roughly 35,000 to 45,000 steps
 
 ## Risks Identified
 
@@ -159,6 +166,7 @@ The repository now contains:
 - agent guidance in [AGENTS.md](/c:/Users/htregill/Downloads/Blender_magsim/AGENTS.md)
 - short-term development list in [TODO_SHORT_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_SHORT_TERM.md)
 - long-term direction list in [TODO_LONG_TERM.md](/c:/Users/htregill/Downloads/Blender_magsim/TODO_LONG_TERM.md)
+- Levitron research note in [LEVITRON_NOTES.md](/c:/Users/htregill/Downloads/Blender_magsim/LEVITRON_NOTES.md)
 - add-on scaffold in [magnetic_sandbox/__init__.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/__init__.py)
 - Blender integration scaffold in [magnetic_sandbox/properties.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/properties.py)
 - solver scaffold in [magnetic_sandbox/solver/models.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/models.py)
@@ -188,6 +196,8 @@ The repository now contains:
 - incremental cache benchmark helper in [benchmarks/incremental_preview_cache.py](/c:/Users/htregill/Downloads/Blender_magsim/benchmarks/incremental_preview_cache.py)
 - incremental cache performance test in [tests/performance/test_incremental_preview_cache_benchmarks.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/performance/test_incremental_preview_cache_benchmarks.py)
 - generated incremental cache report in [magsim_incremental_preview_perf_tests.md](/c:/Users/htregill/Downloads/Blender_magsim/magsim_incremental_preview_perf_tests.md)
+- Blender variant scene scripts in [scripts/create_levitron_variant_axial_cap.py](/c:/Users/htregill/Downloads/Blender_magsim/scripts/create_levitron_variant_axial_cap.py), [scripts/create_levitron_variant_side_cage.py](/c:/Users/htregill/Downloads/Blender_magsim/scripts/create_levitron_variant_side_cage.py), and [scripts/create_levitron_variant_hybrid_bowl.py](/c:/Users/htregill/Downloads/Blender_magsim/scripts/create_levitron_variant_hybrid_bowl.py)
+- long-run variant validation tests in [tests/unit/test_levitron_variants.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_levitron_variants.py)
 - code index in [CODE_LIBRARY.md](/c:/Users/htregill/Downloads/Blender_magsim/CODE_LIBRARY.md)
 - solver acceleration decision record in [docs/ADR_001_solver_acceleration_strategy.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/ADR_001_solver_acceleration_strategy.md)
 - rigid-body bridge design plan in [docs/DESIGN_rigid_body_simulation_bridge.md](/c:/Users/htregill/Downloads/Blender_magsim/docs/DESIGN_rigid_body_simulation_bridge.md)

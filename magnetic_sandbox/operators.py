@@ -402,6 +402,7 @@ class MAGNETIC_SANDBOX_OT_toggle_magnetic_simulation_playback(Operator):
         scene_settings = context.scene.magnetic_sandbox
         if bool(getattr(scene_settings, "simulation_live_running", False)):
             scene_settings.simulation_live_running = False
+            runtime_state().clear_magnetic_simulation_session()
             request_field_line_redraw(context)
             self.report({"INFO"}, "Stopping live magnetic simulation.")
             return {"FINISHED"}
@@ -418,6 +419,7 @@ class MAGNETIC_SANDBOX_OT_toggle_magnetic_simulation_playback(Operator):
         self._last_tick_seconds = perf_counter()
         self._accumulated_sim_seconds = 0.0
         self._step_total = 0
+        runtime_state().clear_magnetic_simulation_session()
         scene_settings.simulation_live_running = True
         window_manager.modal_handler_add(self)
         self.report({"INFO"}, "Live magnetic simulation started.")
@@ -453,7 +455,11 @@ class MAGNETIC_SANDBOX_OT_toggle_magnetic_simulation_playback(Operator):
 
         result = None
         for _step_index in range(tick.step_count):
-            result = step_scene_magnetic_simulation(scene)
+            result = step_scene_magnetic_simulation(
+                scene,
+                use_cached_session=True,
+                update_debug_readouts=False,
+            )
         self._step_total += tick.step_count
         if result is not None and result.body_count <= 0:
             return self._finish(context, scene_settings)
@@ -466,6 +472,7 @@ class MAGNETIC_SANDBOX_OT_toggle_magnetic_simulation_playback(Operator):
     def _finish(self, context: bpy.types.Context, scene_settings, *, cancelled: bool = False) -> set[str]:
         if scene_settings is not None:
             scene_settings.simulation_live_running = False
+        runtime_state().clear_magnetic_simulation_session()
         if self._timer is not None:
             context.window_manager.event_timer_remove(self._timer)
             self._timer = None

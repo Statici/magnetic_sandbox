@@ -123,6 +123,7 @@ class RuntimeState:
     field_line_build_history_limit: int = 64
     field_line_selected_build_index: int = -1
     magnetic_simulation_velocities: dict[str, MagneticSimulationVelocityState] = field(default_factory=dict)
+    magnetic_simulation_session: Any | None = None
     _next_field_line_build_id: int = 1
 
     @property
@@ -247,9 +248,14 @@ class RuntimeState:
             if stable_id not in keep:
                 del self.magnetic_simulation_velocities[stable_id]
 
+    def clear_magnetic_simulation_session(self) -> None:
+        """Forget the cached live-step object/backend session without clearing velocities."""
+        self.magnetic_simulation_session = None
+
     def clear_magnetic_simulation_state(self) -> None:
         """Drop transient live velocities so the next run starts from UI defaults."""
         self.magnetic_simulation_velocities.clear()
+        self.clear_magnetic_simulation_session()
 
     def build_field_line_export_payload(
         self,

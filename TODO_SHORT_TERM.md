@@ -34,6 +34,10 @@
 - Decide what the second GPU provider path should look like so the adaptive backend is not CUDA-only in long-term shape
 - Extend the first Bullet-backed contact stepper from dynamic magnet-magnet collisions to mirrored static/kinematic Blender colliders and persistent native world handles
 - Extend the first fluid drag provider from scene-level velocity to sampled fluid velocity adapters
+- Use the retuned standalone dipole-only Levitron variant scene scripts as starting points for further trap-geometry searches, then recheck the best candidates once finite-magnet field evaluation is available
+- Compare the strengthened 30,000-step native Levitron stability metrics against the actual Blender bake path and fix any remaining bridge divergence before trusting Blender-side long-run results
+- Push the current best dipole-only Levitron traps past their remaining roughly 35,000 to 45,000-step metastability horizon, or document clearly if that turns out to be a hard limit of the present point-dipole model
+- The live playback path is now lighter, but the bake path still rebuilds/keyframes frame-by-frame; revisit that separately if long Levitron bakes remain too slow
 
 ## Recently Completed
 

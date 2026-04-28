@@ -39,6 +39,17 @@ class SimulationStepResult:
     native_status: NativeCoreStatus
 
 
+@dataclass(frozen=True)
+class MagneticSimulationSession:
+    """Cached live-step session so Blender does not rebuild the same scene every tick."""
+
+    objects: tuple[object, ...]
+    bodies: tuple[MagneticBodyState, ...]
+    backend: object
+    backend_name: str
+    native_status: NativeCoreStatus
+
+
 def magnetic_dynamics_options_from_scene(scene) -> MagneticDynamicsOptions:
     """Translate scene-level Blender settings into solver dynamics options."""
 
@@ -165,6 +176,7 @@ def evaluate_scene_force_torque(scene) -> tuple[list[ForceTorqueResult], str, Na
     """Evaluate current force/torque values and update object debug fields."""
 
     pairs = iter_scene_magnetic_bodies(scene)
+    objects = tuple(obj for obj, _body in pairs)
     bodies = tuple(body for _obj, body in pairs)
     backend, backend_name, native_status = _select_backend(scene)
     options = magnetic_dynamics_options_from_scene(scene)
@@ -177,29 +189,60 @@ def evaluate_scene_force_torque(scene) -> tuple[list[ForceTorqueResult], str, Na
             include_drag=True,
         )
     )
-    _record_results(pairs, results, scene, backend_name, native_status)
+    _record_results(objects, bodies, results, scene, backend_name, native_status)
     return results, backend_name, native_status
 
 
-def step_scene_magnetic_simulation(scene, *, reset_runtime_state: bool = False) -> SimulationStepResult:
+def step_scene_magnetic_simulation(
+    scene,
+    *,
+    reset_runtime_state: bool = False,
+    use_cached_session: bool = False,
+    update_debug_readouts: bool = True,
+) -> SimulationStepResult:
     """Advance the MagSim-owned magnetic bodies and sync Blender transforms."""
 
     state = runtime_state()
     if reset_runtime_state:
         state.clear_magnetic_simulation_state()
 
-    pairs = iter_scene_magnetic_bodies(scene)
-    if not pairs:
+    session = None
+    if use_cached_session:
+        cached_session = state.magnetic_simulation_session
+        if isinstance(cached_session, MagneticSimulationSession):
+            if _cached_session_is_usable(scene, cached_session):
+                session = cached_session
+            else:
+                state.clear_magnetic_simulation_state()
+
+    if session is None:
+        pairs = iter_scene_magnetic_bodies(scene)
+        if not pairs:
+            status = NativeMagSimCore.status()
+            _set_scene_status(scene, "No dynamics-enabled magnets in the scene.", status)
+            state.clear_magnetic_simulation_state()
+            return SimulationStepResult(0, "None", status)
+
+        objects = tuple(obj for obj, _body in pairs)
+        bodies = tuple(body for _obj, body in pairs)
+        state.prune_magnetic_simulation_state(body.stable_id for body in bodies)
+        backend, backend_name, native_status = _select_backend(scene)
+    else:
+        objects = session.objects
+        bodies = session.bodies
+        backend = session.backend
+        backend_name = session.backend_name
+        native_status = session.native_status
+
+    if not bodies:
         status = NativeMagSimCore.status()
         _set_scene_status(scene, "No dynamics-enabled magnets in the scene.", status)
         state.clear_magnetic_simulation_state()
         return SimulationStepResult(0, "None", status)
 
-    bodies = tuple(body for _obj, body in pairs)
-    state.prune_magnetic_simulation_state(body.stable_id for body in bodies)
     options = magnetic_dynamics_options_from_scene(scene)
     if bool(getattr(scene.magnetic_sandbox, "simulation_fast_free_flight", True)):
-        inertia_override = _free_flight_moment_of_inertia_override(pairs, bodies)
+        inertia_override = _free_flight_moment_of_inertia_override(objects, bodies)
         next_bodies = step_free_flight_dipole(
             bodies,
             options,
@@ -212,8 +255,8 @@ def step_scene_magnetic_simulation(scene, *, reset_runtime_state: bool = False) 
                 reason="native core not used by the fast free-flight path",
             )
             backend = DirectDipoleDynamicsBackend()
-            return _sync_step_results(
-                pairs,
+            result = _sync_step_results(
+                objects,
                 next_bodies,
                 options,
                 backend,
@@ -221,12 +264,21 @@ def step_scene_magnetic_simulation(scene, *, reset_runtime_state: bool = False) 
                 "Python Free Flight",
                 native_status,
                 state,
+                update_debug_readouts=update_debug_readouts,
             )
+            if use_cached_session:
+                state.magnetic_simulation_session = MagneticSimulationSession(
+                    objects=objects,
+                    bodies=next_bodies,
+                    backend=backend,
+                    backend_name="Python Free Flight",
+                    native_status=native_status,
+                )
+            return result
 
-    backend, backend_name, native_status = _select_backend(scene)
     next_bodies, step_backend_name = _step_bodies(bodies, options, backend, backend_name, native_status)
-    return _sync_step_results(
-        pairs,
+    result = _sync_step_results(
+        objects,
         next_bodies,
         options,
         backend,
@@ -234,11 +286,21 @@ def step_scene_magnetic_simulation(scene, *, reset_runtime_state: bool = False) 
         step_backend_name,
         native_status,
         state,
+        update_debug_readouts=update_debug_readouts,
     )
+    if use_cached_session:
+        state.magnetic_simulation_session = MagneticSimulationSession(
+            objects=objects,
+            bodies=next_bodies,
+            backend=backend,
+            backend_name=step_backend_name,
+            native_status=native_status,
+        )
+    return result
 
 
 def _sync_step_results(
-    pairs: list[tuple[object, MagneticBodyState]],
+    objects: tuple[object, ...],
     next_bodies: tuple[MagneticBodyState, ...],
     options: MagneticDynamicsOptions,
     backend,
@@ -246,16 +308,20 @@ def _sync_step_results(
     backend_name: str,
     native_status: NativeCoreStatus,
     state,
+    *,
+    update_debug_readouts: bool,
 ) -> SimulationStepResult:
-    results = evaluate_force_torque(
-        next_bodies,
-        options,
-        backend=backend,
-        include_gravity=False,
-        include_drag=True,
-    )
+    results = None
+    if update_debug_readouts:
+        results = evaluate_force_torque(
+            next_bodies,
+            options,
+            backend=backend,
+            include_gravity=False,
+            include_drag=True,
+        )
 
-    for (obj, _old_body), body in zip(pairs, next_bodies, strict=True):
+    for obj, body in zip(objects, next_bodies, strict=True):
         _apply_body_to_object(obj, body, options.fixed_timestep)
         if body.locked:
             state.set_magnetic_simulation_velocity(
@@ -270,18 +336,21 @@ def _sync_step_results(
                 angular_velocity=body.angular_velocity,
             )
 
-    _record_results(pairs, list(results), scene, backend_name, native_status)
+    if results is not None:
+        _record_results(objects, next_bodies, list(results), scene, backend_name, native_status)
+    else:
+        _set_scene_status(scene, _native_status_label(native_status, backend_name=backend_name), native_status)
     return SimulationStepResult(len(next_bodies), backend_name, native_status)
 
 
 def _free_flight_moment_of_inertia_override(
-    pairs: list[tuple[object, MagneticBodyState]],
+    objects: tuple[object, ...],
     bodies: tuple[MagneticBodyState, ...],
 ) -> float | None:
     moving_indices = [index for index, body in enumerate(bodies) if not body.locked]
     if len(moving_indices) != 1:
         return None
-    moving_props = getattr(pairs[moving_indices[0]][0], "magnetic_sandbox", None)
+    moving_props = getattr(objects[moving_indices[0]], "magnetic_sandbox", None)
     if moving_props is None:
         return None
     value = float(getattr(moving_props, "diagnostic_moment_of_inertia", 0.0))
@@ -355,14 +424,15 @@ def _step_bodies(
 
 
 def _record_results(
-    pairs: list[tuple[object, MagneticBodyState]],
+    objects: tuple[object, ...],
+    bodies: tuple[MagneticBodyState, ...],
     results: list[ForceTorqueResult],
     scene,
     backend_name: str,
     native_status: NativeCoreStatus,
 ) -> None:
     by_id = {result.stable_id: result for result in results}
-    for obj, body in pairs:
+    for obj, body in zip(objects, bodies, strict=True):
         result = by_id.get(body.stable_id)
         if result is None:
             continue
@@ -406,6 +476,46 @@ def _resolve_mass(obj) -> float:
 
 def _stable_object_id(obj) -> str:
     return str(getattr(obj, "session_uid", "") or obj.name_full or obj.name)
+
+
+def _cached_session_is_usable(scene, session: MagneticSimulationSession) -> bool:
+    try:
+        current_source_ids = tuple(
+            _stable_object_id(obj)
+            for obj in scene.objects
+            if bool(getattr(getattr(obj, "magnetic_sandbox", None), "is_source", False))
+        )
+        body_ids = tuple(body.stable_id for body in session.bodies)
+        if current_source_ids != body_ids:
+            return False
+
+        for obj, body in zip(session.objects, session.bodies, strict=True):
+            props = getattr(obj, "magnetic_sandbox", None)
+            if props is None or not bool(getattr(props, "is_source", False)):
+                return False
+            if not _object_matches_body_state(obj, body):
+                return False
+        return True
+    except ReferenceError:
+        # Blender keeps Python proxies after their underlying RNA datablocks are
+        # removed. Cached live sessions can therefore hold objects that explode
+        # on attribute access after user deletion; treat that as a stale cache.
+        return False
+
+
+def _object_matches_body_state(obj, body: MagneticBodyState, *, tolerance: float = 1.0e-6) -> bool:
+    if not _vector_matches(getattr(obj.matrix_world, "translation", (0.0, 0.0, 0.0)), body.position, tolerance):
+        return False
+    if not _vector_matches(getattr(obj, "dimensions", (0.0, 0.0, 0.0)), body.size, tolerance):
+        return False
+
+    object_quaternion = obj.matrix_world.to_quaternion()
+    body_quaternion = Matrix(body.orientation).to_quaternion()
+    return abs(abs(object_quaternion.dot(body_quaternion)) - 1.0) <= tolerance
+
+
+def _vector_matches(value, target: Vec3, tolerance: float) -> bool:
+    return all(abs(float(value[index]) - float(target[index])) <= tolerance for index in range(3))
 
 
 def _vector_to_tuple(value) -> Vec3:

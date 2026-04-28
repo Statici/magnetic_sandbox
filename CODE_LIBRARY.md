@@ -43,6 +43,15 @@ retired.
 - [scripts/create_levitron_scene.py](/c:/Users/htregill/Downloads/Blender_magsim/scripts/create_levitron_scene.py)
   - self-contained Blender-run script that creates a 100x scaled Levitron-style demo scene using locked base magnets and one spinning dynamic top
   - includes the preset constants, force-balance helper, body builder, and short simulation summary used by the focused preset tests
+- [scripts/create_levitron_variant_axial_cap.py](/c:/Users/htregill/Downloads/Blender_magsim/scripts/create_levitron_variant_axial_cap.py)
+  - fully standalone Blender-run script that creates the retuned support-ring plus same-polarity bias-cap Levitron variant with a deliberate off-axis launch
+  - includes its own preset, force-balance helper, long-run simulation summary, and Blender scene-construction helpers so it can be pasted directly into Blender
+- [scripts/create_levitron_variant_side_cage.py](/c:/Users/htregill/Downloads/Blender_magsim/scripts/create_levitron_variant_side_cage.py)
+  - fully standalone Blender-run script that creates the retuned support-ring plus widened hover-band outer-cage variant
+  - includes its own preset, force-balance helper, long-run simulation summary, and Blender scene-construction helpers so it can be pasted directly into Blender
+- [scripts/create_levitron_variant_hybrid_bowl.py](/c:/Users/htregill/Downloads/Blender_magsim/scripts/create_levitron_variant_hybrid_bowl.py)
+  - fully standalone Blender-run script that combines the retuned side-cage and a gentle same-polarity cap into one broader dipole-only bowl
+  - includes its own preset, force-balance helper, long-run simulation summary, and Blender scene-construction helpers so it can be pasted directly into Blender
 
 ## Blender Integration
 
@@ -122,7 +131,9 @@ retired.
   - `FieldLinePreviewBuildRecord`: structured runtime record for one preview rebuild, used as the foundation for later history navigation and export
     - now also includes `overlap_stats` for warmup, checkpoint, bucket, migration, CPU handoff cap, and cooperative-kernel metrics
   - `RuntimeState`: transient dirty flags, preview snapshot cache, diagnostic overlay cache, trace-cache state, trace-backend instance cache, recent field-line build history, and live magnetic simulation velocities
+    - now also carries the cached live magnetic simulation session used to reuse body state and backend instances across timer-driven playback steps
   - `invalidate_field_line_preview_cache()`: clears the reusable preview snapshot/trace cache without dropping recorded build-history entries
+  - `clear_magnetic_simulation_session()`: drops the cached live-step object/backend session without resetting transient body velocities
   - `set_magnetic_simulation_velocity()` / `clear_magnetic_simulation_state()`: keep stepped body velocities out of serialized object properties so those properties remain initial-value authoring fields
   - `build_field_line_export_payload()` / `serialize_field_line_export_payload()`: reusable versioned JSON export helpers for build-history data
   - `RuntimeState.build_field_line_export_payload()`: selected-build or full-history export entry point used by the Blender export operators
@@ -141,6 +152,7 @@ retired.
   - `magnetic_body_state_from_object()`: builds one dynamics body from Blender object state
   - `evaluate_scene_force_torque()`: evaluates and records object debug force/torque values
   - `step_scene_magnetic_simulation()`: advances the current magnetic bodies, using the fast free-flight point-dipole step when exactly one body is unlocked before falling back to native Bullet/Python reference stepping, syncs transforms back to Blender, and stores live velocities in runtime state
+    - now optionally reuses a cached live simulation session and can skip per-step debug readout recomputation for timer-driven playback
   - `bake_scene_magnetic_simulation()`: resets live velocities from object defaults, steps and keyframes moving magnetic simulation bodies, and can optionally prepare lightweight live field-line overlay refresh for playback while clearing legacy generated curve objects
 - [magnetic_sandbox/simulation_playback.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/simulation_playback.py)
   - `schedule_live_simulation_tick()`: pure helper that turns elapsed wall-clock time, speed multiplier, fixed timestep, and per-tick cap into a step count plus remaining accumulator
@@ -275,6 +287,9 @@ retired.
   - unit tests for pairwise dipole force symmetry, attraction/repulsion, torque alignment, zero-moment behavior, softening, drag, and backend order
 - [tests/unit/test_levitron_preset.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_levitron_preset.py)
   - unit/native-smoke coverage for the Levitron-style preset force balance, centered Bullet-backed hover stability, and a small perturbed long-run check
+- [tests/unit/test_levitron_variants.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_levitron_variants.py)
+  - native Bullet-backed 30,000-step validation coverage for the `axial_cap`, `side_cage`, and `hybrid_bowl` standalone dipole-only Levitron scripts
+  - compares a settled middle window against a later trapped window so slow radius/tilt/height drift is caught instead of being hidden by a simple end-state survival check
 - [tests/unit/test_native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_native_dynamics.py)
   - native loader status test plus optional native-vs-Python force/torque parity when the C ABI library is built
 - [tests/unit/test_trajectory.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trajectory.py)
