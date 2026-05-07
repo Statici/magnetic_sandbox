@@ -20,6 +20,7 @@ from time import perf_counter
 import bpy
 
 from ..constants import DEFAULT_FIELD_LINE_COLOR, DEFAULT_FIELD_LINE_WIDTH
+from ..diagnostic_geometry import build_rotation_arc
 from ..properties import ensure_scene_field_line_settings_migrated
 from ..runtime import runtime_state
 from ..scene_bridge import iter_scene_field_line_preview_sources
@@ -868,6 +869,7 @@ def _append_receiver_diagnostics(
             draw_groups,
             receiver.position,
             sample.torque,
+            receiver.dipole_moment,
             float(getattr(props, "diagnostic_torque_scale", 1.0)),
             _rgb_prop(props.diagnostic_torque_color, alpha=0.95),
             receiver.size,
@@ -877,6 +879,7 @@ def _append_receiver_diagnostics(
             draw_groups,
             receiver.position,
             sample.precession_rate,
+            receiver.dipole_moment,
             float(getattr(props, "diagnostic_precession_scale", 1.0)),
             _rgb_prop(props.diagnostic_precession_color, alpha=0.95),
             receiver.size,
@@ -885,7 +888,8 @@ def _append_receiver_diagnostics(
         _append_arc_arrow_group(
             draw_groups,
             receiver.position,
-            sample.angular_acceleration,
+            sample.axis_response_rate,
+            receiver.dipole_moment,
             float(getattr(props, "diagnostic_angular_response_scale", 1.0)),
             _rgb_prop(props.diagnostic_angular_response_color, alpha=0.95),
             receiver.size,
@@ -923,35 +927,32 @@ def _append_arc_arrow_group(
     draw_groups: list[dict[str, object]],
     center: Vec3,
     axis_vector: Vec3,
+    reference_vector: Vec3,
     scale_value: float,
     color: tuple[float, float, float, float],
     size: Vec3,
 ) -> None:
-    axis_length = length(axis_vector)
-    if axis_length <= 1.0e-12 or scale_value <= 0.0:
-        return
-    axis = normalize(axis_vector)
-    basis_a, basis_b = _orthonormal_basis(axis)
-    base_radius = max(max(size) * 0.35, 1.0e-6)
-    radius = base_radius + axis_length * float(scale_value)
-    sweep = math.radians(250.0)
-    point_count = 24
-    arc_points = tuple(
-        add(center, add(scale(basis_a, radius * math.cos(sweep * index / (point_count - 1))), scale(basis_b, radius * math.sin(sweep * index / (point_count - 1)))))
-        for index in range(point_count)
+    arc = build_rotation_arc(
+        center,
+        axis_vector,
+        reference_vector,
+        size=size,
+        scale_value=scale_value,
     )
-    _append_polyline_group(draw_groups, arc_points, color)
-    direction = normalize(add(scale(basis_a, -math.sin(sweep)), scale(basis_b, math.cos(sweep))))
-    end = arc_points[-1]
-    head_length = max(radius * 0.16, max(size) * 0.08)
-    side_a, side_b = _arrowhead_side_vectors(direction, head_length, normal=axis)
+    if arc is None:
+        return
+    _append_polyline_group(draw_groups, arc.points, color)
+    axis = normalize(axis_vector)
+    end = arc.points[-1]
+    head_length = max(length(add(end, scale(center, -1.0))) * 0.16, max(size) * 0.08)
+    side_a, side_b = _arrowhead_side_vectors(arc.tangent_direction, head_length, normal=axis)
     _append_segments_group(
         draw_groups,
         (
             end,
-            add(add(end, scale(direction, -head_length)), side_a),
+            add(add(end, scale(arc.tangent_direction, -head_length)), side_a),
             end,
-            add(add(end, scale(direction, -head_length)), side_b),
+            add(add(end, scale(arc.tangent_direction, -head_length)), side_b),
         ),
         color,
     )

@@ -26,6 +26,7 @@ The repository now contains:
 - passive magnetic sources are now included as locked dynamics sources, so field-line/diagnostic sources and simulation force sources no longer diverge by default
 - timer-driven live magnetic simulation playback with a scene `Live Speed` multiplier so users can run the simulation interactively without baking or repeatedly pressing Step
 - live magnetic simulation playback now reuses a cached scene/backend session across timer ticks and skips per-step debug force recomputation while running, so one-top verification scenes do not pay the full Blender scene-rebuild cost on every live step
+- diagnostic curved arrows now anchor to each magnet's current body axis instead of an arbitrary world-space phase, and the yellow axis-response overlay now combines torque-driven gyroscopic precession with the direct one-step tilt kick instead of showing only raw `torque / inertia`
 - optional live field-line overlay refresh during playback of baked magnetic simulation motion, without per-frame generated curve objects
 - a point-dipole helper for preview work
 - a field-line preview builder that submits unified complete trace requests

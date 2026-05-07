@@ -135,6 +135,9 @@
   multiplier so users can iterate without baking or repeated manual steps
 - diagnostic trajectory prediction now uses the same passive-source collection
   and free-flight stepper as live/baked one-body simulation
+- diagnostic curved arrows are now body-anchored instead of arbitrary-phase,
+  and the yellow response arrow now shows a torque-driven one-step axis
+  response rather than only raw `torque / inertia`
 
 ## Recommended V1 Scope
 

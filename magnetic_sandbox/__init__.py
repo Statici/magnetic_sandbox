@@ -12,7 +12,7 @@ from __future__ import annotations
 
 bl_info = {
     "name": "Magnetic Sandbox",
-    "author": "OpenAI Codex and collaborators",
+    "author": "Henry Tregillus",
     "version": (0, 1, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > Magnetics",

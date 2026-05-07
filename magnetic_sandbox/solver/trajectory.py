@@ -23,6 +23,7 @@ class ProbeDynamicsSample:
     field_at_center: Vec3
     angular_acceleration: Vec3
     precession_rate: Vec3
+    axis_response_rate: Vec3
     spin_angular_momentum: Vec3
 
 
@@ -75,6 +76,12 @@ def evaluate_probe_dynamics(
     spin_rate = dot(receiver.angular_velocity, spin_axis)
     spin_angular_momentum = scale(spin_axis, spin_inertia * spin_rate)
     precession_rate = _precession_rate(spin_angular_momentum, torque)
+    axis_response_rate = _axis_response_rate(
+        spin_axis,
+        angular_acceleration,
+        precession_rate,
+        float(options.fixed_timestep),
+    )
 
     return ProbeDynamicsSample(
         force=total_force,
@@ -82,6 +89,7 @@ def evaluate_probe_dynamics(
         field_at_center=total_field,
         angular_acceleration=angular_acceleration,
         precession_rate=precession_rate,
+        axis_response_rate=axis_response_rate,
         spin_angular_momentum=spin_angular_momentum,
     )
 
@@ -294,6 +302,25 @@ def _precession_rate(spin_angular_momentum: Vec3, torque: Vec3) -> Vec3:
     return scale(cross(spin_angular_momentum, torque), 1.0 / angular_momentum_sq)
 
 
+def _axis_response_rate(
+    spin_axis: Vec3,
+    angular_acceleration: Vec3,
+    precession_rate: Vec3,
+    step_dt: float,
+) -> Vec3:
+    """Approximate the torque-driven one-step axis reorientation rate.
+
+    ``precession_rate`` captures the gyroscopic turn caused by existing spin
+    angular momentum, while the projected ``angular_acceleration * dt`` term
+    keeps low-spin or non-spinning probes readable by showing the direct tilt
+    kick the configured scene step would add.
+    """
+
+    projected_acceleration = _project_onto_plane(angular_acceleration, spin_axis)
+    direct_tilt_kick = scale(projected_acceleration, max(step_dt, 0.0))
+    return add(precession_rate, direct_tilt_kick)
+
+
 def _add_drag(
     receiver: MagneticBodyState,
     options: MagneticDynamicsOptions,
@@ -318,6 +345,13 @@ def _outside_cutoff(receiver_position: Vec3, source_position: Vec3, options: Mag
         return False
     distance = max(length(subtract(receiver_position, source_position)), max(float(options.soften_radius), 1.0e-12))
     return distance > cutoff
+
+
+def _project_onto_plane(vector: Vec3, normal: Vec3) -> Vec3:
+    normal_length_sq = dot(normal, normal)
+    if normal_length_sq <= 1.0e-24:
+        return vector
+    return add(vector, scale(normal, -dot(vector, normal) / normal_length_sq))
 
 
 def _locked_source_view(body: MagneticBodyState) -> MagneticBodyState:

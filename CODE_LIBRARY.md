@@ -52,6 +52,9 @@ retired.
 - [scripts/create_levitron_variant_hybrid_bowl.py](/c:/Users/htregill/Downloads/Blender_magsim/scripts/create_levitron_variant_hybrid_bowl.py)
   - fully standalone Blender-run script that combines the retuned side-cage and a gentle same-polarity cap into one broader dipole-only bowl
   - includes its own preset, force-balance helper, long-run simulation summary, and Blender scene-construction helpers so it can be pasted directly into Blender
+- [magnetic_sandbox/diagnostic_geometry.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/diagnostic_geometry.py)
+  - pure helper for body-anchored curved diagnostic arrows
+  - `build_rotation_arc()`: builds a right-hand-rule rotation arc whose arrowhead ends at the current body-reference arm so viewport torque/precession/response arrows are unit-testable without `bpy`
 
 ## Blender Integration
 
@@ -194,7 +197,7 @@ retired.
   - `NativeMagneticDynamicsBackend`: dynamics backend backed by the native C ABI
   - `NativeMagSimCore.step_bodies()`: calls the native Bullet-backed stepper and returns ordered updated `MagneticBodyState` records; locked bodies are passed as fixed bodies
 - [magnetic_sandbox/solver/trajectory.py](/c:/Users/htregill/Downloads/Blender_magsim/magnetic_sandbox/solver/trajectory.py)
-  - `evaluate_probe_dynamics()`: fast one-receiver diagnostic force, torque, field, angular acceleration, spin angular momentum, and gyroscopic precession-rate query against fixed sources
+  - `evaluate_probe_dynamics()`: fast one-receiver diagnostic force, torque, field, angular acceleration, spin angular momentum, gyroscopic precession-rate, and one-step axis-response query against fixed sources
   - `predict_dipole_trajectory()`: non-contact point-dipole center-path predictor for interactive trajectory overlays
   - `predict_free_flight_trajectory()`: trajectory predictor that repeatedly applies the same one-body free-flight step used by live/baked simulation
   - `step_free_flight_dipole()`: one-step fast path for exactly one unlocked body against fixed magnetic sources
@@ -278,7 +281,7 @@ retired.
   - `build_field_line_preview_parameters()`: translates scene settings into seed/sink heuristics, including pole selection, seed-budget mode, and ring-style entries
     - now retained mainly as a legacy compatibility adapter
   - `build_field_line_trace_backend()`: caches and configures the current complete-trace backend from scene settings, now including the advanced dispatch/GPU Auto/GPU Epoch/Hybrid/GPU Overlap tuning controls
-  - `_draw_diagnostic_overlay()`: draws per-magnet diagnostic force, torque, precession, angular-response, and predicted trajectory overlays from cached draw groups
+  - `_draw_diagnostic_overlay()`: draws per-magnet diagnostic force, torque, precession, axis-response, and predicted trajectory overlays from cached draw groups
   - `request_field_line_redraw()`: tags all 3D viewports for redraw
 
 ## Tests And Benchmarks
@@ -293,7 +296,9 @@ retired.
 - [tests/unit/test_native_dynamics.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_native_dynamics.py)
   - native loader status test plus optional native-vs-Python force/torque parity when the C ABI library is built
 - [tests/unit/test_trajectory.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_trajectory.py)
-  - unit tests for probe dynamics parity, interaction cutoff handling, gyroscopic precession math, trajectory point output, and the one-unlocked-body free-flight guard
+  - unit tests for probe dynamics parity, interaction cutoff handling, gyroscopic precession math, one-step axis-response math, trajectory point output, and the one-unlocked-body free-flight guard
+- [tests/unit/test_diagnostic_geometry.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_diagnostic_geometry.py)
+  - unit tests for right-hand-rule body-anchored curved-arrow geometry without requiring `bpy`
 - [tests/unit/test_simulation_playback.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_simulation_playback.py)
   - unit tests for live playback step scheduling, speed multiplier behavior, and capped catch-up work
 - [tests/unit/test_field_lines.py](/c:/Users/htregill/Downloads/Blender_magsim/tests/unit/test_field_lines.py)

@@ -87,6 +87,54 @@ def test_precession_rate_is_l_cross_tau_over_l_squared() -> None:
     assert_vec_close(sample.precession_rate, expected)
 
 
+def test_axis_response_rate_combines_precession_with_one_step_tilt_kick() -> None:
+    receiver = make_body(
+        stable_id="receiver",
+        dipole_moment=(0.0, 0.0, 1.0),
+        angular_velocity=(0.0, 0.0, 20.0),
+        size=(1.0, 1.0, 1.0),
+        mass=2.0,
+    )
+    source = make_body(stable_id="source", position=(1.0, 0.0, 0.0), dipole_moment=(0.0, 0.0, 5.0), locked=True)
+    options = MagneticDynamicsOptions(fixed_timestep=0.25, gravity=(0.0, 0.0, 0.0), torque_scale=1.0)
+
+    sample = evaluate_probe_dynamics(
+        receiver,
+        (source,),
+        options,
+        spin_moment_of_inertia=2.0,
+        tilt_moment_of_inertia=4.0,
+    )
+
+    expected = tuple(
+        sample.precession_rate[index] + sample.angular_acceleration[index] * options.fixed_timestep
+        for index in range(3)
+    )
+    assert_vec_close(sample.axis_response_rate, expected)
+
+
+def test_axis_response_rate_falls_back_to_direct_tilt_kick_without_spin() -> None:
+    receiver = make_body(
+        stable_id="receiver",
+        dipole_moment=(0.0, 0.0, 1.0),
+        angular_velocity=(0.0, 0.0, 0.0),
+    )
+    source = make_body(stable_id="source", position=(1.0, 0.0, 0.0), dipole_moment=(0.0, 0.0, 5.0), locked=True)
+    options = MagneticDynamicsOptions(fixed_timestep=0.5, gravity=(0.0, 0.0, 0.0), torque_scale=1.0)
+
+    sample = evaluate_probe_dynamics(
+        receiver,
+        (source,),
+        options,
+        spin_moment_of_inertia=2.0,
+        tilt_moment_of_inertia=4.0,
+    )
+
+    expected = tuple(sample.angular_acceleration[index] * options.fixed_timestep for index in range(3))
+    assert_vec_close(sample.precession_rate, (0.0, 0.0, 0.0))
+    assert_vec_close(sample.axis_response_rate, expected)
+
+
 def test_predict_trajectory_returns_center_path_and_final_body() -> None:
     receiver = make_body(
         stable_id="receiver",

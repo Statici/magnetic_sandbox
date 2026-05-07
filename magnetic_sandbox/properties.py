@@ -1301,7 +1301,7 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
     )
     diagnostic_show_torque: BoolProperty(
         name="Torque",
-        description="Draw a curved arrow around the magnetic torque axis",
+        description="Draw a curved arrow around the raw magnetic torque axis, anchored to the magnet's current body axis",
         default=True,
         update=_on_diagnostic_setting_changed,
     )
@@ -1326,7 +1326,7 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
     )
     diagnostic_show_precession: BoolProperty(
         name="Precession",
-        description="Draw the gyroscopic precession-rate curved arrow derived from angular momentum and torque",
+        description="Draw the torque-driven gyroscopic precession-rate curved arrow derived from existing angular momentum and torque",
         default=True,
         update=_on_diagnostic_setting_changed,
     )
@@ -1350,14 +1350,14 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
         update=_on_diagnostic_setting_changed,
     )
     diagnostic_show_angular_response: BoolProperty(
-        name="Angular Response",
-        description="Draw the torque divided by moment of inertia as a curved angular-response arrow",
+        name="Axis Response",
+        description="Draw the torque-driven one-step axis-response arrow that combines gyroscopic precession with the direct tilt kick from torque",
         default=True,
         update=_on_diagnostic_setting_changed,
     )
     diagnostic_angular_response_scale: FloatProperty(
         name="Response Scale",
-        description="Viewport scale applied to the angular-response curved arrow",
+        description="Viewport scale applied to the axis-response curved arrow",
         default=0.005,
         min=0.0,
         soft_max=100.0,
@@ -1366,7 +1366,7 @@ class MagneticSandboxMagnetProperties(PropertyGroup):
     )
     diagnostic_angular_response_color: FloatVectorProperty(
         name="Response Color",
-        description="Color for the diagnostic angular-response curved arrow",
+        description="Color for the diagnostic axis-response curved arrow",
         subtype="COLOR",
         size=3,
         min=0.0,
